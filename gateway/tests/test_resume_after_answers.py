@@ -43,6 +43,7 @@ from tests import test_warden_reading as hold
 from tests.fakes import FakeSources
 from tests.goalpanes import DRAFT, ONE_KEYS, TASKS_KEYS, quest, tasks
 from tests.helpers import enrol, events, make_ctx, run, session_item
+from tests.helpers import scripted_polls  # noqa: F401  (autouse: this file scripts what a poll answers)
 from tests.selectpanes import QUEST
 from tests.test_goal_state import GOAL, result
 from tests.test_native_answer import OPTIONS, QUESTION, Catalog, answer, receipt
@@ -94,7 +95,6 @@ def asked(tmp_path, entries=ASKED, *, auto=False, **more):
     as with no approved copy; with `auto`, Auto-approve on before the first tick."""
     ctx = make_ctx(tmp_path / "state")
     ctx.clock.t = LATER
-    ctx.switches.pause_path("conductor", "router_drift", LATER)
     if auto:
         settings.set_auto_approve(ctx.db, True, "7c1e2b9a40d3", LATER)
     deck = Boxed(tmp_path / "pi", entries, **more)
@@ -542,7 +542,6 @@ class BridgeReader(tap.Reader):
 
 def bridged(tmp_path, owner="ask_user", spec=None, *, auto=False, **more):
     ctx, _ = tap.bridged(tmp_path, owner, spec)
-    ctx.switches.pause_path("conductor", "router_drift", ctx.clock.now())
     pane = Bridge(owner, spec, **more)
     ctx.pinative, ctx.run = BridgeReader(pane, ctx), pane.run
     ctx.run_text = pane.terminal
@@ -871,7 +870,7 @@ def over(ctx):
 
 
 def test_a_declared_polls_label_is_followed_as_a_reply_is(tmp_path):
-    ctx, deck, _ = held.made(tmp_path, paused=False, entries=[header(), paused(), user("Go on."), said_pi("Which one?")])
+    ctx, deck, _ = held.made(tmp_path, entries=[header(), paused(), user("Go on."), said_pi("Which one?")])
     deck.on_send = lambda text: deck.entries.append(held.typed(text))
     got = run(conductor.send(ctx, PI, "The scratch store", chat_id=CHAT, op="answer", item_id=POLL))
     assert got["state"] == "sent" and waits(ctx) == [(POLL, "The scratch store", 0)] and kept(ctx)[0]["seen"]

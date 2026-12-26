@@ -146,7 +146,6 @@ def test_the_stand_in_types_a_holds_answer_into_the_pane_of_the_second_server(fl
     cfg = fleet_up
     wardenfleet.hold(cfg, steer=True, socket=True)
     ctx, session = gateway_over(cfg, tmp_path, monkeypatch)
-    ctx.switches.pause_path("conductor", "router_drift", ctx.clock.now())  # as with no approved copy: the own way
     tick(ctx)
     asked = ctx.pinative.readings()[session.id][0].asked
     item = get_item(ctx.db, native_id(session.id, asked.call_id))

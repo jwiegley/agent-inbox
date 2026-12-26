@@ -68,7 +68,6 @@ class Lab(Whole):
         ctx.pinative._held = HeldRecords()
         ctx.run_text, ctx.run = run_text_looks, self.runs
         ctx.question_hosts = frozenset({"hera"})
-        ctx.switches.pause_path("conductor", "router_drift", time.time())  # as with no approved copy: the own way
         self.now()
         ctx.catalog.hosts = lambda: {"hera": listed(ctx)}
 

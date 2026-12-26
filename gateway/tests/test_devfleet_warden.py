@@ -354,7 +354,6 @@ def test_the_development_gateway_answers_a_hold_by_one_message_that_agent_decks_
     cfg = fleet_up
     wardenfleet.hold(cfg, steer=True)
     ctx, session = gateway_over(cfg, tmp_path, monkeypatch)
-    ctx.switches.pause_path("conductor", "router_drift", ctx.clock.now())   # as with no approved copy: the own way
     tick(ctx)
     asked = ctx.pinative.readings()[session.id][0].asked
     item = get_item(ctx.db, native_id(session.id, asked.call_id))
@@ -408,7 +407,6 @@ def test_the_development_gateway_sends_the_reply_and_then_goal_resume_after_its_
     assert row_of(cfg)["status"] == "waiting"
     ctx, session = gateway_over(cfg, tmp_path, monkeypatch)
     ctx.clock.t = ctx.sources.now = time.time()  # the fixture's record is written by the wall clock
-    ctx.switches.pause_path("conductor", "router_drift", ctx.clock.now())   # as with no approved copy: the own way
     tick(ctx)
     asked = ctx.pinative.readings()[session.id][0].asked
     assert isinstance(asked, Suggested) and asked.replies == (wardenpanes.SUGGESTED,)

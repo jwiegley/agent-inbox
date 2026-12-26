@@ -39,9 +39,8 @@ def no_waits(monkeypatch):
     monkeypatch.setattr(conductor, "OWN_CONFIRM_READS_MOST", 3)
 
 
-def paused(tmp_path):
+def ready(tmp_path):
     ctx, d = setup(tmp_path)
-    ctx.switches.pause_path("conductor", "router_drift", float(NOW))
     own_way(ctx)
     return ctx, d
 
@@ -72,8 +71,8 @@ def sent_message(ctx, d, text="Status, please.", *, in_hold=None):
 
 # The whole path.
 
-def test_a_message_is_carried_by_agent_deck_with_nothing_of_the_copys_while_the_path_is_paused(tmp_path):
-    ctx, d = paused(tmp_path)
+def test_a_message_is_carried_by_agent_deck_with_nothing_of_the_copys_while_the_path_is_ready(tmp_path):
+    ctx, d = ready(tmp_path)
     assert sent_message(ctx, d) == 202
     (john,) = messages(ctx)
     assert (john["delivery"]["state"], john["delivery"]["line"]) == ("sent", "Sent; no reply matched yet")
@@ -91,7 +90,7 @@ def test_a_message_is_carried_by_agent_deck_with_nothing_of_the_copys_while_the_
 
 
 def test_the_reply_is_the_sessions_next_response_once_its_turn_is_over(tmp_path):
-    ctx, d = paused(tmp_path)
+    ctx, d = ready(tmp_path)
     sent_message(ctx, d)
     listed_at(ctx, NOW + 1, status="running")
     assert run(match_replies(ctx, NOW + 5)) == 0                     # the response that stood before the send
@@ -118,7 +117,7 @@ def test_the_reply_is_the_sessions_next_response_once_its_turn_is_over(tmp_path)
 
 
 def test_with_no_copy_approved_at_all_only_the_own_ways_sends_are_read(tmp_path, monkeypatch):
-    ctx, d = paused(tmp_path)
+    ctx, d = ready(tmp_path)
     sent_message(ctx, d)
     monkeypatch.setattr(conductor.routercopy, "current", lambda db, cfg: None)
     own_way(ctx, LATER)
@@ -131,7 +130,7 @@ def test_with_no_copy_approved_at_all_only_the_own_ways_sends_are_read(tmp_path,
 
 
 def test_a_read_that_fails_is_tried_again_and_a_session_that_says_nothing_is_held_after_its_hour(tmp_path):
-    ctx, d = paused(tmp_path)
+    ctx, d = ready(tmp_path)
     sent_message(ctx, d)
     own_way(ctx, RunResult(1, None, 0, "", False))
     before = len(ctx.calls)
@@ -161,7 +160,7 @@ class Readings:
 
 
 def test_nothing_is_typed_while_the_sessions_own_question_is_open(tmp_path):
-    ctx, d = paused(tmp_path)
+    ctx, d = ready(tmp_path)
     asked = claudenative.Asked("toolu_q", None, ())
     ctx.pinative = Readings()
 
@@ -176,14 +175,14 @@ def test_nothing_is_typed_while_the_sessions_own_question_is_open(tmp_path):
 
 @pytest.mark.parametrize("reading", [NONE, pinative.unknown("remote-failed")])
 def test_a_reading_that_shows_no_question_open_keeps_no_message_back(tmp_path, reading):
-    ctx, d = paused(tmp_path)
+    ctx, d = ready(tmp_path)
     ctx.pinative = Readings({SID: (reading, float(NOW))})
     sent_message(ctx, d)
     assert messages(ctx)[0]["delivery"]["state"] == "sent"
 
 
 def test_a_session_whose_last_response_cannot_be_read_takes_no_send(tmp_path):
-    ctx, d = paused(tmp_path)
+    ctx, d = ready(tmp_path)
     own_way(ctx, RunResult(1, None, 0, "", False))
     sent_message(ctx, d)
     (john,) = messages(ctx)
@@ -192,7 +191,7 @@ def test_a_session_whose_last_response_cannot_be_read_takes_no_send(tmp_path):
 
 
 def test_the_kill_switch_set_during_the_hold_stops_the_send(tmp_path):
-    ctx, d = paused(tmp_path)
+    ctx, d = ready(tmp_path)
 
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -205,15 +204,9 @@ def test_the_kill_switch_set_during_the_hold_stops_the_send(tmp_path):
     assert john["delivery"]["line"] == "Not sent" and sends(ctx) == []
 
 
-# Amended for the coordinator's ruling of 2026-12-02 (J99): a steward's More, Drop, Digest and D-n undo go by the
-# own way too, each a line of the steward's own grammar; what the copy alone carries is a declared poll's label.
-def test_only_johns_messages_and_a_stewards_own_lines_go_by_the_own_way(tmp_path):
-    ctx, d = paused(tmp_path)
-    for op in ("undo", "answer", "label"):
-        got = run(send(ctx, steward_session(ctx), "nix-4 more", chat_id=STEWARD_CHAT, op=op))
-        assert (got["state"], got["code"]) == ("refused", "router_drift"), op
-    assert ctx.calls == []
-    for op in ("message", "resend", "more", "drop", "digest", "undo-decision"):
+def test_every_write_goes_by_the_own_way_a_declared_polls_label_among_them(tmp_path):
+    ctx, d = ready(tmp_path)
+    for op in ("answer", "message", "resend", "more", "drop", "digest", "undo-decision"):
         assert run(send(ctx, steward_session(ctx), "Status?", chat_id=STEWARD_CHAT, op=op))["state"] == "sent"
 
 
@@ -223,7 +216,6 @@ def pi_ctx(tmp_path, *, tool="pi", status="waiting"):
     """A context whose catalog lists one session of `tool` with its own record on disk, its path of the direct
     route paused: `(ctx, session, record)`, `record(*more)` writing the record with `more` entries after it."""
     ctx = make_ctx(tmp_path / "state")
-    ctx.switches.pause_path("conductor", "router_drift", float(NOW))
     ctx.calls = []
     if tool == "pi":
         session = dataclasses.replace(PI, status=status)

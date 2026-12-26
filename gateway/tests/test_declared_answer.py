@@ -29,6 +29,7 @@ from agent_inbox.store import get_item, put_item, txn
 from tests.fakes import FakeSources
 from tests.helpers import (CTX_NOW, blocking_chat, client_for, enrol, fake_runner, ha_ctx, ha_due, make_ctx, run,
                            settled, signed)
+from tests.helpers import scripted_polls  # noqa: F401  (autouse: this file scripts what a poll answers)
 
 # Test helpers
 from tests.test_conductor_route import LISTED, NOT_FOUND, STATUS, answering, failed, relisted   # that file's runner, and its failed exits
@@ -158,11 +159,11 @@ def test_the_answer_calls_own_checks_refuse_before_anything_is_held(tmp_path, co
     assert status != 202 and body["error"]["code"] == code
     assert sends(ctx) == [] and ctx.db.execute("SELECT COUNT(*) FROM holds").fetchone()[0] == 0 and now_item(ctx, item)["state"] == "open"
 
-def test_the_conductor_paths_pause_and_heras_reach_refuse_before_anything(tmp_path):
-    ctx, made, item = declared_poll(tmp_path / "paused")
-    ctx.switches.pause_path("conductor", "router_drift", CTX_NOW)
+def test_the_kill_switch_and_heras_reach_refuse_before_anything(tmp_path):
+    ctx, made, item = declared_poll(tmp_path / "off")
+    ctx.cfg.kill_switch_path.touch()
     status, body = answer(ctx, item, "A")
-    assert (body["error"]["code"], body["error"]["args"]["path"]) == ("router_drift", "conductor")
+    assert (status, body["error"]["code"]) == (503, "writes_disabled")
     down, _, item2 = declared_poll(tmp_path / "unreachable")
     down.catalog.set_hosts({"hera": HostState(False, CTX_NOW - 600, None)})
     status, body = answer(down, item2, "A")
@@ -221,7 +222,7 @@ def test_the_response_is_read_under_the_lock_whatever_the_10_s_pace(tmp_path):
     ctx.sources.calls.clear()
     answer(ctx, item, "A")
     assert [call[0] for call in ctx.sources.calls if call[0] in READS] == ["output", "identity", "question"]
-    assert len(sends(ctx)) == 1 and [argv[-1] for argv, _ in ctx.calls][:2] == ["identity", "transcript"]   # then C8.6's own, then the send
+    assert len(sends(ctx)) == 1 and [argv[2] for argv, _ in ctx.calls][:2] == ["output", "send"]   # then the send's own, then the send
     quiet, _, item2 = declared_poll(tmp_path / "unchanged")
     stood(quiet.sources); quiet.sources.calls.clear()
     answer(quiet, item2, "A")
@@ -475,7 +476,7 @@ def blocked_at(ctx, where, started):
     answers = answering(ctx.calls, identity=IDENTITY)
 
     async def runner(argv, *, stdin=None, timeout, env=None):
-        if ("send" if "send" in argv else argv[-1]) == where:
+        if ("send" if "send" in argv else "output" if "output" in argv else argv[-1]) == where:
             ctx.calls.append((list(argv), stdin))
             started.set()
             await asyncio.Event().wait()
@@ -497,7 +498,7 @@ async def cut_off_at(ctx, item, where):
 
 @pytest.mark.parametrize("by", ["tick", "restart"])
 @pytest.mark.parametrize("where, state, code, text, item_state", [
-    ("identity", "refused", "not_sent", "Not sent", "open"),                          # before its baseline: nothing was typed
+    ("output", "refused", "not_sent", "Not sent", "open"),                          # before its baseline: nothing was typed
     ("send", "uncertain", None, "Uncertain: check the session", "uncertain")])        # agent-deck called: it cannot be known
 def test_an_answer_whose_executor_is_cut_off_is_settled_from_its_sends_row_and_never_sent_again(tmp_path, by, where, state, code,
                                                                                                 text, item_state):
@@ -507,7 +508,7 @@ def test_an_answer_whose_executor_is_cut_off_is_settled_from_its_sends_row_and_n
     async def go():
         row = await cut_off_at(ctx, item, where)
         linked = json.loads(ctx.db.execute("SELECT payload FROM answers WHERE answer_id = ?", (ctx.answer_id,)).fetchone()["payload"])
-        assert (row["state"], row["baseline"] is None, linked["send_id"]) == ("sending", where == "identity", row["send_id"])
+        assert (row["state"], row["baseline"] is None, linked["send_id"]) == ("sending", where == "output", row["send_id"])
         ctx.clock.t = ctx.sources.now = CTX_NOW + 10
         if by == "restart":                                      # a new process awaits no send: its start settles what the stop left
             conductor._FLIGHTS.clear()
@@ -518,7 +519,7 @@ def test_an_answer_whose_executor_is_cut_off_is_settled_from_its_sends_row_and_n
     after = now_item(ctx, item)
     assert (receipt(ctx)["state"], receipt(ctx)["code"], receipt(ctx)["text"]) == (state, code, text) and after["answer"]["receipt"] == receipt(ctx)
     assert (after["state"], after["stream"]) == (item_state, "blocking")             # back in its run, or in it uncertain
-    assert ctx.db.execute("SELECT state FROM conductor_sends").fetchone()["state"] == ("refused" if where == "identity" else "uncertain")
+    assert ctx.db.execute("SELECT state FROM conductor_sends").fetchone()["state"] == ("refused" if where == "output" else "uncertain")
     typed = len(sends(ctx))                                      # the one call that was cut off, or none
     assert typed == (1 if where == "send" else 0)
     ctx.run = answering(ctx.calls, identity=IDENTITY)
@@ -542,7 +543,7 @@ def test_a_cut_off_answer_is_settled_by_what_its_sends_row_says(tmp_path, row, s
     answer(ctx, item, "A", hold_ms=3000, settle=False)
 
     async def go():
-        sent = await cut_off_at(ctx, item, "identity")
+        sent = await cut_off_at(ctx, item, "output")
         with txn(ctx.db):
             if row is None:                                      # cut off before its send's row was written
                 ctx.db.execute("DELETE FROM conductor_sends")

@@ -27,6 +27,7 @@ from agent_inbox.sources import Output
 from agent_inbox.store import events_after, get_item, newest_message, put_item, put_message, txn
 from tests.fakes import FakeSources
 from tests.helpers import CTX_NOW, blocking_chat, ha_ctx, ha_due, ha_step, open_ids
+from tests.helpers import scripted_polls  # noqa: F401  (autouse: this file scripts what a poll answers)
 
 # Test helpers
 from tests.test_declared_accept import (ARES, HERA_UP, SESSIONS, TRON, declare, events, message_count, page_pass, said,

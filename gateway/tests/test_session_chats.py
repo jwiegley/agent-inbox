@@ -31,8 +31,9 @@ from agent_inbox.server import startup
 from agent_inbox.shape.escapes import card_escapes
 from agent_inbox.store import get_item, prune, put_item, put_message, txn
 from tests.fakes import FIXTURES, FakeSources
-from tests.helpers import (client_for, discussion_store_of, enrol, fake_runner, make_ctx, make_discussion_db, run,
+from tests.helpers import (STOOD, client_for, discussion_store_of, enrol, fake_runner, make_ctx, make_discussion_db, run,
                            set_capabilities, signed, records)
+from tests.helpers import scripted_polls  # noqa: F401  (autouse: this file scripts what a poll answers)
 
 NOW = 1794090010
 WORKER = "0a1b2c3d-1794000000"  # hera's ares-pipeline, a session of no conductor's
@@ -80,6 +81,8 @@ def direct(calls, sends=None, submits=None):
                                "discussion_id": asked["discussion_id"],
                                "state": "received" if status == "saved" else None})
             return result({"outcome": "pending", "state": {"cursor": 1}})
+        if "output" in argv:
+            return result(STOOD)
         if "send" in argv:
             return sends.pop(0) if sends else result(SENT)
         raise KeyError(tuple(argv))
@@ -354,7 +357,7 @@ def unreachable(ctx, host):
     (f"chat:{REMOTE}", {"resend_id": RESEND.upper(), "hold_ms": 11000}, ("kill",), 400, "malformed"),
     (UNKNOWN_CHAT, {"resend_id": RESEND, "hold_ms": 11000}, ("kill",), 422, "invalid_hold"),
     (UNKNOWN_CHAT, AGAIN, ("kill",), 503, "writes_disabled"),
-    (UNKNOWN_CHAT, AGAIN, ("drift",), 404, "not_found"),  # the conductor path's pause refuses none (J84): the chat's
+    (UNKNOWN_CHAT, AGAIN, (), 404, "not_found"),
     (UNKNOWN_CHAT, AGAIN, ("unlist", "unreachable"), 404, "not_found"),
     (f"chat:{REMOTE}", AGAIN, ("done", "unlist"), 409, "already_answered"),
     (f"chat:{REMOTE}", AGAIN, ("sent", "unlist", "unreachable"), 409, "resend_unavailable"),
@@ -374,8 +377,6 @@ def test_send_again_checks_in_order(tmp_path, chat, payload, after, status, code
         unreachable(ctx, "andoria-08")
     if "kill" in after:
         ctx.cfg.kill_switch_path.write_text("")
-    if "drift" in after:
-        ctx.switches.pause_path("conductor", "router_drift", float(NOW))
     if "rate" in after:
         spend_typed(ctx, d)
     placed = holds(ctx)
@@ -523,7 +524,7 @@ def test_send_again_goes_to_the_messages_own_discussion_and_what_r2_refuses_is_n
     (f"chat:{BOUND}", AGAIN, ("taken", "no_r2", "rate"), 409, "resend_unavailable"),
     (f"chat:{BOUND}", AGAIN, ("no_r2", "rate"), 422, "needs_pane"),
     (f"chat:{BOUND}", AGAIN, ("rate",), 429, "device_rate"),
-    (f"chat:{BOUND}", AGAIN, ("conductor_drift", "unreachable"), 202, None),    # neither of them is its own
+    (f"chat:{BOUND}", AGAIN, ("unreachable",), 202, None),                       # not its own
     (f"chat:{BOUND}", AGAIN, ("unlist",), 202, None),                           # nor is the session's listing
 ])
 def test_send_again_of_a_discussions_message_checks_in_order(tmp_path, chat, payload, after, status, code):
@@ -546,8 +547,6 @@ def test_send_again_of_a_discussions_message_checks_in_order(tmp_path, chat, pay
         ctx.cfg.kill_switch_path.write_text("")
     if "drift" in after:
         ctx.switches.pause_path("discussion", "router_drift", float(NOW))
-    if "conductor_drift" in after:
-        ctx.switches.pause_path("conductor", "router_drift", float(NOW))
     if "no_r2" in after:
         set_capabilities(ctx, Capabilities(True, False, False, False))
     if "rate" in after:

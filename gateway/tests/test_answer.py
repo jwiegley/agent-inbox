@@ -453,9 +453,7 @@ def test_an_item_that_left_its_hold_before_it_fell_due_is_sent_nothing(tmp_path)
 
 @pytest.mark.parametrize("cause", ["no_copy", "paused"])
 def test_no_approved_router_copy_pauses_answers_to_cards_and_takes_a_stewards_all_the_same(tmp_path, cause):
-    # Amended for the whole-branch review's F16: a steward answer is typed through the copy on the `conductor` path,
-    # so it meets that path's check at the call, as every other conductor-route write does (§12.7 check 3, C3.3).
-    # Amended again for John's J99 (2026-12-01): a steward's question is no longer refused for want of the copy,
+    # Amended for John's J99 (2026-12-01): a steward's question is no longer refused for want of the copy,
     # `Answers paused on conductor until you approve the refresh`, a line he could not act on: the gateway types
     # that answer itself (C8.17), so the call takes it and holds it.
     ctx, d, _ = setup(tmp_path)
@@ -463,7 +461,6 @@ def test_no_approved_router_copy_pauses_answers_to_cards_and_takes_a_stewards_al
         ctx.copy = None
     else:
         ctx.switches.pause_path("router", "router_drift", NOW)
-        ctx.switches.pause_path("conductor", "router_drift", NOW)
     digest = steward_question(ctx)
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -481,14 +478,6 @@ def test_no_approved_router_copy_pauses_answers_to_cards_and_takes_a_stewards_al
     assert get_item(ctx.db, "stq:nix-steward:nix-4")["state"] == "held"
     assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "open"
 
-
-def test_a_paused_conductor_path_leaves_answers_to_cards_alone(tmp_path):
-    ctx, d, _ = setup(tmp_path)
-    ctx.switches.pause_path("conductor", "router_drift", NOW)
-    async def go():
-        async with client_for(build_app(ctx)) as c:
-            assert (await post(c, d)).status == 202
-    run(go())
 
 def test_a_paused_router_path_and_a_paused_session_refuse_in_that_order(tmp_path):
     ctx, d, _ = setup(tmp_path)

@@ -4,7 +4,7 @@ the calls fill, so that the hold manager imports nothing of the web layer.
 
 `POST /v1/items/{item_id}/answer` (C3.3) takes John's answer to a poll or a yes/no through §12.7's checks 3 to 8, the
 first failure its refusal, in this order: the body's shape; the switches, the kill switch, the breaker, the router copy
-on the path that carries the answer, a card's `router` and a steward question's and a declared poll's `conductor`, the
+on the `router` path for a card, the
 session's pause after the router refused it and the host's reach; idempotency (CC-18); the item, held, being
 sent or decided already, its kind, the pane it needs and a steward that has not read S2 and S3; the display digest; the
 choice, and a steward's condition; the path; and last the device's rate, so that a refused request spends no token.
@@ -136,8 +136,7 @@ from agent_inbox.clock import is_timestamp, ts
 from agent_inbox.context import Context
 from agent_inbox.declared import standing, winner_of
 from agent_inbox.executors import goalresume
-from agent_inbox.executors.conductor import (apply_typed, conductor_session, new_chat, open_chat, own_way_carries,
-                                             session_chat, steward_path_carried)
+from agent_inbox.executors.conductor import (apply_typed, conductor_session, new_chat, open_chat, session_chat)
 from agent_inbox.executors.declared import send_declared_answer
 from agent_inbox.executors.nativetext import send_tap
 from agent_inbox.executors.router import read_router_row, row_winner, send_router_answer, writable_copy
@@ -443,7 +442,7 @@ async def _answer(ctx: Context, request: web.Request, device_id: str, item_id: s
     row, files = await _evidence(ctx, item_id)
     now = ctx.clock.now()
     item = get_item(ctx.db, item_id)
-    _check_switches(ctx, item_id, item, now, own_way=True)
+    _check_switches(ctx, item_id, item, now)
     bound = ctx.db.execute("SELECT * FROM answers WHERE device_id = ? AND answer_id = ?",
                            (device_id, given["answer_id"])).fetchone()
     if bound is not None:
@@ -541,29 +540,18 @@ async def _evidence(ctx: Context, item_id: str) -> tuple[RouterRow | None, Stewa
     return None, None
 
 
-def _check_switches(ctx: Context, item_id: str, item: dict | None, now: float, *, own_way: bool = False) -> None:
+def _check_switches(ctx: Context, item_id: str, item: dict | None, now: float) -> None:
     """§12.7 check 3's switches, in their order: `writes_disabled` and `breaker_tripped` (`Switches.check_writes`);
-    the three routes' one check of the copy and the path that carries the answer (`router.writable_copy`), R1's
-    `router` for a card and the conductor route's `conductor` for a steward question, which types the answer through
-    the copy too, and for a declared poll, an `ask:` item, whose label the same route
-    types (C8.12): `router_drift` with that path while no copy is approved or its files do not match their hashes,
-    which the check itself settles into the paused paths, or while that path is paused; and
+    for a card, whose answer R1 carries through the approved copy, the check of that copy and of the `router` path
+    (`router.writable_copy`): `router_drift` with that path while no copy is approved or its files do not match their
+    hashes, which the check itself settles into the paused paths, or while that path is paused; and
     for an item the store holds, `target_paused` while answers to its session are paused after the router refused them
     (§13.9), and `host_unreachable` while the catalog's last listing of its host failed (C10.1's `reachable` false), a
-    host it has not tried being no host known to be down.
-
-    With `own_way`, the app's own answer, which is held: a steward question's answer is not refused for want of
-    the copy, `router_drift`, since the gateway then types it itself (`conductor.own_way_carries`; C8.17; John's
-    J99 of 2026-12-01). Without it, as for an answer from a notification, that refusal stands."""
+    host it has not tried being no host known to be down. A steward question's answer and a declared poll's label need
+    no copy, given in the app or from a notification: the gateway types them itself (C8.17; CC-271)."""
     ctx.switches.check_writes(now)
     if item_id.startswith("qna:"):
         writable_copy(ctx, now, "router")
-    elif item_id.startswith(("stq:", "ask:")):
-        try:
-            writable_copy(ctx, now, "conductor")
-        except GatewayError as refusal:
-            if not (refusal.code == "router_drift" and own_way and own_way_carries("answer", item_id, None)):
-                raise
     if item is None:
         return
     session_id, host = item["asker"]["session_id"], item["asker"]["host"]
@@ -1474,8 +1462,7 @@ async def _steward_files(ctx: Context, name: str) -> StewardFiles | None:
 
 async def _more(ctx: Context, request: web.Request, device_id: str, item_id: str, body: dict) -> dict:
     """The checks of More on `item_id`, in their order, and its acceptance: the write's id (`signed_write`), then
-    `hold_ms` (`_hold_ms`); the steward's files, read off the event loop (`_evidence`); the kill switch, the breaker,
-    (`conductor.steward_path_carried`: with no copy the gateway types the line itself, C8.17); the
+    `hold_ms` (`_hold_ms`); the steward's files, read off the event loop (`_evidence`); the kill switch and the breaker; the
     question (`_steward_question`), whatever its steward's state, since `more` answers nothing (C3.3); the steward's
     conductor session, `chat_unavailable` when the catalog names none; and last the device's rate, a typed operation.
     Accepted, the hold that types `<q-id> more` once it falls due (`place_typed`). C3.1's 202 body."""
@@ -1483,7 +1470,7 @@ async def _more(ctx: Context, request: web.Request, device_id: str, item_id: str
     hold_ms = _hold_ms(body)
     _, files = await _evidence(ctx, item_id)
     now = ctx.clock.now()
-    steward_path_carried(ctx, now)  # the switches refuse; with no copy the gateway types the line itself (C8.17)
+    ctx.switches.check_writes(now)
     _steward_question(ctx, item_id, files, now)
     steward_route(ctx, item_id.split(":")[1])  # stq:<steward>:<q-id>, C0.5
     ctx.switches.take_typed(device_id, False, now)
@@ -1493,7 +1480,7 @@ async def _more(ctx: Context, request: web.Request, device_id: str, item_id: str
 async def _drop(ctx: Context, request: web.Request, device_id: str, item_id: str, body: dict) -> dict:
     """The checks of Drop on `item_id`, in their order, and its acceptance: the body's shape, the write's id
     (`signed_write`) and `display_digest` text, else `malformed`, and `hold_ms`; the steward's files, read off the event
-    loop; the kill switch and the breaker (`conductor.steward_path_carried`, as More's); then the
+    loop; the kill switch and the breaker; then the
     question (`_steward_question`), `confirmed: true`, else `needs_confirmation`, a steward that has read S2 and S3,
     else `steward_not_ready` (C3.3), and the display digest, `malformed` when it is not of C5.1's form, as the answer
     call refuses one, with no strike, else `item_changed` for one other than the item's, which counts toward the breaker
@@ -1507,7 +1494,7 @@ async def _drop(ctx: Context, request: web.Request, device_id: str, item_id: str
     hold_ms = _hold_ms(body)
     _, files = await _evidence(ctx, item_id)
     now = ctx.clock.now()
-    steward_path_carried(ctx, now)  # as More's
+    ctx.switches.check_writes(now)
     item = _steward_question(ctx, item_id, files, now)
     if body.get("confirmed") is not True:
         raise GatewayError("needs_confirmation")

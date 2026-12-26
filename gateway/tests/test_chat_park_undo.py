@@ -24,6 +24,7 @@ from tests import test_discussion_chat as bound
 from tests import test_fold_kept as fold
 from tests.fakes import FakeSources
 from tests.helpers import client_for, enrol, make_ctx, run, signed
+from tests.helpers import scripted_polls  # noqa: F401  (autouse: this file scripts what a poll answers)
 from tests.test_chat_park import (CHAT, PATH, in_the_stream, johns, lifecycle, listed, newest_seq, opened, parking,
                                   stopped, streams_of)
 from tests.test_chat_park_stays import EVERY_S, MINUTES, listed_at, posted, ten_minutes
@@ -331,7 +332,6 @@ def test_the_fixture_fleets_held_pi_session_keeps_its_chat_through_a_typed_line_
     cfg = fleet_up
     wardenfleet.hold(cfg, steer=True)
     ctx, session = gateway_over(cfg, tmp_path, monkeypatch)
-    ctx.switches.pause_path("conductor", "router_drift", ctx.clock.now())  # as with no approved copy: the own way
     fleet_tick(ctx)
     (hold,) = open_items(ctx.db)
     ctx.device, chat_id = enrol(ctx), f"chat:{session.id}"

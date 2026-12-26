@@ -25,6 +25,7 @@ from agent_inbox.executors import conductor, discussion
 from agent_inbox.logrule import log_event
 from agent_inbox.store import get_item, get_messages, put_item, txn
 from tests.helpers import discussion_store_of, make_ctx, run, set_capabilities
+from tests.helpers import scripted_polls  # noqa: F401  (autouse: this file scripts what a poll answers)
 from tests.test_engine_withdraw import DISCUSSION, T0, chat_sources, slot_after, turn
 from tests.test_handover import (CHAT, DISCORD_EVENT, HANDOVER, MESSAGES, OTHER, bound_chat, events, named, payload,
                                  said)
@@ -173,9 +174,6 @@ def test_a_replay_is_checked_on_the_path_its_row_keeps_and_captures_nothing_anew
     assert (status, again["replayed"]) == (202, True)
     got = payload(ctx, MID)
     assert (got["route"], got["shown_kind"]) == ("conductor", "not_directors")
-    ctx.switches.pause_path("conductor", "router_drift", float(NOW))         # its own path's pause refuses no replay
-    ((status, again),) = calls(ctx, d, (MESSAGES, named(newer)))             # either (J84): the row answers
-    assert (status, again["replayed"]) == (202, True) and payload(ctx, MID)["route"] == "conductor"
 
 def test_a_tick_during_a_direct_replys_send_leaves_it_as_its_executor_wrote_it(tmp_path):
     # M5: the row's route says which settle is the message's. A payload that still said `discussion` would have the

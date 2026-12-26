@@ -253,7 +253,7 @@ def test_a_form_of_a_session_with_no_terminal_says_its_questions_each_option_dis
 
 def test_a_closed_route_disables_the_items_own_options_and_never_its_questions():
     item = {**claude(), "stream": "blocking"}
-    closed = Routes(off=True, router=True, conductor=True)
+    closed = Routes(off=True, router=True)
     shown = routed(closed, ctx_of(), item, T0)
     line = "Answers are switched off on hera. Answer at the terminal: shed-notes on hera"
     assert shown["marks"]["needs_pane"] == line
@@ -262,7 +262,7 @@ def test_a_closed_route_disables_the_items_own_options_and_never_its_questions()
     assert shown["form"] == item["form"]                             # every question as its shaper made it
     assert [one["enabled"] for one in shown["form"]["questions"][0]["options"]] == [True, True, True]
     assert shown["form"]["questions"][0]["typed"] is True
-    assert routed(Routes(router=True, conductor=True), ctx_of(), shown, T0) == item   # and open again, as it was
+    assert routed(Routes(router=True), ctx_of(), shown, T0) == item   # and open again, as it was
 
 
 # Withholding (C1.6), and the context that only the whole read serves.

@@ -18,27 +18,22 @@ that a remote that lists a row under a hera session's id takes no send (`session
 whole-branch review's F7), and a session still its own but stopped takes none either (`session_stopped`,
 `_still_its`); the caller's own check of that row, where it gave one (`send`'s `before`), is awaited, a check that
 reads the session and so cannot be made in a transaction, as a declared poll's reading of the response that asked
-(C8.12), and a code that it returns ends the send refused with that code, its identity and its baseline never taken;
-the write must be allowed
-through the copy on the `conductor` path, as when it was accepted (`router.writable_copy`, the three routes' one check:
-the kill switch and the breaker, a copy approved with its files intact, and the path's pause: `router_drift`, or
-`not_sent` for the kill switch and the breaker), a check made again just before agent-deck is called, so that a switch
-set while the identity and the baseline are taken stops the send (M19 of the whole-branch review); and the session's
-identity is taken, the approved copy's own `direct_threads.identity_for` (C8.3) through the launcher's `identity`, and
-then a `snapshot` baseline of its transcript with that identity (§7.5), both kept in the send's row just before
+(C8.12), and a code that it returns ends the send refused with that code, its baseline never taken;
+neither the kill switch nor the breaker may
+stand (`Switches.check_writes`: else `not_sent`), a check made again just before agent-deck is called, so that a switch
+set while the baseline is taken stops the send (M19 of the whole-branch review); and a baseline is taken by which the
+reply will be known (`_own_way`), kept in the send's row just before
 agent-deck is called, while the row is still `sending` and the write that the send carries is still wanted, as its
 caller reads it in that transaction (the steward executor's answer still `sending`, not settled by the engine or
-withdrawal while the send waited for the lock: else `not_sent`, nothing typed; the review of Task 35c). An identity made
-of the catalog's fields would fail the copy's `Live.validate`, and no reply would join; a send whose identity or
-baseline cannot be had is not made (`session_changed`), since no reply to it could be matched. Then, for a session
+withdrawal while the send waited for the lock: else `not_sent`, nothing typed; the review of Task 35c). A send whose
+baseline cannot be had is not made (`session_changed`), since no reply to it could be matched. For a session
 that a discussion binds, one writer at a time (`_other_writer`; C8.6): the director's store is read now, and nothing
 is typed while a turn of the session's discussions is `received`, `submitting` or `waiting`, or while a message of
 John's that the gateway carries to one of them is in its hold, `sending` or `saved` and that store does not show
 its turn yet, nor while the store cannot be read: the send ends refused, `turn_unsettled`, its baseline never kept,
 and John's message is held with Send again, `Held: nothing sent`. The chat then takes a
-`fresh-context` divider when the session's `claude_session_id`, as the identity names it, is not the one that the last
-send to the session took its identity in (§7.7, UX-9): agent-deck's listing as the copy reads it at the send, which the
-gateway's catalog follows up to 10 s behind, so that no restart between two sends goes unseen. The divider stands just
+`fresh-context` divider when the session's `claude_session_id`, as the catalog names it, is not the one of the last
+send to the session (§7.7, UX-9). The divider stands just
 before John's message that the send carries, with his message's time to the millisecond before it, since the send that
 met the new conversation is that message's (the coordinator's ruling on Task 34); a send that carries none draws it at
 the send. The text goes on stdin, and no log holds it or agent-deck's echo of it (`message`).
@@ -164,19 +159,16 @@ app's opens is made and recorded by one transaction (`open_chat`), for `POST /v1
 question alike. The chat that `POST /v1/chats` opens for any session of the catalog is `session_chat`'s, made empty,
 out of the stream, when the store holds none (`empty`; C3.4).
 
-**Without the copy** (John's J84 of 2026-11-30; the contracts' C8.17). The copy gives the route three things: leave
-to write, the session's identity and baseline, and the reply's poll. While it does not allow the write
-(`router_drift`), a message of John's, the ops `message` and `resend`, his answer in the app to a steward's
-question, the op `answer` of an `stq:` item (John's J99 of 2026-12-01; `own_way_carries`), and a steward's More,
-Drop, Digest and D-n undo (STEWARD_OPS; the coordinator's ruling of 2026-12-02), each is carried all the
-same, by the gateway's own way (`_own_way`): the same send, once, under the same lock, row and record; its own
+**The gateway's own way** (John's J84 of 2026-11-30; the contracts' C8.17), which every send goes since CC-271,
+whatever its op and whoever gave it (`_own_way`): once, under the one lock, row and record; its own
 guards before a key, the session's own question open (`menu`) and a Pi session at work (`working`); a baseline
-that is the time and version
-of the session's last response, as agent-deck's `session output` gives it, marked `own_way`; agent-deck's answer
+that is the mark and the place of the end of the session's own record, or, where the gateway reads none, the time and
+version of the session's last response, as agent-deck's `session output` gives it, marked `own_way`; agent-deck's answer
 for the outcome, and for one that it leaves `uncertain` the session's own record, which makes it `sent` where it
-shows one more prompt of the text; and the reply read by `session output` once the session's turn is over
+shows one more prompt of the text; and the reply read once the session's turn is over
 (`_own_poll`). A Pi session's send goes without agent-deck's guard of the input prompt, which 1.16.40 never finds
-in Pi's composer. Every other write of the path is refused `router_drift` as before.
+in Pi's composer. (Until CC-271 the approved copy of the director's code gave a send its leave, its baseline and its
+reply's poll wherever it allowed the path. No send ever went so.)
 
 A chat's messages, the reply, a divider and John's own, are stored withheld in their events when the chat is Positron's
 (C1.6; the coordinator's ruling on Task 22: a conductor's chat is Positron's exactly when `is_positron` says so for its
@@ -228,7 +220,6 @@ from agent_inbox.executors.discussion import (NOT_SENT_LINE, SEND_REPLY_KEY, bac
                                               record_delivery, repark, still_parked, stored_message, turn_key,
                                               write_event)
 from agent_inbox.executors.questionlock import deck_completed, dispatch
-from agent_inbox.executors.router import writable_copy
 from agent_inbox.ids import STEWARD, new_uuid
 from agent_inbox.launch import development_env
 from agent_inbox.lifecycle import reopen, stream_of
@@ -255,7 +246,7 @@ from agent_inbox.shape.suggestedask import is_suggested
 from agent_inbox.shape.wardenhold import is_hold
 from agent_inbox.sources import read_output
 from agent_inbox.store import IN_FLIGHT_STATES, get_item, put_item, put_message, txn
-from agent_inbox.vocab import CHAT_UNDER_QUESTION, DELIVERY, REFUSALS, GatewayError, line as vocab_line
+from agent_inbox.vocab import CHAT_UNDER_QUESTION, DELIVERY, GatewayError, line as vocab_line
 # Rule 5's own, so that each has one copy: the chats that a reply brings back, and the reading of the newest request
 # that a read of the copy found in the session's transcript.
 from agent_inbox.withdrawal import _BROUGHT_BACK, AWAITS_REPLY, _observed_request, settle_unapplied
@@ -330,23 +321,20 @@ _SAID_BEFORE = "said_before"
 _TURNS_APART = "\n\n"  # what the copy's reader puts between two assistant messages of one turn (`_add_text`)
 _GIVEN_BACK = "given_back"  # the mark, in its row of `answers`, of a Send again whose hold was undone or dropped
 _OWN_WRITE_MARK = {True: {_OWN_WRITE: True}, False: {}}
-# The gateway's own way (J84; the module's "Without the copy"): the writes of John's that it carries while the copy
-# does not allow them, his chat messages and their Send again; the baseline's mark of a send made so, whose reply
-# is read by agent-deck's `session output`; how long and how often a session's own record is read for John's text
+# The gateway's own way (J84; the module's section on it): John's own words, his chat messages and their Send again;
+# the baseline's mark of a send; how long and how often a session's own record is read for John's text
 # after a send that agent-deck could not confirm; and how often the reply of a remote's session is looked for.
-_OWN_WAY_OPS = ("message", "resend")
+_OWN_WORDS = ("message", "resend")
 _TURN_READ = (WARDEN_OP, SUGGESTED_OP)  # and the sends whose own look, under the session's lock, reads its turn over
 # A steward's own lines that the app types for John (C8.6; the steward text's section 9, "What John types"):
 # `<q-id> more`, `<q-id> drop`, `digest` and `D-<n> undo`. Each is a line of its own there, which a bare typed line
-# carries, so the gateway's own way types them too while no copy allows the path (the coordinator's ruling of
-# 2026-12-02 on J99), delivered by the session's record as a steward's answer is.
+# carries, delivered by the session's record as a steward's answer is.
 STEWARD_OPS = ("more", "drop", "digest", "undo-decision")
-# How long after each try of a steward's line that was refused before a key the next one is made, while no copy
-# carries the path (`apply_typed`): the first delays of an answer's own tries (`redelivery.DELAYS_S`). After the
-# last, the hold is dropped `Not sent`, nothing typed.
+# How long after each try of a steward's line that was refused before a key the next one is made (`apply_typed`): the
+# first delays of an answer's own tries (`redelivery.DELAYS_S`). After the last, the hold is dropped `Not sent`,
+# nothing typed.
 TYPED_RETRY_S = (5.0, 15.0, 30.0)
 _OWN_WAY = "own_way"
-_STEWARD_QUESTION = "stq:"  # the id of a steward's question, whose answer of the app's goes by the own way too (J99)
 _QUEUED_COMMAND = "queued_command"  # a Claude transcript's attachment for a line read while a turn ran (`prompts_of`)
 # A steward's answer that was typed and that its session's record does not show yet (John's ruling of 2026-12-02
 # on J99): the send's row is `sent`, its outcome's code UNSEEN, and its baseline keeps WATCH, how many prompts of
@@ -367,8 +355,6 @@ QUEUED_MOST_S = 6 * 3600.0  # ... and how long the record may gain nothing while
 AWAY_S = 1800.0  # but a longer time than this between two readings, their host away, say, counts for none of it
 _TAG = re.compile(r"\s+#[a-z]+\Z", re.IGNORECASE)  # what pi-smart-router takes off the end of a line
 _RECORDED = ("pi", "claude")  # the tools whose sessions keep a record that the gateway reads (`executors.native`)
-# C11.1's line for a write paused on the conductor path, as C11.4's lines print theirs, without a closing period.
-_PAUSED = REFUSALS["router_drift"][1].format(path="conductor").removesuffix(".")
 
 
 def send_argv(cfg: Config, session: Session, *, guarded: bool = True) -> list[str]:
@@ -391,7 +377,7 @@ async def send(ctx: Context, session: Session, text: str, *, chat_id: str, op: s
     """Send `text`, as it is to be typed, to `session` once, for the hold `hold_id` of `device_id`'s write `op` (C2.3),
     its reply to come in the chat `chat_id`, and return `{"state", "code", "send_id"}`: `sent`, its code None or
     `queued` for a line that a working Claude session queued (C8.6); `uncertain`; or `refused`, its code `working` or
-    `menu` for agent-deck's refusals before typing, `session_changed`, `session_stopped`, `router_drift` or `not_sent`,
+    `menu` for agent-deck's refusals before typing, `session_changed`, `session_stopped` or `not_sent`,
     `turn_unsettled` for a send into a session that a discussion binds while a writer of the discussion route
     stands before it (`_other_writer`), or the code that `before` gave;
     and for a send that `settle_cut_off` settled meanwhile, the state that it gave the row, with no code. `send_id`
@@ -411,7 +397,7 @@ async def send(ctx: Context, session: Session, text: str, *, chat_id: str, op: s
     write was accepted for. `before`, when given, is the caller's own check
     of the session, one that reads it and so is awaited, which `wanted`, read in a transaction, cannot be: it is
     awaited under the session's lock with the catalog's row of the session as read again, once that row is still the
-    session that the write was accepted for and before its identity and its baseline are taken; a code that it
+    session that the write was accepted for and before its baseline is taken; a code that it
     returns ends the send `refused` with that code, nothing typed, and None lets the send go on."""
     return await _send(ctx, session.id, text, chat_id=chat_id, op=op, item_id=item_id, message_id=None,
                        device_id=device_id, hold_id=hold_id, send_id=send_id, wanted=wanted,
@@ -490,23 +476,11 @@ async def _locked(ctx: Context, send_id: str, attempt: _Send, text: str, flight:
                   wanted: Callable[[sqlite3.Connection], bool] | None = None, own_write: bool = False,
                   before: Callable[[Session], Awaitable[str | None]] | None = None) -> dict:
     """The send whose row is `send_id`, under its session's lock, and its outcome (`_settle`): the checks, each a
-    refusal with nothing typed, then the identity and the baseline, kept in the row with the fresh-context divider
-    while the write is still `wanted` (`_baselined`) and no writer of the discussion route stands before the send
-    (`_other_writer`, read just before that), and last agent-deck's call, made once. The session read again
+    refusal with nothing typed, and then the send itself (`_own_way`). The session read again
     must still be the one that the write was accepted for (`_still_its`), else `session_stopped` or `session_changed`:
     a remote that lists a row under a hera session's id, which the catalog's merge lays over hera's, takes no send (the
     whole-branch review's F7). Then the caller's own check of that row, `before`, where it gave one, is awaited, and a
-    code that it returns is the send's refusal (`send`). A send to a remote's session before its supervised test says
-    that its outcome may be unconfirmed (`remote_unproven`, C11.4).
-
-    **No copy sends into a Pi session** (the coordinator's ruling of 2026-12-04; CC-138): where the copy allows
-    the path, a write into a Pi session that is no conductor's own goes by the gateway's own way all the same
-    (`_own_way`), whatever its op, a declared poll's label among them. The copy's way would take the session's
-    identity and its baseline from the director's launcher, which knows no Pi session: such a send was refused
-    `session_changed` every time, with nothing typed. The kill switch, the breaker and the path's own refusals
-    are met first, as for any send, so a write that only a copy carries (`own_way_carries`) still waits for one;
-    and the own way holds the send to the session's own record (`_mid_call`). A conductor's own session goes by
-    the copy whatever its tool, as before, and is then not held to that record: none is a Pi session today."""
+    code that it returns is the send's refusal (`send`). The kill switch and the breaker refuse any send, `not_sent`."""
     async with ctx.locks.lock(attempt.session_id):
         now = ctx.clock.now()
         current = None if ctx.catalog is None else ctx.catalog.session(attempt.session_id)
@@ -521,76 +495,16 @@ async def _locked(ctx: Context, send_id: str, attempt: _Send, text: str, flight:
             if refused is not None:
                 return _settle(ctx, send_id, attempt, "refused", refused, now)
         try:
-            copy_dir = writable_copy(ctx, now, path="conductor")
-        except GatewayError as refusal:
-            if refusal.code == "router_drift" and own_way_carries(attempt.op, attempt.item_id, attempt.device_id):
-                # No copy carries it: the gateway's own way, for a message of John's (J84) and for his answer to
-                # a steward's question (J99)
-                return await _own_way(ctx, send_id, attempt, text, flight, current, wanted, own_write)
-            code = "router_drift" if refusal.code == "router_drift" else "not_sent"
-            return _settle(ctx, send_id, attempt, "refused", code, now)
-        if current.tool == "pi" and attempt.conductor is None:
-            # A copy allows the path, and can deliver nothing into a Pi session itself: the director's launcher
-            # knows no Pi session, so its identity and its baseline are never had. The gateway's own way carries
-            # every write into one, under its own guards (the coordinator's ruling of 2026-12-04; CC-138).
-            return await _own_way(ctx, send_id, attempt, text, flight, current, wanted, own_write)
-        if await _codex_mid_call(ctx, attempt, current):  # a dialog of Codex's takes a typed character (C8.27)
-            log_event("conductor.mid_call", send=send_id, op=attempt.op)
-            return _settle(ctx, send_id, attempt, "refused", "working", ctx.clock.now())
-        identity = await _identity(ctx, copy_dir, current)
-        taken = None if identity is None else await Transcripts(ctx.cfg, lambda: copy_dir, run=ctx.run).snapshot(
-            identity, current.tool)
-        if taken is None or taken.get("outcome") == "held" or not isinstance(taken.get("state"), dict):
-            log_event("conductor.no_baseline", session=attempt.session_id, op=attempt.op)
-            return _settle(ctx, send_id, attempt, "refused", "session_changed", ctx.clock.now())
-        baseline = {"identity": identity, "state": taken["state"], **_OWN_WRITE_MARK[own_write]}
-        writer = await _other_writer(ctx, attempt.session_id)
-        if writer is not None:  # a discussion's writer stands before this send: nothing is typed (C8.6)
-            log_event("conductor.one_writer", send=send_id, op=attempt.op, cause=writer)
-            return _settle(ctx, send_id, attempt, "refused", _ONE_WRITER, ctx.clock.now())
-        refused = _baselined(ctx, send_id, attempt, baseline, wanted)
-        if refused is not None:
-            # never to be made: refused by its code, its write no longer wanted or the switches set meanwhile, or,
-            # settled meanwhile, what that settle gave the row, which `_settle` returns
-            return _settle(ctx, send_id, attempt, "refused", refused, ctx.clock.now())
-        from agent_inbox.executors.questionlock import permit
-        async with permit(ctx, current) as ready:
-            if not ready:
-                return _settle(ctx, send_id, attempt, "refused", "menu", ctx.clock.now())
-            flight.called_at = ctx.clock.monotonic()
-            result = await dispatch(ctx.run(send_argv(ctx.cfg, current), stdin=text, timeout=SEND_TIMEOUT_S,
-                                            env=development_env(ctx.cfg)), deck_completed)
-        state, code = _outcome(result, send_id)
-        unproven = current.remote is not None and not ctx.cfg.remote_delivery_proven
-        return _settle(ctx, send_id, attempt, state, code, ctx.clock.now(), remote_unproven=unproven)
-
-
-# Without the copy (J84): the gateway's own way.
-
-def own_way_carries(op: str, item_id: str | None, device_id: str | None) -> bool:
-    """Whether the gateway's own way carries a write of the conductor path while no copy allows it: a message of
-    John's and its Send again (J84); and his answer to a steward's question, the op `answer` of an `stq:` item, in
-    the steward's own grammar (`executors.steward.answer_text`; John's J99 of 2026-12-01), given in the app, where
-    it is held with its Undo; and a steward's More, Drop, Digest and D-n undo, each a line of the steward's own
-    grammar (STEWARD_OPS; the coordinator's ruling of 2026-12-02). Not an answer from a notification, the pseudo
-    device's, which is not held (C7.3); nor a declared poll's label, which the path's refusal still meets. And
-    his answer to a call that pi-warden held in a Pi session (WARDEN_OP; `executors.wardensteer`), which is a
-    message into the session's chat and nothing else; and his answer to a message's suggested replies, a reply or his
-    own words (SUGGESTED_OP; `executors.suggestedsend`; CC-234), which is one too.
-
-    This is what the own way carries WHILE NO COPY ALLOWS THE PATH. Where one allows it, every write into a Pi
-    session goes by the own way, whatever its op (`_locked`; CC-138)."""
-    if op in _OWN_WAY_OPS or op in STEWARD_OPS or op in _TURN_READ:
-        return True
-    return (op == "answer" and isinstance(item_id, str) and item_id.startswith(_STEWARD_QUESTION)
-            and device_id != HA_DEVICE)
+            ctx.switches.check_writes(now)
+        except GatewayError:
+            return _settle(ctx, send_id, attempt, "refused", "not_sent", now)
+        return await _own_way(ctx, send_id, attempt, text, flight, current, wanted, own_write)
 
 
 async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight: _Flight, current: Session,
                    wanted: Callable[[sqlite3.Connection], bool] | None, own_write: bool) -> dict:
-    """`_locked`, from where the approved copy would give the session's identity and baseline, for a message of
-    John's while no copy allows it (`router_drift`: none approved, its files changed, or its path paused): the
-    send made by agent-deck all the same, with nothing of the director's.
+    """`_locked`, once its checks are passed: the send made by agent-deck, with nothing of the director's
+    (J84; CC-271).
 
     In this order, each a refusal with nothing typed: the session's own question is open, by the reading that the
     gateway keeps of a Pi or a Claude session (`menu`: text typed then would go into the question's box; but not
@@ -640,7 +554,7 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     if asking(None if ctx.pinative is None else ctx.pinative.readings(), current.id) is True:
         return _settle(ctx, send_id, attempt, "refused", "menu", ctx.clock.now())
     pi, command = current.tool == "pi", text.strip().startswith(COMMANDS)
-    words = pi and attempt.op in _OWN_WAY_OPS and not command
+    words = pi and attempt.op in _OWN_WORDS and not command
     resume = pi and attempt.message_id is not None and text.strip() == RESUME
     works = pi and current.status == "running" and attempt.op not in _TURN_READ
     if works and not (words or resume):
@@ -715,7 +629,7 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     baseline = {_OWN_WAY: True, "identity": {"thread": current.claude_session_id},
                 "state": {**stood, **(_behind_the_same(ctx.db, current.id, text) if into else {})},
                 **_OWN_WRITE_MARK[own_write]}
-    refused = _baselined(ctx, send_id, attempt, baseline, wanted, own_way=True)
+    refused = _baselined(ctx, send_id, attempt, baseline, wanted)
     if refused is not None:
         return _settle(ctx, send_id, attempt, "refused", refused, ctx.clock.now())
     from agent_inbox.executors.questionlock import permit
@@ -765,6 +679,7 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
             _watch(ctx, send_id, typed, ctx.clock.now(), stood.get(_FROM))
             log_event("conductor.own_watched", send=send_id)
             state, code = "sent", UNSEEN
+    # a remote's session, before its supervised test: the outcome may be unconfirmed (`remote_unproven`, C11.4)
     unproven = current.remote is not None and not ctx.cfg.remote_delivery_proven
     return _settle(ctx, send_id, attempt, state, code, ctx.clock.now(), remote_unproven=unproven,
                    idle_enter=entered)
@@ -780,7 +695,7 @@ def _asked(ctx: Context, attempt: _Send, text: str) -> str | None:
     if attempt.op == "answer":
         return attempt.item_id
     chat = get_item(ctx.db, attempt.chat_id)
-    if attempt.op not in _OWN_WAY_OPS or text.lstrip().startswith(COMMANDS) or text.rstrip().endswith(("?", "\u061f")) \
+    if attempt.op not in _OWN_WORDS or text.lstrip().startswith(COMMANDS) or text.rstrip().endswith(("?", "\u061f")) \
             or chat is None or chat["chat"] is None:
         return None
     if _asks_apart(ctx.db, attempt.session_id):
@@ -1749,7 +1664,7 @@ async def _other_writer(ctx: Context, session_id: str) -> str | None:
     The session is one that a discussion binds where the chat that the store holds for it names a binding, as the
     engine keeps it from the director's store: a chat that binds none is read nothing for, and its sends go as they
     always did. The copy's marker `handover` is not read: the rule holds with it and without, since a declared
-    poll's label, a steward call and a No, then chat's text are typed into a bound session under either copy, and
+    poll's label, a steward call and a No, then chat's text are typed into a bound session too, and
     the director's reading of bare words is older than the handover. The director's store is read now, in one
     read off the event loop (`Sources.discussions`), under the session's lock, which the discussion route's submit
     takes too, and the gateway's own messages after it with nothing awaited between that and the call of agent-deck
@@ -1792,18 +1707,14 @@ def _still_its(current: Session | None, attempt: _Send) -> str | None:
 
 
 def _baselined(ctx: Context, send_id: str, attempt: _Send, baseline: dict,
-               wanted: Callable[[sqlite3.Connection], bool] | None = None, *, own_way: bool = False) -> str | None:
+               wanted: Callable[[sqlite3.Connection], bool] | None = None) -> str | None:
     """In one transaction, just before agent-deck is called, and only while the send's row is still `sending`, so
     that a send settled meanwhile is never made; while its write is still `wanted`, read in this transaction, so that
     nothing is typed for a write settled while the send waited for the session's lock (the review of Task 35c); and
-    while the copy still allows it, the three routes' one check made again (`router.writable_copy`: the kill switch,
-    the breaker, the copy's files and the path's pause), so that a switch set while the copy took the session's
-    identity and its snapshot, each up to the launcher's 30 s, stops the send (M19 of the whole-branch review), the
-    paths that a failed files check pauses kept: the chat's fresh-context divider (`_fresh_context`), and the row's
-    baseline, the identity and the snapshot's state, which a cut-off row's settle reads as the send having gone so far
-    that it may have been typed. None for a send still to be made, else the code of its refusal: `not_sent`, or
-    `router_drift` for the copy and the path. A send by the gateway's own way (`own_way`) is checked again against
-    the kill switch and the breaker alone, no copy carrying it."""
+    while neither the kill switch nor the breaker is set, read again, so that a switch set while the session's record
+    was read stops the send (M19 of the whole-branch review): the chat's fresh-context divider (`_fresh_context`), and
+    the row's baseline, which a cut-off row's settle reads as the send having gone so far
+    that it may have been typed. None for a send still to be made, else the code of its refusal, `not_sent`."""
     with txn(ctx.db):
         if ctx.db.execute("SELECT 1 FROM conductor_sends WHERE send_id = ? AND state = 'sending'",
                           (send_id,)).fetchone() is None:
@@ -1812,13 +1723,10 @@ def _baselined(ctx: Context, send_id: str, attempt: _Send, baseline: dict,
             log_event("conductor.not_wanted", send=send_id, op=attempt.op)
             return "not_sent"
         try:
-            if own_way:  # no copy carries it: the kill switch and the breaker alone are read again (J84)
-                ctx.switches.check_writes(ctx.clock.now())
-            else:
-                writable_copy(ctx, ctx.clock.now(), path="conductor")
-        except GatewayError as refusal:  # caught here, so that a pause the files check wrote is committed
+            ctx.switches.check_writes(ctx.clock.now())
+        except GatewayError as refusal:
             log_event("conductor.refused_at_send", send=send_id, op=attempt.op, code=refusal.code)
-            return "router_drift" if refusal.code == "router_drift" else "not_sent"
+            return "not_sent"
         _fresh_context(ctx, attempt, baseline["identity"].get("thread"), ctx.clock.now())
         ctx.db.execute("UPDATE conductor_sends SET baseline = ? WHERE send_id = ?",
                        (json.dumps(baseline, ensure_ascii=False), send_id))
@@ -1892,7 +1800,7 @@ def _insert(db: sqlite3.Connection, send_id: str, attempt: _Send, text: str, now
     """The send's row of `conductor_sends`, in the caller's transaction, `sending`: its prompt the text typed, which a
     poll must match, and the hold and the device of the write that it carries, which its record names after a restart
     too, and its own stamp, `now`, by which prune ages it once its hold is gone (the coordinator's ruling on Task 36, in
-    40c); its baseline, the identity and the snapshot's state (§7.5), is kept in it later (`_baselined`), and with it
+    40c); its baseline (§7.5) is kept in it later (`_baselined`), and with it
     the request that a poll gives (`_learned`)."""
     db.execute("INSERT INTO conductor_sends (send_id, session_id, chat_id, message_id, item_id, op, prompt, baseline, "
                "sent_at, state, reply_message_id, hold_id, device_id, created_at) "
@@ -1989,8 +1897,8 @@ def _turn_follows(ctx: Context, chat_id: str, now: float) -> None:
 
 def _fresh_context(ctx: Context, attempt: _Send, thread: str | None, now: float) -> None:
     """In the caller's transaction: a `fresh-context` divider in the stored chat of the send `attempt` when `thread`,
-    the session's `claude_session_id` as the identity of this send names it, is not the conversation that the last send
-    to the session took its identity in, both known (§7.7, UX-9): the conductor route binds no identity, so the divider
+    the session's `claude_session_id` as this send's baseline names it, is not the conversation of the last send
+    to the session, both known (§7.7, UX-9): the conductor route binds no identity, so the divider
     is how John sees that the session no longer holds what was said before. It is keyed by that last send, so that one
     change is drawn once, however many sends meet it, and it stands at `_divider_at`."""
     last = ctx.db.execute("SELECT send_id, baseline FROM conductor_sends WHERE session_id = ? AND baseline IS NOT NULL "
@@ -2035,7 +1943,7 @@ async def send_message(ctx: Context, chat: dict, message: dict, *, own_write: bo
 async def send_again(ctx: Context, chat: dict, message: dict) -> dict | None:
     """Send again of a message that the direct route held (C3.4, CC-20, §7.7): John's new `message`, stored under
     its `resend_id` with the text of the message that it sends again and `sending` as its applier left it, sent by
-    the direct route to the session's current conversation, with a fresh identity and a fresh baseline, as any send
+    the direct route to the session's current conversation, with a fresh baseline, as any send
     takes them (`send`), its row and its record op `resend`; and the message's delivery as the send left it, the
     direct route's (C2.2), None for a message no longer stored. A Send again that its acceptance settled for its
     discussion never comes here: it is sent again as a turn of that discussion, by R2 (`api.chats._sender`; John's
@@ -2167,7 +2075,7 @@ def delivery_of(state: str, code: str | None, now: float, tz: str, *, remote_unp
     if code == "session_stopped":
         stopped = vocab_line(DELIVERY[("session_stopped", "not-sent")], tz, time=ts(now))  # HH:MM in hera's zone
         return delivery("session_stopped", stopped), code
-    return delivery("refused", _PAUSED if code == "router_drift" else NOT_SENT_LINE), code
+    return delivery("refused", NOT_SENT_LINE), code
 
 
 def _johns_outcome(ctx: Context, attempt: _Send, state: str, code: str | None, now: float,
@@ -2226,15 +2134,15 @@ async def apply_typed(ctx: Context, hold: dict) -> NotSent | None:
     item and carries no message, so its hold is all the app is told of it: a hold whose line cannot be made, its
     steward no longer a conductor that the catalog names or its target out of form, types nothing, is logged as
     `conductor.not_typed`, and says so (`NOT_SENT`), and so does one whose send the route refused before anything was
-    typed, `refused` whatever its code (the session stopped, gone or changed, no identity or baseline, the copy's or
-    the switches' refusal at the call, or agent-deck's own refusal before typing), so that the hold manager drops its
+    typed, `refused` whatever its code (the session stopped, gone or changed, no baseline, the switches' refusal at
+    the call, or agent-deck's own refusal before typing), so that the hold manager drops its
     hold `not_sent` with C11.2's line, never leaving it `applied` (the coordinator's ruling on Tasks 30c and 31, in
     35c; the whole-branch review's F3). A send that was made, or whose text may have landed, leaves the hold
     applied.
 
-    While no copy carries the path the gateway's own way types the line (`own_way_carries`; the coordinator's
-    ruling of 2026-12-02 on J99), and a try that it refused before a key is made again, TYPED_RETRY_S after each,
-    a whole try under every check each time; only after the last is the hold dropped. A line that was typed is
+    A try that was refused before a key is made again, TYPED_RETRY_S after each, a whole try under every check each
+    time (the coordinator's ruling of 2026-12-02 on J99), but none while the kill switch or the breaker stands; only
+    after the last is the hold dropped. A line that was typed is
     never typed again: a try is made again only after a refusal, which types nothing."""
     typed = _typed(ctx, hold)
     if typed is None:
@@ -2248,33 +2156,15 @@ async def apply_typed(ctx: Context, hold: dict) -> NotSent | None:
                            host=HERA)  # a steward's session is hera's own
         if sent["state"] != "refused":
             return None
-        # Refused before a key, nothing typed. Where the gateway's own way made the try, no copy carrying the
-        # path, the line is John's still and is tried again, each try a whole one under every check, as an
-        # answer's is (C8.21); a copy's refusal, and the switches', drop the hold as ever.
+        # Refused before a key, nothing typed: the line is John's still, and is tried again, as an answer's is (C8.21)
         try:
-            own = not steward_path_carried(ctx)
-        except GatewayError:  # the kill switch or the breaker since: no try more
-            own = False
-        if not waits or not own or sent["code"] in _NO_RETRY:
+            ctx.switches.check_writes(ctx.clock.now())
+        except GatewayError:  # the kill switch or the breaker: no try more
+            return NOT_SENT
+        if not waits:
             return NOT_SENT
         log_event("conductor.typed_retry", hold=hold["hold_id"], op=hold["op"], cause=sent["code"])
         await asyncio.sleep(waits.pop(0))
-
-
-_NO_RETRY = ("router_drift", "writes_disabled", "breaker_tripped")  # refusals that no waiting of the applier's mends
-
-
-def steward_path_carried(ctx: Context, now: float | None = None) -> bool:
-    """Whether an approved copy carries a write of the `conductor` path now (`executors.router.writable_copy`),
-    as against the gateway's own way, which carries a steward's lines while none does (`own_way_carries`). The
-    kill switch's and the breaker's refusals are raised as they are, for a call's acceptance to answer with."""
-    try:
-        writable_copy(ctx, ctx.clock.now() if now is None else now, path="conductor")
-    except GatewayError as refusal:
-        if refusal.code != "router_drift":
-            raise
-        return False
-    return True
 
 
 def _typed(ctx: Context, hold: dict) -> tuple[str, str, str | None, str] | None:

@@ -4,7 +4,8 @@ from pathlib import Path
 from agent_inbox.executors.steward import answer_text, send_steward_answer, settle
 from agent_inbox.readers.stewards import StewardReader, parse_status
 from agent_inbox.model import blank_item
-from tests.helpers import run, make_ctx, fake_runner, records, cut_off
+from tests.helpers import STOOD, run, make_ctx, fake_runner, records, cut_off
+from tests.helpers import scripted_polls  # noqa: F401  (autouse: this file scripts what a poll answers)
 
 FIX = Path(__file__).parent / "fixtures/conductor"
 SENT_AT = 1794091300.0
@@ -105,7 +106,9 @@ def answering(calls, *, sent=SENT, transcript=PENDING, during=None):
     async def runner(argv, *, stdin=None, timeout, env=None):
         calls.append((list(argv), stdin))
         if str(LAUNCHER) in argv:
-            return result({"identity": IDENTITY, "transcript": transcript}[argv[-1]])
+            return result(transcript)
+        if "output" in argv:
+            return result(STOOD)
         if during is not None:
             during()
         return sent if isinstance(sent, RunResult) else result(sent)
@@ -294,14 +297,11 @@ from tests.test_own_way import listed_at  # noqa: E402
 from tests.test_redelivery import turn  # noqa: E402
 
 
-def no_copy(ctx, how="none"):
-    """The context with no copy to carry a write of the conductor path: none approved, or the path paused; and its
+def no_copy(ctx):
+    """The context with no copy approved; and its
     runner one that answers agent-deck's send and its `session output` alone, the launcher never."""
-    if how == "none":
-        with txn(ctx.db):
-            ctx.db.execute("DELETE FROM meta WHERE key = ?", (COPY_KEY,))
-    else:
-        ctx.switches.pause_path("conductor", "router_drift", float(CTX_NOW))
+    with txn(ctx.db):
+        ctx.db.execute("DELETE FROM meta WHERE key = ?", (COPY_KEY,))
     own_way(ctx)
 
 
@@ -309,11 +309,10 @@ def typed(ctx):
     return [stdin for argv, stdin in ctx.calls if "send" in argv]
 
 
-@pytest.mark.parametrize("how", ["none", "paused"])
-def test_with_no_copy_to_carry_it_the_gateway_types_the_answer_itself(tmp_path, how):
+def test_with_no_copy_the_gateway_types_the_answer_itself(tmp_path):
     ctx = fleet(tmp_path)
     answer = in_flight(ctx, choice="B", condition="only if CI passes")
-    no_copy(ctx, how)
+    no_copy(ctx)
     got = run(send_steward_answer(ctx, get_item(ctx.db, STQ), answer))
     assert got == {"state": "sent", "code": None, "text": "Sent to nix-steward", "at": ts(CTX_NOW)}
     assert typed(ctx) == ["nix-4 B only if CI passes"]              # the steward's own grammar (C8.6), typed once
@@ -353,7 +352,6 @@ def test_the_stewards_own_reply_settles_an_answer_that_the_gateway_typed_itself(
     applied = {"state": "applied", "code": None, "text": "✓ Applied", "at": ts(SENT_AT + 15)}
     assert (item["state"], item["stream"], item["answer"]["receipt"]) == ("answered", None, applied)
     assert answers_row(ctx)[:2] == ("applied", applied) and heard == []  # it left `sending` at its delivery
-    assert not any(str(LAUNCHER) in argv for argv, _ in ctx.calls)
 
 
 def test_the_stewards_ledger_line_settles_one_with_no_reply_read_at_all(tmp_path):
@@ -438,9 +436,8 @@ def test_a_question_decided_at_the_terminal_while_its_answer_waits_closes_and_th
                                            "not applied")
 
 
-def test_an_answer_from_a_notification_is_not_typed_by_the_own_way_nor_kept(tmp_path):
-    # It has no hold and no Undo (C7.3): what a copy does not carry is refused for it as before.
-    ctx = fleet(tmp_path)
+def from_a_notification(ctx):
+    """John's answer to the question, its item `sending`, as a tap on its card leaves it: the pseudo device's."""
     answer = {**in_flight(ctx), "device_id": HA_DEVICE, "signature": None}
     with txn(ctx.db):
         ctx.db.execute("UPDATE answers SET device_id = ?", (HA_DEVICE,))
@@ -448,8 +445,25 @@ def test_an_answer_from_a_notification_is_not_typed_by_the_own_way_nor_kept(tmp_
         stored["answer"].update(by="ha", device_id=None, via="iphone")
         put_item(ctx.db, stored, CTX_NOW, ctx.tag_key)
     no_copy(ctx)
+    return answer
+
+
+def test_an_answer_from_a_notification_is_typed_with_no_copy_approved(tmp_path):
+    # Until CC-271 a copy alone carried it, and with none approved it was refused `router_drift` (C8.17).
+    ctx = fleet(tmp_path)
+    answer = from_a_notification(ctx)
     got = run(send_steward_answer(ctx, get_item(ctx.db, STQ), answer))
-    assert (got["state"], got["code"]) == ("refused", "router_drift") and typed(ctx) == []
+    assert got["state"] == "sent" and typed(ctx) == ["nix-4 A"]
+    assert get_item(ctx.db, STQ)["state"] == "answered"
+
+
+def test_an_answer_from_a_notification_that_could_not_be_typed_is_refused_and_not_kept(tmp_path):
+    # It has no hold and no Undo (C7.3): of one that nothing was typed of, John is told, and it is not tried again.
+    ctx = fleet(tmp_path)
+    answer = from_a_notification(ctx)
+    ctx.cfg.kill_switch_path.touch()
+    got = run(send_steward_answer(ctx, get_item(ctx.db, STQ), answer))
+    assert (got["state"], got["code"]) == ("refused", "not_sent") and typed(ctx) == []
     assert get_item(ctx.db, STQ)["state"] == "refused" and read_waits(ctx.db) == {}
 
 
@@ -471,7 +485,7 @@ def test_an_answer_is_accepted_and_typed_after_its_hold_while_no_copy_is_approve
                              created=int(CTX_NOW))
             return r.status, await r.json()
     status, said = run(answer())
-    assert status == 202, said                                       # no `router_drift`: the gateway has a way of its own
+    assert status == 202, said                                       # with no copy approved
     run(ctx.holds.tick(CTX_NOW + 4))
     assert typed(ctx) == ["nix-4 A"] and get_item(ctx.db, STQ)["state"] == "answered"
     assert records(ctx, "steward-answer")[0]["state"] == "sent"
@@ -727,11 +741,11 @@ def blocked_at(ctx, where, started, release):
     answers it, and recorded so."""
     async def runner(argv, *, stdin=None, timeout, env=None):
         ctx.calls.append((list(argv), stdin))
-        if (argv[-1] if str(LAUNCHER) in argv else "send") == where:
+        if ("output" if "output" in argv else "send") == where:
             started.set()
             await release.wait()
-        if str(LAUNCHER) in argv:
-            return result({"identity": IDENTITY, "transcript": PENDING}[argv[-1]])
+        if "output" in argv:
+            return result(STOOD)
         return result(SENT)
     return runner
 
@@ -796,7 +810,7 @@ def test_an_answer_whose_applier_is_cancelled_while_agent_deck_types_is_uncertai
     assert again["rev"] == item["rev"] and len(heard) == 1 and sends(ctx.calls) == ["nix-4 A"]  # settled once
     assert (status, replay["replayed"], replay["receipt"]) == (202, True, uncertain)
 
-@pytest.mark.parametrize("where", ["files", "link", "identity"])
+@pytest.mark.parametrize("where", ["files", "link", "output"])
 def test_an_answer_cut_off_before_anything_was_typed_is_not_sent_and_back_in_its_run(tmp_path, where):
     # Cut off while the last look reads the steward's files; by a crash just after its send's id was kept on its row,
     # before the send's row was written; and while the conductor route takes the session's identity, before its
@@ -831,7 +845,7 @@ def test_an_answer_cut_off_before_anything_was_typed_is_not_sent_and_back_in_its
         "refused", "blocking", "Changed or answered at the terminal; nothing sent", not_sent)
     assert (answers_row(ctx)[:2], heard, sends(ctx.calls)) == (("refused", not_sent), [(STQ, None)], [])
     rows = send_rows(ctx)
-    assert [(r["state"], r["baseline"]) for r in rows] == ([("refused", None)] if where == "identity" else [])
+    assert [(r["state"], r["baseline"]) for r in rows] == ([("refused", None)] if where == "output" else [])
     (record,) = records(ctx, "steward-answer")
     assert (record["state"], record["code"], record["send_id"]) == (
         "refused", "cut_off", rows[0]["send_id"] if rows else None)  # a send named only when it has a row
@@ -1136,7 +1150,7 @@ def test_an_answer_that_agent_deck_is_called_for_past_its_executors_bound_is_lef
         return (held, held_row), got, await ticked(ctx, engine, ctx.clock.now())
     (held, held_row), got, settled = run(go())
     assert (held["state"], held["answer"]["receipt"]["state"], held_row) == ("sending", "sending", "sending")
-    assert (got["state"], sends(ctx.calls), [r["state"] for r in send_rows(ctx)]) == ("sent", ["nix-4 A"], ["sent"])
+    assert (got["state"], sends(ctx.calls)) == ("sent", ["nix-4 A"])
     assert (settled["state"], settled["answer"]["receipt"]["state"], answers_row(ctx)[0], heard) == (
         "not_applied", "not_applied", "not_applied", [])  # from `answered`, its delivery: none told
 
@@ -1342,7 +1356,7 @@ def test_an_answer_refused_while_its_send_takes_the_sessions_identity_is_typed_b
     answer = in_flight(ctx)
     engine, heard = engine_for(ctx)
     started, release = asyncio.Event(), asyncio.Event()
-    ctx.run = blocked_at(ctx, "identity", started, release)
+    ctx.run = blocked_at(ctx, "output", started, release)
     async def go():
         sending = asyncio.create_task(send_steward_answer(ctx, get_item(ctx.db, STQ), answer))
         await started.wait()
@@ -1369,13 +1383,7 @@ def test_an_answer_goes_only_into_its_questions_own_session(tmp_path, own):
     ctx = make_ctx(tmp_path / "ctx", with_fixture_fleet=True); calls = []
     answered = fake_runner({("session", "send"): {"success": True, "tagged": False, "submitted": True},
                             "transcript": {"outcome": "pending", "state": {}}}, calls)
-    async def runner(argv, *, stdin=None, timeout, env=None):  # the identity of whichever session is asked for
-        if str(LAUNCHER) in argv and argv[-1] == "identity":
-            calls.append((list(argv), stdin))
-            reply = json.dumps({"session": json.loads(stdin)["session"]["id"], "tool": "claude"}).encode()
-            return RunResult(0, json.loads(reply), len(reply), hashlib.sha256(reply).hexdigest(), False)
-        return await answered(argv, stdin=stdin, timeout=timeout, env=env)
-    ctx.run = runner
+    ctx.run = answered
     listed = json.loads((FIXTURES / "catalog_list.json").read_text())
     for row in listed:  # a row listed before the steward's own, named for the steward too
         row.update(status=own) if row["id"] == "5e6f7a8b-1794003600" else None

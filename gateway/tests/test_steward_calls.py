@@ -11,7 +11,7 @@ import pytest
 
 from agent_inbox.api.app import build_app
 from agent_inbox.executors import conductor
-from agent_inbox.executors.conductor import match_replies, own_way_carries, reply_of
+from agent_inbox.executors.conductor import match_replies, reply_of
 from agent_inbox.readers.run import RunResult
 from agent_inbox.routercopy import COPY_KEY
 from agent_inbox.store import get_item, txn
@@ -36,14 +36,11 @@ def calls(ctx):
             "undo-decision": ("/v1/decisions/nix-steward/D-2/undo", {"confirmed": True, "hold_ms": 3000}, "D-2 undo")}
 
 
-def no_copy(tmp_path, how="none"):
+def no_copy(tmp_path):
     ctx, d = setup(tmp_path)
     steward_file(ctx, "DECISIONS.md", append=JOHNS)
-    if how == "none":
-        with txn(ctx.db):
-            ctx.db.execute("DELETE FROM meta WHERE key = ?", (COPY_KEY,))
-    else:
-        ctx.switches.pause_path("conductor", "router_drift", float(NOW))
+    with txn(ctx.db):
+        ctx.db.execute("DELETE FROM meta WHERE key = ?", (COPY_KEY,))
     own_way(ctx)
     return ctx, d
 
@@ -69,16 +66,9 @@ def no_waits(monkeypatch):
     monkeypatch.setattr(conductor, "TYPED_RETRY_S", (0, 0, 0))
 
 
-def test_the_four_are_lines_of_the_stewards_own_that_the_own_way_carries():
-    assert conductor.STEWARD_OPS == ("more", "drop", "digest", "undo-decision")
-    assert all(own_way_carries(op, None, None) for op in conductor.STEWARD_OPS)
-    assert not own_way_carries("answer", "ask:d-1", None) and not own_way_carries("label", None, None)
-
-
-@pytest.mark.parametrize("how", ["none", "paused"])
 @pytest.mark.parametrize("op", ["more", "drop", "digest", "undo-decision"])
-def test_with_no_copy_to_carry_it_the_gateway_types_the_stewards_line_itself_once(tmp_path, op, how):
-    ctx, d = no_copy(tmp_path, how)
+def test_with_no_copy_the_gateway_types_the_stewards_line_itself_once(tmp_path, op):
+    ctx, d = no_copy(tmp_path)
     status, body = asked(ctx, d, op)
     assert status == 202, body                                        # no `router_drift`
     assert [stdin for _, stdin in sends(ctx)] == [calls(ctx)[op][2]]  # the steward's own grammar (C8.6), typed once
@@ -89,7 +79,7 @@ def test_with_no_copy_to_carry_it_the_gateway_types_the_stewards_line_itself_onc
     assert not any("transcript" in argv or "identity" in argv for argv, _ in ctx.calls)   # nothing of the director's
 
 
-def test_only_a_decision_that_john_recorded_himself_is_undone_by_the_own_way(tmp_path):
+def test_any_decision_of_the_stewards_file_is_undone_whoever_recorded_it(tmp_path):
     ctx, d = no_copy(tmp_path)
 
     async def undo(c, decision):
@@ -99,14 +89,9 @@ def test_only_a_decision_that_john_recorded_himself_is_undone_by_the_own_way(tmp
     async def go():
         async with client_for(build_app(ctx)) as c:
             return [await undo(c, one) for one in ("D-1", "D-9", "D-2")]
-    # D-1 is the steward's own default: refused as every undo was with no copy; D-9 is no decision; D-2 is John's
-    assert run(go()) == [(503, "router_drift"), (404, "unknown_decision"), (202, None)] and sends(ctx) == []
-    with_copy, d2 = setup(tmp_path / "copy")                          # a copy that carries the path takes any, as before
-
-    async def any_decision():
-        async with client_for(build_app(with_copy)) as c:
-            return (await post(c, d2, "/v1/decisions/nix-steward/D-1/undo", {"confirmed": True, "hold_ms": 3000})).status
-    assert run(any_decision()) == 202
+    # D-1 is the steward's own default, taken until CC-271 only while a copy was approved; D-9 is no decision; D-2 is
+    # John's
+    assert run(go()) == [(202, None), (404, "unknown_decision"), (202, None)] and sends(ctx) == []
 
 
 def test_the_kill_switch_refuses_each_of_the_four_as_ever(tmp_path):
@@ -193,12 +178,6 @@ def test_a_line_that_no_try_could_type_drops_its_hold_not_sent(tmp_path):
     state, reason, _ = hold_end(ctx, body["hold_id"])
     assert (state, reason["code"], reason["text"]) == ("dropped", "not_sent", "Not sent")
     assert [r["state"] for r in rows(ctx)] == ["refused"] * 4         # the first try and three more, nothing typed
-
-
-def test_a_copys_refusal_is_not_tried_again(tmp_path):
-    ctx, d = setup(tmp_path, send_reply=failed(2, NOT_FOUND))         # a copy approved, which carries the path
-    status, body = asked(ctx, d, "more")
-    assert hold_end(ctx, body["hold_id"])[0] == "dropped" and len(rows(ctx)) == 1
 
 
 def test_the_reply_to_a_line_given_to_a_turn_in_progress_is_what_that_turn_says_after_it():

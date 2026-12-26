@@ -26,7 +26,6 @@ from agent_inbox.executors import conductor
 from agent_inbox.executors.conductor import match_replies, send
 from agent_inbox.lifecycle import close
 from agent_inbox.readers.catalog import Catalog
-from agent_inbox.routercopy import COPY_KEY
 from agent_inbox.api.app import build_app
 from agent_inbox.store import CLOSED_ITEMS_KEPT_S, events_after, get_item, prune, put_item, txn
 from agent_inbox.withdrawal import send_in_flight
@@ -34,6 +33,7 @@ from tests import test_conductor_route as route
 from tests import test_steward_answers as stewards
 from tests.fakes import FakeSources
 from tests.helpers import client_for, run
+from tests.helpers import scripted_polls  # noqa: F401  (autouse: this file scripts what a poll answers)
 from tests.test_conductor_route import (IDENTITY, LISTED, MID, NOW, SID, STATUS, STEWARD_CHAT, STQ, answering,
                                         answers_row, completed, conductor_row, failed, messages, polls, relisted,
                                         result, rows, sent_message, steward_session, ticked_at)
@@ -225,22 +225,6 @@ def test_a_last_read_that_the_copy_holds_lets_the_send_go_all_the_same_and_bring
     assert logged(caplog, "conductor.unmatched") == [] and len(logged(caplog, "conductor.let_go")) == 1
 
 
-def test_no_send_is_let_go_while_no_copy_is_approved_to_read_it_once_more(tmp_path):
-    ctx, _ = sent_message(tmp_path)
-    (kept,) = ctx.db.execute("SELECT value FROM meta WHERE key = ?", (COPY_KEY,)).fetchall()
-    with txn(ctx.db):
-        ctx.db.execute("DELETE FROM meta WHERE key = ?", (COPY_KEY,))
-    ctx.run = answering(ctx.calls)
-    listing = hera_listing(ctx)
-    for at in (10, 70, 131, 400):
-        assert read(ctx, listing, at, there=False) == 0
-    assert states(ctx) == ["sent"] and polls(ctx) == []
-    with txn(ctx.db):
-        ctx.db.execute("INSERT INTO meta (key, value) VALUES (?, ?)", (COPY_KEY, kept["value"]))
-    assert read(ctx, listing, 460, there=False) == 0  # a copy again: read once more, and let go
-    assert states(ctx) == ["gone"] and len(polls(ctx)) == 1
-
-
 @pytest.mark.parametrize("listings", [
     # the host's listing fails at the moment its two minutes are up: nothing is judged on it, and the next that is
     # got, lacking the session still, lets the send go
@@ -276,9 +260,9 @@ def test_a_send_is_not_let_go_for_a_host_that_no_listing_names(tmp_path, caplog)
         run(ctx.catalog.refresh_local())
         ctx.catalog.set_hosts({})  # the catalog lacks the session, and holds no state of its host
         assert run(match_replies(ctx, ctx.clock.now())) == 0
-    assert states(ctx) == ["sent"] and len(polls(ctx)) == 4  # read on, as any send that waits
+    assert states(ctx) == ["sent"] and len(polls(ctx)) == 3  # read on from LISTING_WAIT_S, as any send that waits
     ctx.catalog = None  # and with no catalog at all nothing is judged either
-    assert ticked_at(ctx, 600) == 0 and states(ctx) == ["sent"] and len(polls(ctx)) == 5
+    assert ticked_at(ctx, 600) == 0 and states(ctx) == ["sent"] and len(polls(ctx)) == 4
     assert logged(caplog, "conductor.match_failed") == []  # no judgment is one that was made, not one that failed
 
 

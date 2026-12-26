@@ -277,7 +277,6 @@ def test_a_chat_message_is_not_typed_into_a_session_whose_dialog_stands(tmp_path
     from agent_inbox.executors import conductor
     reader = Reader(tmp_path)
     reader.round(), reader.round()
-    reader.ctx.switches.pause_path("conductor", "router_drift", CTX_NOW)   # as with no approved copy: the own way
     reader.pane.calls.clear()
     got = run(conductor.send(reader.ctx, PI, "Go on.", chat_id=f"chat:{SID}", op="message"))
     assert (got["state"], got["code"]) == ("refused", "menu") and reader.pane.calls == []

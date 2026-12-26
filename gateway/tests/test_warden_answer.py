@@ -107,13 +107,10 @@ class Held:
         return RunResult(0, self.reply, 1, "", False)
 
 
-def made(tmp_path, *, far=False, session=None, entries=HELD, paused=True):
+def made(tmp_path, *, far=False, session=None, entries=HELD):
     """A context whose engine has made the item of the session's hold, read by the real reader from the
-    session's file: `(ctx, deck, item)`. The path of the direct route is paused, as with no approved copy, so
-    that the gateway's own way carries the send. `ctx.device` is an enrolled device."""
+    session's file: `(ctx, deck, item)`. `ctx.device` is an enrolled device."""
     ctx = make_ctx(tmp_path / "state")
-    if paused:
-        ctx.switches.pause_path("conductor", "router_drift", CTX_NOW)
     deck = Held(tmp_path / "pi", entries, far=far)
     session = session or (CLIO if far else PI)
     ctx.catalog = Catalog(session)
@@ -435,14 +432,6 @@ def test_the_reply_after_a_hold_is_read_of_the_first_message_that_follows_it():
     assert reply_to(record[:-1], call_id) is None and reply_to([], call_id) is None
     assert reply_to([*record[:5], None, *record[5:], typed(APPROVE)], call_id) == APPROVE   # before its call: no matter
     assert reply_to([*record[:6], None, *record[6:], typed(APPROVE)], call_id) is None      # between call and result
-
-
-# The op is one that the own way carries where no copy allows the path. Where one does, the own way carries it too,
-# as every send into a Pi session (`tests.test_own_way_for_pi`).
-
-def test_the_answers_op_is_one_that_the_gateways_own_way_carries():
-    assert conductor.own_way_carries(SEND_OP, ID, "d" * 32) and conductor.own_way_carries(SEND_OP, None, None)
-    assert not conductor.own_way_carries("answer", ID, "d" * 32)     # a declared poll's label still is not
 
 
 def test_a_message_of_johns_is_not_refused_as_a_menu_while_a_hold_stands_and_is_while_a_box_does(tmp_path):

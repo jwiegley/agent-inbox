@@ -31,6 +31,7 @@ from agent_inbox.store import events_after, get_item, get_messages, open_items, 
 from tests import test_discussion_chat as bound
 from tests.fakes import FakeSources
 from tests.helpers import CTX_NOW, client_for, enrol, fake_runner, run, signed
+from tests.helpers import scripted_polls  # noqa: F401  (autouse: this file scripts what a poll answers)
 from tests.test_currency import read_of
 from tests.test_declared_accept import (ARES, ARGV, ASK, BODY, SESSIONS, declare, failures, moved, page_pass, said,
                                         scene, tick_at)
@@ -469,7 +470,6 @@ def test_the_fixture_fleets_held_pi_session_keeps_the_chat_of_a_resume_that_did_
     cfg = fleet_up
     wardenfleet.hold(cfg, steer=True)
     ctx, session = gateway_over(cfg, tmp_path, monkeypatch)
-    ctx.switches.pause_path("conductor", "router_drift", ctx.clock.now())  # as with no approved copy: the own way
     fleet_tick(ctx)
     (hold,) = open_items(ctx.db)
     assert hold["id"].startswith("page:") and hold["stream"] is not None  # the session's question, a row

@@ -101,7 +101,6 @@ def made(tmp_path, entries, *, session=PI, auto=False, protected=False, **kept):
     the sends. With `auto`, Auto-approve on before the first tick, and its second box with `protected`."""
     ctx = make_ctx(tmp_path / "state")
     ctx.clock.t = LATER
-    ctx.switches.pause_path("conductor", "router_drift", LATER)
     if auto:
         settings.set_auto_approve(ctx.db, True, "7c1e2b9a40d3", LATER)
         settings.set_auto_approve_protected(ctx.db, protected, "7c1e2b9a40d3", LATER)
@@ -1204,7 +1203,6 @@ def test_a_claude_sessions_reply_goes_alone_and_no_goal_resume_follows(tmp_path)
     from tests.limitmenus import session_of
     from tests.test_native_answer import Catalog
     ctx = make_ctx(tmp_path / "state")
-    ctx.switches.pause_path("conductor", "router_drift", CTX_NOW)  # as with no approved copy: the own way
     deck = ClaudeSession(tmp_path / "claude", [claude.prompt("Go on."),
                                                claude.asst(claude.text(J265), mid="msg_9", stop="end_turn")])
     session = session_of(deck)
@@ -1274,7 +1272,6 @@ def test_a_codex_sessions_reply_goes_alone_and_its_record_confirms_it(tmp_path):
     from tests.test_native_answer import Catalog
     from tests.test_piasks import PI
     ctx = make_ctx(tmp_path / "state")
-    ctx.switches.pause_path("conductor", "router_drift", CTX_NOW)  # as with no approved copy: the own way
     deck = CodexSession(tmp_path / "codex")
     session = dataclasses.replace(PI, tool="codex", title="codex-work")
     ctx.catalog = Catalog(session)

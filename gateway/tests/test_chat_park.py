@@ -20,6 +20,7 @@ from agent_inbox.server import startup
 from tests import test_discussion_chat as bound
 from tests.fakes import FakeSources
 from tests.helpers import client_for, enrol, fake_runner, run, signed
+from tests.helpers import scripted_polls  # noqa: F401  (autouse: this file scripts what a poll answers)
 from tests.test_conductor_route import NOT_FOUND, answering, completed, failed
 from tests.test_session_chats import (LISTED, MID, NOW, SENT, STATUS, WORKER, WORKING, agent_deck_sends, an_engine,
                                       calls, msg, records, result, setup, spend_typed, tick)

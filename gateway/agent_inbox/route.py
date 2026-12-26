@@ -9,11 +9,10 @@ has one route that carries its answer, by its id:
 
 - a session's own call, a `page:` item with a `native.tool_use_id`: `native`, the gateway types into the box
   (C8.15); open always;
-- a steward's question, `stq:`: `own`, the gateway types the steward's grammar (C8.17); open always;
+- a steward's question, `stq:`, and a declared poll, `ask:`: `own`, the gateway types the steward's grammar, or the
+  chosen option's label, into the session itself (C8.17, C8.12); open always;
 - a router card, `qna:`: `router`, R1 of the approved copy (C8.2); open while a copy is approved, has R1, and the
   `router` path is not paused;
-- a declared poll, `ask:`: `conductor`, its label typed through the copy (C8.12); open while a copy is approved and
-  the `conductor` path is not paused;
 
 and over every route the same four stops that the answer call would refuse it by: the kill switch, the breaker, a
 pause of answers to its session, and a host whose last listing failed.
@@ -64,16 +63,15 @@ class Routes:
     off: bool = False  # the kill switch is set
     tripped: bool = False  # the breaker is tripped
     router: bool = False  # R1 can be called: a copy approved and intact, with R1, its `router` path not paused
-    conductor: bool = False  # the copy carries a write of the `conductor` path
     unreachable: frozenset[str] = frozenset()  # the hosts whose last listing failed
 
 
 def read(ctx: "Context", caps: Capabilities) -> Routes:
     """The routes as they stand: the switches; the approved copy, by whether the store holds one and by
     the paths that are paused, which the engine's own check of the copy settles at each tick before this is read
-    (`ApprovedCopy.check_stores`: no copy pauses all three, files that do not match pause the router's) and which
+    (`ApprovedCopy.check_stores`: no copy pauses every path, files that do not match pause the router's) and which
     nothing is written for here; `caps`, the copy's capabilities as the tick read them; and the catalog's reach of
-    each host. A read of the store that fails leaves the copy's two routes closed, as the answer call's own check of
+    each host. A read of the store that fails leaves the copy's route closed, as the answer call's own check of
     the copy fails closed, and says nothing of the switches, which the answer call reads for itself."""
     from agent_inbox import routercopy  # read here, so that importing this module loads nothing of the copy's
     try:
@@ -85,7 +83,6 @@ def read(ctx: "Context", caps: Capabilities) -> Routes:
         off, tripped, paused, approved = False, False, set(), False
     hosts = {} if ctx.catalog is None else ctx.catalog.hosts()
     return Routes(off=off, tripped=tripped, router=approved and caps.r1 and "router" not in paused,
-                  conductor=approved and "conductor" not in paused,
                   unreachable=frozenset(host for host, reach in hosts.items() if not reach.reachable))
 
 
@@ -95,10 +92,8 @@ def via(item: dict) -> str | None:
     family = item["id"].partition(":")[0]
     if family == "qna":
         return "router"
-    if family == "stq":
+    if family in ("stq", "ask"):
         return "own"
-    if family == "ask":
-        return "conductor"
     if family == "page" and (item.get("native") or {}).get("tool_use_id"):
         return "native"
     return None
@@ -122,7 +117,7 @@ def _cause(routes: Routes, ctx: "Context", item: dict, way: str, now: float) -> 
         return "writes_disabled"
     if routes.tripped:
         return "breaker_tripped"
-    if (way == "router" and not routes.router) or (way == "conductor" and not routes.conductor):
+    if way == "router" and not routes.router:
         return "no_route"
     if asker.get("session_id") is not None and ctx.switches.target_paused(asker["session_id"], now):
         return "target_paused"
@@ -191,7 +186,7 @@ def routed(routes: Routes, ctx: "Context", item: dict, now: float) -> dict:
         out["marks"]["needs_pane"] = None
     way, escapes = via(item), out.get("escapes") or {}
     # a typed answer goes by the options' route; one that its shaper disabled stays its own
-    _escape(escapes.get("reply"), line, way in ("router", "conductor"))
+    _escape(escapes.get("reply"), line, way == "router")
     if way == "own":
         for name in STEWARD_TYPED:
             if (escapes.get(name) or {}).get("via") == "conductor":

@@ -9,6 +9,7 @@ from agent_inbox.readers.stewards import parse_decisions
 from agent_inbox.store import get_item, meta_get, put_item
 from tests.fakes import FakeSources
 from tests.helpers import run, router_row, make_ctx
+from tests.helpers import scripted_polls  # noqa: F401  (autouse: this file scripts what a poll answers)
 
 FIX = Path(__file__).parent / "fixtures"
 T0 = 1794090010.0

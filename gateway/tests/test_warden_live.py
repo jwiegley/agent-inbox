@@ -230,7 +230,6 @@ class Gateway:
         ctx = self.ctx
         del self.seen[:]
         ctx.clock.t += 120                                           # the API's bound on a device's writes a minute
-        ctx.switches.pause_path("conductor", "router_drift", ctx.clock.now())
         self.who, self.began = "chat", time.monotonic()
         message_id = str(uuid.uuid4())
 

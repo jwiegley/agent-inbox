@@ -18,7 +18,7 @@ from agent_inbox.vocab import ANSWER_IN_PANE, at_terminal
 from tests.helpers import make_ctx, run
 from tests.test_engine_withdraw import ROW, T0, settle, snap
 
-OPEN = Routes(router=True, conductor=True)
+OPEN = Routes(router=True)
 NO_COPY = Routes()                                   # as production stands: no router copy approved
 NOW = 1794090010.0
 CARD = "qna:2b3b5c56de32"
@@ -67,8 +67,6 @@ def test_a_card_is_offered_only_while_the_router_can_be_called(tmp_path):
     assert live(shown) == [] and reasons(shown) == {line} and shown["marks"]["needs_pane"] == line
     assert shown["escapes"]["reply"] == {"enabled": False, "via": "router-text", "reason": line}
     assert live(card) == ["1", "2"] and card["marks"]["needs_pane"] is None        # the item given was not changed
-    assert routed(Routes(router=False, conductor=True), ctx_of(), card, NOW) == shown   # its own path, not the other
-    assert routed(Routes(router=True, conductor=False), ctx_of(), card, NOW) is card
 
 
 def test_what_was_closed_is_given_back_as_it_was_shaped_and_twice_is_once(tmp_path):
@@ -81,28 +79,22 @@ def test_what_was_closed_is_given_back_as_it_was_shaped_and_twice_is_once(tmp_pa
     assert routed(OPEN, ctx_of(), routed(OPEN, ctx_of(), shown, NOW), NOW) == card
 
 
-def test_a_stewards_question_and_a_sessions_own_call_need_no_copy(tmp_path):
+def test_a_stewards_question_a_declared_poll_and_a_sessions_own_call_need_no_copy(tmp_path):
     asked = question("stq:nix-steward:nix-4", "steward", title="nix-steward", reply="steward-condition")
     call = question("page:" + "a" * 32, call="toolu_q", title="pi-work")
-    for item in (asked, call):
+    poll = question("ask:" + "b" * 32, "declared", title="ledger")   # its label, typed by the gateway (J111; CC-271)
+    for item in (asked, call, poll):
         assert closed(NO_COPY, ctx_of(), item, NOW) is None and routed(NO_COPY, ctx_of(), item, NOW) is item
 
 
-def test_a_declared_poll_goes_through_the_copy_on_the_conductors_path(tmp_path):
-    poll = question("ask:" + "b" * 32, "declared", title="ledger")
-    assert routed(Routes(router=False, conductor=True), ctx_of(), poll, NOW) is poll
-    assert closed(Routes(router=True, conductor=False), ctx_of(), poll, NOW) == (
-        "no_route", "Answer at the terminal: ledger on hera")
-
-
 @pytest.mark.parametrize("routes,paused,cause,line", [
-    (Routes(off=True, router=True, conductor=True), (), "writes_disabled",
+    (Routes(off=True, router=True), (), "writes_disabled",
      "Answers are switched off on hera. Answer at the terminal: pi-work on clio"),
-    (Routes(tripped=True, router=True, conductor=True), (), "breaker_tripped",
+    (Routes(tripped=True, router=True), (), "breaker_tripped",
      "Answers are paused on hera for now. Answer at the terminal: pi-work on clio"),
     (OPEN, ("0a1b2c3d-1794000000",), "target_paused",
      "Answers to this session are paused for ten minutes. Answer at the terminal: pi-work on clio"),
-    (Routes(router=True, conductor=True, unreachable=frozenset({"clio"})), (), "host_unreachable",
+    (Routes(router=True, unreachable=frozenset({"clio"})), (), "host_unreachable",
      "clio cannot be reached from hera. Answer at the terminal: pi-work on clio"),
 ])
 def test_the_four_stops_close_every_route_the_gateways_own_among_them(routes, paused, cause, line):
@@ -187,14 +179,11 @@ def test_every_line_ends_by_naming_the_terminal_and_names_nothing_of_the_gateway
 def test_the_routes_are_read_from_the_switches_the_copy_and_the_catalog(tmp_path):
     ctx = make_ctx(tmp_path, with_fixture_fleet=True)
     r1 = Capabilities(r1=True, r2=True)
-    assert route.read(ctx, r1) == Routes(router=True, conductor=True)
-    assert route.read(ctx, NO_CAPS) == Routes(router=False, conductor=True)   # a copy that has no R1
+    assert route.read(ctx, r1) == Routes(router=True)
+    assert route.read(ctx, NO_CAPS) == Routes(router=False)   # a copy that has no R1
     ctx.switches.pause_path("router", "router_drift", NOW)
-    assert route.read(ctx, r1) == Routes(router=False, conductor=True)
-    ctx.switches.pause_path("conductor", "router_drift", NOW)
     assert route.read(ctx, r1) == Routes()
     ctx.switches.resume_path("router")
-    ctx.switches.resume_path("conductor")
     with txn(ctx.db):
         ctx.db.execute("DELETE FROM meta WHERE key = ?", (COPY_KEY,))
     assert route.read(ctx, r1) == Routes()                      # none approved
@@ -285,7 +274,7 @@ def offered(item):
 # conductor path; the gateway types them itself now, as it types the answer, so only the four stops close them.
 def test_a_stewards_more_and_drop_go_by_the_gateways_own_way_and_only_the_four_stops_close_them(tmp_path):
     asked = steward_question()
-    for routes in (NO_COPY, OPEN, Routes(router=True, conductor=False)):
+    for routes in (NO_COPY, OPEN):
         assert routed(routes, ctx_of(), asked, NOW) is asked         # as production stands, and with a copy
     paused = routed(OPEN, ctx_of(paused=("0a1b2c3d-1794000000",)), asked, NOW)
     line = "Answers to this session are paused for ten minutes. " + BARE

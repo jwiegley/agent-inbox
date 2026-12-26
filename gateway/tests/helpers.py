@@ -45,6 +45,7 @@ from agent_inbox.clock import Clock, FakeClock, parse_ts, ts
 from agent_inbox.config import Config, HaConfig, load_config, new_vapid_key_text, parse_webhook, vapid_key_of
 from agent_inbox.context import Context
 from agent_inbox.devfleet import fake_cli, fakepush, fleet
+from agent_inbox.executors import conductor
 from agent_inbox.executors.discussion import delivery, turn_key
 from agent_inbox.fleet import FleetCollector
 from agent_inbox.gitrepo import run_git
@@ -65,7 +66,7 @@ from agent_inbox.readers.discussions import find_turn
 from agent_inbox.readers.routerstore import read_row
 from agent_inbox.readers.run import RunResult, TextResult, run_json
 from agent_inbox.readers.scanstate import StateView
-from agent_inbox.readers.transcripts import Transcripts
+from agent_inbox.readers.transcripts import LAUNCHER_FAILED, Transcripts
 from agent_inbox.receipts import HA_DEVICE, new_receipt
 from agent_inbox.routercopy import COPY_FILES, COPY_KEY, STORES, CopyInfo, approve, current
 from agent_inbox.server import build_context
@@ -307,7 +308,8 @@ def fake_runner(replies: dict, calls: list) -> Callable[..., Awaitable[RunResult
     than 0, a timeout or a program never started. A call that no key answers is a KeyError: the test's mistake, never
     a program's failure; but a remote's own listing (`remote <name> list`, of which the catalog takes its sessions'
     tmux names) that no key of three words answers is a call that failed, exit 1 with nothing printed, so that a
-    test which gives its remote rows in the envelope alone need not script it."""
+    test which gives its remote rows in the envelope alone need not script it; and a session's last response
+    (`session output`) that no key answers is STOOD."""
     async def fake(argv: list[str], *, stdin: str | None = None, timeout: float,
                    env: dict[str, str] | None = None, max_stdout: int | None = None) -> RunResult:
         calls.append((list(argv), stdin))
@@ -318,14 +320,52 @@ def fake_runner(replies: dict, calls: list) -> Callable[..., Awaitable[RunResult
             if len(words) == 3 and words[0] == "remote" and words[2] == "list" and words not in replies:
                 return RunResult(1, None, 0, hashlib.sha256(b"").hexdigest(), False)
             prefixes = [prefix for prefix in replies if isinstance(prefix, tuple) and words[:len(prefix)] == prefix]
+            if not prefixes and words[-3:-1] == ("session", "output"):
+                return _printed(STOOD)
             if not prefixes:
                 raise KeyError(words)
             key = max(prefixes, key=len)
         if isinstance(replies[key], RunResult):
             return replies[key]
-        stdout = json.dumps(replies[key]).encode("utf-8")
-        return RunResult(0, json.loads(stdout), len(stdout), hashlib.sha256(stdout).hexdigest(), False)
+        return _printed(replies[key])
     return fake
+
+
+def _printed(reply: object) -> RunResult:
+    stdout = json.dumps(reply).encode("utf-8")
+    return RunResult(0, json.loads(stdout), len(stdout), hashlib.sha256(stdout).hexdigest(), False)
+
+
+# What a session last said, as `session output --json` gives it, where a test scripts none: the direct route's baseline
+# for a session that keeps no record the gateway reads (C8.17).
+STOOD = {"success": True, "role": "assistant", "content": "Earlier words.", "timestamp": "2026-11-07T22:00:00.000Z"}
+
+
+async def scripted_poll(ctx: Context, row: sqlite3.Row) -> dict:
+    """In place of `conductor._own_poll`, a poll whose answer the test's runner scripts, for what the matcher makes of
+    each: a call `transcript`, its stdin the row's baseline and its prompt, answered with the poll's outcome (`pending`,
+    `completed`, `held`), a program that failed being a poll that failed. The poll itself: tests/test_own_way.py."""
+    baseline = json.loads(row["baseline"])
+    got = await ctx.run([sys.executable, str(LAUNCHER), "transcript"], timeout=30.0, stdin=json.dumps(
+        {"identity": baseline["identity"],
+         "request": {"op": "poll", "state": baseline["state"], "prompt": row["prompt"]}}))
+    return got.data if got.code == 0 and isinstance(got.data, dict) else dict(LAUNCHER_FAILED)
+
+
+@pytest.fixture(autouse=True)
+def scripted_polls(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every poll of the file that imports this answered by its runner's script (`scripted_poll`), but for a send whose
+    reply is read from a real record of the test's, and one whose runner scripts no poll: those polls are made."""
+    made = conductor._own_poll
+
+    async def poll(ctx: Context, row: sqlite3.Row) -> dict:
+        if conductor._AFTER in json.loads(row["baseline"])["state"]:
+            return await made(ctx, row)
+        try:
+            return await scripted_poll(ctx, row)
+        except (KeyError, AssertionError):
+            return await made(ctx, row)
+    monkeypatch.setattr(conductor, "_own_poll", poll)
 
 
 def fake_text_runner(replies: dict[str, str | TextResult], calls: list) -> Callable[..., Awaitable[TextResult]]:
@@ -551,11 +591,15 @@ STUB_COPY = {
         """),
 }
 # agent-deck's stand-in for those calls: each call's argv and stdin noted, one JSON line in `<its name>.calls`, and a
-# send answered as agent-deck 1.16.38 answers one that it typed and submitted; any other call exits 2, as a flag it
+# send answered as agent-deck 1.16.38 answers one that it typed and submitted; what a session last said, answered and
+# not noted; any other call exits 2, as a flag it
 # refuses does, with no JSON.
 STUB_AGENT_DECK = textwrap.dedent("""\
     import json, sys
     from pathlib import Path
+    if sys.argv[1:3] == ["session", "output"]:
+        print(json.dumps({"success": True, "content": "Earlier words.", "timestamp": "2026-11-07T22:00:00.000Z"}))
+        raise SystemExit(0)
     text = sys.stdin.read()
     with open(Path(__file__).with_suffix(".calls"), "a") as calls:
         calls.write(json.dumps({"argv": sys.argv[1:], "stdin": text}) + "\\n")

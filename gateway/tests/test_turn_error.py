@@ -32,12 +32,11 @@ from agent_inbox.model import blank_message, withhold_message
 from agent_inbox.notify.notifier import Notifier
 from agent_inbox.readers.claudenative import LIMIT_ERROR
 from agent_inbox.receipts import HA_DEVICE, new_receipt
-from agent_inbox.store import events_after, get_item, put_item, put_message, txn
+from agent_inbox.store import events_after, get_item, put_item, txn
 from agent_inbox.vocab import DELIVERY, line as vocab_line, without_status
 from tests.helpers import enrol, events, run
 from tests.test_claudenative import asst, prompt, text as said_block
-from tests.test_conductor_route import MID, NOW, answering, answers_row, johns_message, messages, rows
-from tests.test_conductor_route import sent_message as sent_by_the_copy
+from tests.test_conductor_route import MID, NOW, answers_row, johns_message, messages, rows
 from tests.test_native_answer import Catalog
 from tests.test_own_way import pi_ctx, tool_result, tool_use
 from tests.test_piasks import SID as PI_SID
@@ -926,16 +925,6 @@ def test_a_send_let_go_after_its_error_keeps_the_errors_line(tmp_path, caplog):
     assert johns(ctx) == ("held_no_reply", WITH_401, False)          # not `Session stopped ...; sent; no reply`
     let_go = [one for one in events(caplog) if one["event"] == "conductor.let_go"]
     assert [(one["send"], one["was"]) for one in let_go] == [(row["send_id"], "held")]
-
-
-def test_a_copys_poll_that_answers_errored_is_out_of_form_as_before(tmp_path, caplog):
-    caplog.set_level(logging.INFO, logger="agent_inbox")
-    ctx, d = sent_by_the_copy(tmp_path)                              # a send that the approved copy reads
-    ctx.run = answering(ctx.calls, transcript={"outcome": "errored", "state": {"cursor": 2}, "status": 401})
-    assert run(match_replies(ctx, NOW + 30)) == 0
-    (john,) = messages(ctx)
-    assert (rows(ctx)[0]["state"], john["delivery"]["line"]) == ("held", "Held: no reply yet; check the session")
-    assert "late" not in json.loads(rows(ctx)[0]["baseline"]) and turn_errors(caplog) == []
 
 
 # A Positron session: the fixed line, and nothing of the error anywhere.

@@ -35,6 +35,7 @@ from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.run import RunResult
 from agent_inbox.readers.stewards import StewardReader
 from agent_inbox.receipts import HA_DEVICE, as_write
+from agent_inbox.routercopy import COPY_KEY
 from agent_inbox.store import events_after, get_item, get_messages, head_seq, put_item, put_message, txn
 from agent_inbox.vocab import ANSWER_IN_PANE, GatewayError
 from agent_inbox.withdrawal import _credited, steward_outcome
@@ -42,6 +43,7 @@ from tests.fakes import FakeSources
 from tests.helpers import (ARES, NIX, blocking_chat, client_for, fake_runner, ha_answer_row, ha_ctx, ha_due,
                            ha_due_as_before, ha_reply_row, ha_step, poll, router_row, run, set_capabilities, until,
                            records)
+from tests.helpers import scripted_polls  # noqa: F401  (autouse: this file scripts what a poll answers)
 from tests.test_conductor_route import IDENTITY, answering
 from tests.test_ha_intake import code_of, ha_answers, tap
 from tests.test_router_executor import r1, recording
@@ -496,15 +498,20 @@ def test_a_reply_by_the_direct_route_is_the_pseudo_devices_send_and_takes_its_re
     assert delivered(ctx, mid)[0] == "replied" and answers_row(ctx, mid)["state"] == "replied"
 
 
+def listed_as(ctx, session_id, **fields):
+    ctx.catalog._local[session_id] = dataclasses.replace(ctx.catalog._local[session_id], **fields)
+
+
 def test_a_fresh_context_divider_stands_before_a_reply_from_a_card(tmp_path):
     ctx, _ = ha_ctx(tmp_path, "prod")
     calls = []
     ctx.run = answering(calls)
+    listed_as(ctx, NIX, claude_session_id="native-1")
     run(send(ctx, ctx.catalog.session(NIX), "first", chat_id=f"chat:{NIX}", op="message"))
     ctx.clock.advance(60)
     chat, message = reply(ctx, "conductor", session=NIX)                    # John's reply, written now
     ctx.clock.advance(3)                                                    # and sent, in a new conversation, 3 s on
-    ctx.run = answering(calls, identity={**IDENTITY, "thread": "native-2"})
+    listed_as(ctx, NIX, claude_session_id="native-2")
     assert run(send_message(ctx, chat, message))["state"] == "sent"
     (divider,) = [m for m in get_messages(ctx.db, chat["id"], None, 10)[0] if m["divider"]]
     assert (divider["divider"], parse_ts(divider["at"])) == ("fresh-context", parse_ts(message["at"]) - 0.001)
@@ -872,8 +879,12 @@ def asked(ctx):
     return get_item(ctx.db, STQ), ctx.posts[-1]
 
 
-def test_a_stewards_question_takes_its_letter_and_is_applied_from_the_stewards_line(tmp_path):
+@pytest.mark.parametrize("copy_approved", [True, False])  # a copy approved or none: the gateway types it (CC-271)
+def test_a_stewards_question_takes_its_letter_and_is_applied_from_the_stewards_line(tmp_path, copy_approved):
     ctx, posts = carded(tmp_path, env="prod")                               # its stewards: the fixture conductor's
+    if not copy_approved:
+        with txn(ctx.db):
+            ctx.db.execute("DELETE FROM meta WHERE key = ?", (COPY_KEY,))
     item, body = asked(ctx)
     assert [b["id"].split(":")[2] for b in body["buttons"] if b["kind"] == "answer"] == ["A", "B"]
     async def go():
@@ -1552,8 +1563,8 @@ def test_a_reply_from_the_watch_is_stored_and_submitted_under_its_via(tmp_path):
     assert [r["via"] for r in ha_answers(ctx)] == ["watch"]
 
 
-def _paused(ctx):
-    ctx.switches.pause_path("conductor", "router_drift", ctx.clock.now())
+def _killed(ctx):
+    ctx.cfg.kill_switch_path.touch()
 
 
 def _host_down(ctx):
@@ -1575,7 +1586,7 @@ def _done_held(ctx):
 
 
 @pytest.mark.parametrize("fault, refusal, line", [
-    (_paused, (503, "router_drift"), "Not sent: answers paused on hera"),
+    (_killed, (503, "writes_disabled"), "Not sent: answers paused on hera"),
     (_done_held, (409, "already_answered"), "Not sent: already answered on iPhone"),   # the winner's line (C11.5)
     (_host_down, (503, "host_unreachable"), "Not sent"), (_rate_spent, (429, "device_rate"), "Not sent")])
 def test_each_refusal_of_a_replys_checks_is_notified_true_with_its_line(tmp_path, fault, refusal, line):

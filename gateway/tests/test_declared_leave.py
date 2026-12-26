@@ -25,6 +25,7 @@ from agent_inbox.shape.declared import PRIOR
 from agent_inbox.sources import Output
 from agent_inbox.store import due_returns, get_item, newest_message, put_item, put_message, set_return_at, txn
 from tests.helpers import CTX_NOW, blocking_chat, client_for, enrol, open_ids, run, signed
+from tests.helpers import scripted_polls  # noqa: F401  (autouse: this file scripts what a poll answers)
 
 # Test helpers
 from tests.test_conductor_route import PENDING, answering    # that file's runner, and a poll still pending

@@ -83,7 +83,6 @@ def test_a_call_with_no_result_refuses_the_send_whatever_agent_deck_lists_the_se
 @pytest.mark.parametrize("op", ["more", "undo-decision", SEND_OP, SUGGESTED_OP])
 def test_every_write_of_the_own_ways_but_his_own_words_is_refused_alike(tmp_path, op):
     ctx, session = session_with(tmp_path, ASKED, calls(call("c9")))
-    assert conductor.own_way_carries(op, None, None)
     assert given(ctx, session, op) == ("refused", "working") and untouched(ctx)
 
 
@@ -184,13 +183,10 @@ def test_the_record_is_read_at_the_send_itself_under_the_sessions_lock(tmp_path,
 
 # pi-warden's dialog itself, as the reader meets it: in its first round nothing is kept of the dialog yet.
 
-def dialog_standing(tmp_path, rounds, *, far=False, paused=True):
+def dialog_standing(tmp_path, rounds, *, far=False):
     """A Pi session stopped in pi-warden's dialog, its record and its pane as captured, read by the real reader
-    `rounds` times: `(ctx, session, pane, sent)`, `sent` what agent-deck was given to type. The direct route's
-    path is `paused`, as with no approved copy, unless it is said not to be."""
+    `rounds` times: `(ctx, session, pane, sent)`, `sent` what agent-deck was given to type."""
     ctx = make_ctx(tmp_path / "state")
-    if paused:
-        ctx.switches.pause_path("conductor", "router_drift", float(NOW))
     pane = WardenPane(tmp_path / "pi", held_call(), far=far)
     session = dataclasses.replace(PI, host="clio", remote="clio") if far else PI
     ctx.catalog = Catalog(session)

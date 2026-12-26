@@ -5,7 +5,8 @@ from agent_inbox.api.app import build_app
 from agent_inbox.executors.conductor import send_argv, match_replies
 from agent_inbox.model import blank_item
 from agent_inbox.store import put_item, get_messages
-from tests.helpers import run, client_for, signed, make_ctx, enrol, fake_runner, records, cut_off
+from tests.helpers import run, client_for, signed, make_ctx, enrol, fake_runner, records, cut_off, STOOD
+from tests.helpers import scripted_polls  # noqa: F401  (autouse: this file scripts what a poll answers)
 
 NOW = 1794090010
 STEWARD_CHAT = "chat:5e6f7a8b-1794003600"
@@ -14,6 +15,10 @@ STEWARD_CHAT = "chat:5e6f7a8b-1794003600"
 SENT = {"success": True, "session_id": "5e6f7a8b-1794003600", "session_title": "conductor-nix-steward",
         "message": "(echoed text)", "tagged": False, "delivery": "submitted", "submitted": True,
         "confirmation": "confirmed"}
+
+@pytest.fixture(autouse=True)
+def no_wait_between_the_tries_of_a_stewards_line(monkeypatch):
+    monkeypatch.setattr(conductor, "TYPED_RETRY_S", (0.0,) * 3)
 
 def setup(tmp_path, send_reply=SENT):
     ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx); ctx.calls = []
@@ -140,7 +145,6 @@ from agent_inbox.launch import LAUNCHER
 from agent_inbox.lifecycle import close, reopen
 from agent_inbox.readers.catalog import Catalog
 from agent_inbox.readers.run import RunResult
-from agent_inbox.routercopy import COPY_KEY
 from agent_inbox.sanitize import sanitize
 from agent_inbox.store import events_after, get_item, put_message, txn
 from tests.fakes import FIXTURES, FakeSources
@@ -151,6 +155,7 @@ MID = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
 OTHER_MID = "5d3e0b2f-9c4e-4a7b-8d2f-3e4f5a6b7c8d"
 IDENTITY = {"session": SID, "tool": "claude", "thread": "native-1"}
 PENDING = {"outcome": "pending", "state": {"cursor": 1}}
+STOOD_AT = {"at": 1794088800.0, "version": None}  # the baseline that STOOD makes: the last response's time
 # typed now, and refused untyped while no input prompt shows (the coordinator's ruling on Task 40, in 40d)
 SEND_ARGS = ["session", "send", "--json", "--no-tag", "--message-file", "-", "--no-wait", "--require-input-prompt",
              "--", SID]
@@ -201,6 +206,8 @@ def answering(calls, *, sent=SENT, identity=IDENTITY, transcript=PENDING):
             reply = {"identity": identity, "transcript": transcript}[argv[-1]]
         elif argv[1:3] == ["session", "send"] or argv[3:5] == ["session", "send"]:
             reply = sent
+        elif argv[1:3] == ["session", "output"] or argv[3:5] == ["session", "output"]:
+            reply = OUTPUT
         else:
             raise KeyError(tuple(argv))
         return reply if isinstance(reply, RunResult) else result(reply)
@@ -281,47 +288,26 @@ def test_a_session_the_catalog_lacks_stopped_or_in_error_is_sent_nothing(tmp_pat
         got["send_id"], "refused", None, None, "digest")
 
 
-@pytest.mark.parametrize("switch,code", [("no_copy", "router_drift"), ("paused", "router_drift"),
-                                         ("kill_switch", "not_sent")])
-def test_a_send_the_switches_refuse_calls_nothing(tmp_path, switch, code):
+@pytest.mark.parametrize("switch", ["kill_switch", "breaker"])
+def test_a_send_the_switches_refuse_calls_nothing(tmp_path, switch):
     ctx, _ = setup(tmp_path)
-    if switch == "no_copy":
-        with txn(ctx.db):
-            ctx.db.execute("DELETE FROM meta WHERE key = ?", (COPY_KEY,))
-    elif switch == "paused":
-        ctx.switches.pause_path("conductor", "router_drift", float(NOW))
-    else:
+    if switch == "kill_switch":
         ctx.cfg.kill_switch_path.touch()
-    # amended for the coordinator's ruling of 2026-12-02 (J99): a steward's Digest goes by the gateway's own way now
-    # while no copy carries the path, so the write here is one that only the copy carries, a declared poll's label
+    else:
+        for _ in range(3):
+            ctx.switches.note_digest_mismatch(float(NOW))
     got = run(send(ctx, steward_session(ctx), "Yes", chat_id=STEWARD_CHAT, op="answer", item_id="ask:d-1"))
-    assert (got["state"], got["code"]) == ("refused", code) and ctx.calls == []
-    assert [(r["state"], r["code"]) for r in records(ctx, "conductor-send")] == [("refused", code)]
+    assert (got["state"], got["code"]) == ("refused", "not_sent") and ctx.calls == []
+    assert [(r["state"], r["code"]) for r in records(ctx, "conductor-send")] == [("refused", "not_sent")]
 
 
-@pytest.mark.parametrize("identity,transcript", [
-    ({**IDENTITY, "session": "0a1b2c3d-1794000000"}, PENDING),  # an identity of another session
-    ({"error": "no such session"}, PENDING),
-    (IDENTITY, {"outcome": "held", "reason": "Conversation changed or completion evidence unavailable"}),
-    (IDENTITY, {"outcome": "held", "reason": "launcher_failed"}),
-    (IDENTITY, {"outcome": "pending"})])  # a baseline with no state
-def test_a_send_whose_identity_or_baseline_cannot_be_had_is_not_made(tmp_path, identity, transcript):
+@pytest.mark.parametrize("said", [RunResult(1, None, 0, "", False), {"success": True}])  # it failed; it says no content
+def test_a_send_whose_baseline_cannot_be_had_is_not_made(tmp_path, said):
     ctx, _ = setup(tmp_path)
-    ctx.run = answering(ctx.calls, identity=identity, transcript=transcript)
+    own_way(ctx, said)
     got = run(send(ctx, steward_session(ctx), "digest", chat_id=STEWARD_CHAT, op="digest"))
     assert (got["state"], got["code"]) == ("refused", "session_changed") and sends(ctx) == []
     assert [r["state"] for r in rows(ctx)] == ["refused"]
-
-
-def test_a_failed_identity_launch_is_not_made_either(tmp_path):
-    ctx, _ = setup(tmp_path)
-    async def runner(argv, *, stdin=None, timeout, env=None):
-        ctx.calls.append((list(argv), stdin))
-        return RunResult(1, None, 0, hashlib.sha256(b"").hexdigest(), False)
-    ctx.run = runner
-    got = run(send(ctx, steward_session(ctx), "digest", chat_id=STEWARD_CHAT, op="digest"))
-    assert (got["state"], got["code"]) == ("refused", "session_changed") and sends(ctx) == []
-    assert [call[0][-1] for call in ctx.calls] == ["identity"]
 
 
 # What agent-deck's answer makes of a send.
@@ -381,7 +367,7 @@ def test_what_agent_deck_answers_decides_the_send_which_is_never_made_again(tmp_
     assert run(match_replies(ctx, NOW + 5)) == 0 and len(sends(ctx)) == 1  # only a sent row is read, nothing resent
 
 
-def test_the_send_keeps_its_identity_baseline_and_prompt_and_records_no_text(tmp_path, caplog):
+def test_the_send_keeps_its_baseline_and_prompt_and_records_no_text(tmp_path, caplog):
     caplog.set_level(logging.INFO, logger="agent_inbox")
     ctx, _ = setup(tmp_path)
     ctx.run = answering(ctx.calls)
@@ -391,16 +377,12 @@ def test_the_send_keeps_its_identity_baseline_and_prompt_and_records_no_text(tmp
                               device_id="7c1e2b9a40d3", hold_id="6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b",
                               conductor=conductor.conductor_name_of(session), host=session.host))
     assert got["state"] == "sent" and ids.UUID4.fullmatch(got["send_id"])
-    assert launched(ctx, "identity") == [{"where": "local/conductor-nix-steward", "session": {"id": SID}}]
-    (taken,) = launched(ctx, "transcript")
-    assert taken["request"] == {"op": "snapshot", "mode": "prompt"} and taken["identity"]["session"] == SID
-    assert [call[0][-1] if str(LAUNCHER) in call[0] else "send" for call in ctx.calls] == [
-        "identity", "transcript", "send"]  # the identity and the baseline before the send
+    assert [argv[2] for argv, _ in ctx.calls] == ["output", "send"]  # the baseline before the send
     (row,) = rows(ctx)
     assert (row["session_id"], row["chat_id"], row["message_id"], row["item_id"], row["op"], row["prompt"]) == (
         SID, STEWARD_CHAT, MID, None, "message", text)
-    assert json.loads(row["baseline"]) == {"identity": {"session": SID, "tool": "claude", "thread": "native-1"},
-                                           "state": {"cursor": 1}}
+    assert json.loads(row["baseline"]) == {"own_way": True, "identity": {"thread": session.claude_session_id},
+                                           "state": STOOD_AT}
     (record,) = records(ctx, "conductor-send")
     assert {k: record[k] for k in ("send_id", "session_id", "chat_id", "target", "send_op", "hold_id", "state", "code",
                                    "device_id", "message_id")} == {
@@ -437,7 +419,9 @@ def test_the_sends_to_one_session_are_made_one_at_a_time(tmp_path):
     started, release, order = asyncio.Event(), asyncio.Event(), []
     async def runner(argv, *, stdin=None, timeout, env=None):
         if str(LAUNCHER) in argv:
-            return result({"identity": IDENTITY, "transcript": PENDING}[argv[-1]])
+            return result(PENDING)
+        if "output" in argv:
+            return result(STOOD)
         order.append(("start", stdin))
         if stdin == "first":
             started.set()
@@ -464,11 +448,12 @@ def test_a_new_conversation_between_two_sends_draws_one_fresh_context_divider(tm
     ctx, d = setup(tmp_path)
     ctx.run = answering(ctx.calls)
     async def go():
+        await relisted(ctx, claude_session_id="native-1")
         async with client_for(build_app(ctx)) as c:
             await open_chat(c, d)
         await send(ctx, steward_session(ctx), "first", chat_id=STEWARD_CHAT, op="message")
         assert [m for m in messages(ctx) if m["divider"]] == []
-        ctx.run = answering(ctx.calls, identity={**IDENTITY, "thread": "native-2"})
+        await relisted(ctx, claude_session_id="native-2")
         ctx.clock.advance(60)
         await send(ctx, steward_session(ctx), "second", chat_id=STEWARD_CHAT, op="message")
         ctx.clock.advance(60)
@@ -482,8 +467,9 @@ def test_a_new_conversation_between_two_sends_draws_one_fresh_context_divider(tm
 def test_no_divider_is_drawn_for_a_chat_not_stored_or_a_first_send(tmp_path):
     ctx, _ = setup(tmp_path)
     ctx.run = answering(ctx.calls)
+    run(relisted(ctx, claude_session_id="native-1"))
     run(send(ctx, steward_session(ctx), "first", chat_id=STEWARD_CHAT, op="digest"))
-    ctx.run = answering(ctx.calls, identity={**IDENTITY, "thread": "native-2"})
+    run(relisted(ctx, claude_session_id="native-2"))
     run(send(ctx, steward_session(ctx), "second", chat_id=STEWARD_CHAT, op="digest"))
     assert messages(ctx) == []
 
@@ -549,38 +535,19 @@ def own_way(ctx, output=OUTPUT, sent=SENT):
     ctx.run = fake_runner({("session", "send"): sent, ("session", "output"): output}, ctx.calls)
 
 
-def test_a_message_whose_path_was_paused_after_its_acceptance_goes_by_the_gateways_own_way(tmp_path):
-    # Amended for J84 (2026-11-30): a message of John's is not refused for want of the copy; the gateway carries it
-    # itself. The pause still refuses every other write of the path (below).
-    ctx, d = setup(tmp_path)
-    async def go():
-        async with client_for(build_app(ctx)) as c:
-            await open_chat(c, d)
-            assert (await chat_message(c, d, "Status, please.", hold_ms=3000)).status == 202
-            ctx.switches.pause_path("conductor", "router_drift", float(NOW))
-            own_way(ctx)
-            await ctx.holds.tick(NOW + 3)
-    run(go())
-    (john,) = messages(ctx)
-    assert (john["delivery"]["state"], john["delivery"]["line"]) == ("sent", "Sent; no reply matched yet")
-    assert [stdin for _, stdin in sends(ctx)] == ["Status, please."] and launched(ctx, "identity") == []
-
-
-def test_the_switches_refuse_a_message_before_it_is_held_and_the_paths_pause_does_not(tmp_path):
+def test_the_kill_switch_refuses_a_message_before_it_is_held(tmp_path):
     ctx, d = setup(tmp_path)
     async def go():
         async with client_for(build_app(ctx)) as c:
             await open_chat(c, d)
             ctx.cfg.kill_switch_path.touch()
-            ctx.switches.pause_path("conductor", "router_drift", float(NOW))
             r = await chat_message(c, d, "Status, please.")
             disabled = (r.status, (await r.json())["error"]["code"])
             ctx.cfg.kill_switch_path.unlink()
-            # Amended for J84: the path's pause alone refuses no message of John's; it is held, for the own way.
             r = await chat_message(c, d, "Status, please.", hold_ms=3000)
             return disabled, (r.status, (await r.json()).get("message_id"))
-    disabled, paused = run(go())
-    assert disabled == (503, "writes_disabled") and paused == (202, MID) and ctx.calls == []
+    disabled, taken = run(go())
+    assert disabled == (503, "writes_disabled") and taken == (202, MID) and ctx.calls == []
     assert [m["delivery"]["state"] for m in messages(ctx)] == ["in_hold"]
 
 
@@ -1067,7 +1034,7 @@ def test_a_reply_is_sanitized_into_the_chat_and_becomes_its_newest_agent_message
             chat["chat"]["turn"], chat["stream"]) == (
         ts(NOW + 30), ts(NOW + 30), "Shall I pause the topic?", ["Yes", "No"], "john", "rest")
     (poll,) = [call for call in launched(ctx, "transcript") if call["request"]["op"] == "poll"]
-    assert poll["request"] == {"op": "poll", "state": {"cursor": 1}, "prompt": "Status, please."}
+    assert poll["request"] == {"op": "poll", "state": STOOD_AT, "prompt": "Status, please."}
     assert run(match_replies(ctx, NOW + 35)) == 0  # a replied row is read no more
 
 
@@ -1079,8 +1046,7 @@ def test_a_pending_poll_keeps_its_new_state_and_the_next_poll_goes_on_from_it(tm
     ctx.run = answering(ctx.calls, transcript=completed("Done."))
     assert run(match_replies(ctx, NOW + 10)) == 1
     polls = [call["request"]["state"] for call in launched(ctx, "transcript") if call["request"]["op"] == "poll"]
-    assert polls == [{"cursor": 1}, {"cursor": 5, "prompt": "x"}]
-    assert json.loads(rows(ctx)[0]["baseline"])["identity"] == IDENTITY  # the identity stays as the send took it
+    assert polls == [STOOD_AT, {"cursor": 5, "prompt": "x"}]
 
 
 def test_a_poll_the_copy_holds_ends_the_row_and_one_the_launcher_failed_is_read_again(tmp_path):
@@ -1193,12 +1159,12 @@ def test_a_request_a_pending_poll_gave_is_kept_and_counts_once_its_send_ends_hel
     ctx.run = answering(ctx.calls, transcript={"outcome": "pending", "request_id": "native-1:r1",
                                                "state": {"cursor": 5}})
     assert run(match_replies(ctx, NOW + 5)) == 0
-    assert json.loads(rows(ctx)[0]["baseline"]) == {"identity": IDENTITY, "state": {"cursor": 5},
-                                                    "request_id": "native-1:r1"}
+    kept = json.loads(rows(ctx)[0]["baseline"])
+    assert (kept["state"], kept["request_id"]) == ({"cursor": 5}, "native-1:r1")
     ctx.run = answering(ctx.calls, transcript={"outcome": "pending", "request_id": None, "state": {"cursor": 6}})
     assert run(match_replies(ctx, NOW + 10)) == 0  # a poll that gives none keeps the request a poll gave
-    assert json.loads(rows(ctx)[0]["baseline"]) == {"identity": IDENTITY, "state": {"cursor": 6},
-                                                    "request_id": "native-1:r1"}
+    kept = json.loads(rows(ctx)[0]["baseline"])
+    assert (kept["state"], kept["request_id"]) == ({"cursor": 6}, "native-1:r1")
     ctx.run = answering(ctx.calls, transcript=SUPERSEDED)  # r2 came after the prompt: the copy holds
     assert run(match_replies(ctx, NOW + 15)) == 0 and rows(ctx)[0]["state"] == "held"
     say(ctx, d, "And the backlog?", OTHER_MID)
@@ -1226,14 +1192,6 @@ def test_one_row_that_cannot_be_read_is_not_the_others(tmp_path, caplog):
     assert [r["state"] for r in rows(ctx)] == ["sent", "replied"]
     logged = [json.loads(r.getMessage()) for r in caplog.records if r.name == "agent_inbox"]
     assert [e["error"] for e in logged if e["event"] == "conductor.match_failed"] == ["jsondecodeerror"]
-
-
-def test_with_no_copy_approved_nothing_is_read(tmp_path):
-    ctx, _ = sent_message(tmp_path)
-    with txn(ctx.db):
-        ctx.db.execute("DELETE FROM meta WHERE key = ?", (COPY_KEY,))
-    calls = len(ctx.calls)
-    assert run(match_replies(ctx, NOW + 5)) == 0 and len(ctx.calls) == calls and rows(ctx)[0]["state"] == "sent"
 
 
 @pytest.mark.parametrize("path,payload,op", [("/v1/stewards/nix-steward/digest", {"hold_ms": 0}, "digest"),
@@ -1540,7 +1498,9 @@ def blocked(ctx, started, release, reply=SENT):
     async def runner(argv, *, stdin=None, timeout, env=None):
         ctx.calls.append((list(argv), stdin))
         if str(LAUNCHER) in argv:
-            return result({"identity": IDENTITY, "transcript": PENDING}[argv[-1]])
+            return result(PENDING)
+        if "output" in argv:
+            return result(STOOD)
         started.set()
         await release.wait()
         return reply if isinstance(reply, RunResult) else result(reply)
@@ -1613,7 +1573,9 @@ def test_a_send_whose_call_fails_after_its_row_is_settled_uncertain_at_the_next_
     ctx, d = setup(tmp_path)
     async def runner(argv, *, stdin=None, timeout, env=None):
         if str(LAUNCHER) in argv:
-            return result({"identity": IDENTITY, "transcript": PENDING}[argv[-1]])
+            return result(PENDING)
+        if "output" in argv:
+            return result(STOOD)
         raise OSError("a runner fault")
     ctx.run = runner
     async def go():
@@ -1678,15 +1640,16 @@ def test_a_send_settled_in_flight_leaves_nothing_to_cut_off(tmp_path):
 
 
 def test_a_send_cut_off_before_its_baseline_is_not_sent_since_agent_deck_was_never_called(tmp_path):
-    # The send's row is written before anything is awaited, so a cut-off while it takes the identity is settled too.
+    # The send's row is written before anything is awaited, so a cut-off while it takes the baseline is settled too.
     ctx, d = setup(tmp_path)
     started, release = asyncio.Event(), asyncio.Event()
     async def runner(argv, *, stdin=None, timeout, env=None):
         ctx.calls.append((list(argv), stdin))
-        if argv[-1] == "identity":
+        if "output" in argv:
             started.set()
             await release.wait()
-        return result({"identity": IDENTITY, "transcript": PENDING}.get(argv[-1], SENT))
+            return result(STOOD)
+        return result(PENDING if argv[-1] == "transcript" else SENT)
     ctx.run = runner
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -1820,7 +1783,6 @@ def test_a_message_settled_elsewhere_while_its_send_was_in_flight_keeps_what_it_
 # the flight's age is the monotonic clock's; and a send's row names its hold and its device.
 
 from agent_inbox.clock import parse_ts
-from tests.helpers import ApprovedCopy
 
 
 def polls(ctx):
@@ -1968,13 +1930,14 @@ def test_a_fresh_context_divider_carries_johns_messages_time_and_stands_before_i
     ctx.run = answering(ctx.calls)
     async def go():
         async with client_for(build_app(ctx)) as c:
+            await relisted(ctx, claude_session_id="native-1")
             await open_chat(c, d)
             assert (await chat_message(c, d, "Status, please.")).status == 202
             await ctx.holds.tick(NOW)
             ctx.clock.advance(60)
             assert (await chat_message(c, d, "And the backlog?", mid=OTHER_MID, hold_ms=3000)).status == 202
             ctx.clock.advance(3)  # the send, a new conversation's, three seconds after John wrote
-            ctx.run = answering(ctx.calls, identity={**IDENTITY, "thread": "native-2"})
+            await relisted(ctx, claude_session_id="native-2")
             await ctx.holds.tick(NOW + 63)
     run(go())
     shown = messages(ctx)
@@ -1982,60 +1945,6 @@ def test_a_fresh_context_divider_carries_johns_messages_time_and_stands_before_i
         ("john", "Status, please.", None), ("other", None, "fresh-context"), ("john", "And the backlog?", None)]
     divider, second = shown[1], shown[2]
     assert parse_ts(second["at"]) == NOW + 60 and parse_ts(divider["at"]) == NOW + 60 - 0.001
-
-
-def test_a_conductor_route_write_meets_the_copys_files_at_the_call(tmp_path):
-    ctx, d = setup(tmp_path)
-    class Drifted(ApprovedCopy):
-        def check_files(self, now):
-            return False
-    async def go():
-        async with client_for(build_app(ctx)) as c:
-            await open_chat(c, d)
-            ctx.copy = Drifted()
-            got = []
-            # Not John's message any more, which goes by the gateway's own way (J84), nor since J99 his answer to
-            # a steward's question, which goes that way too (tests/test_steward_answers.py): every other write of
-            # the path
-            for path, payload in ((f"/v1/items/{STQ}/more", {"hold_ms": 0}),
-                                  # Drop too (the coordinator's ruling on Task 35c, in 40d)
-                                  (f"/v1/items/{STQ}/drop", {"display_digest": get_item(ctx.db, STQ)["display_digest"],
-                                                             "confirmed": True, "hold_ms": 0}),
-                                  ("/v1/stewards/nix-steward/digest", {"hold_ms": 0}),
-                                  ("/v1/decisions/nix-steward/D-1/undo", {"confirmed": True, "hold_ms": 0})):
-                r = await post(c, d, path, {**payload, "hold_ms": 3000})
-                body = await r.json()
-                got.append((r.status, (body.get("error") or {}).get("code"), (body.get("error") or {}).get("args")))
-            return got
-    # Amended for the coordinator's ruling of 2026-12-02 (J99): More, Drop and Digest are accepted, the gateway
-    # typing each itself when its hold falls due; and the undo of a decision that John did not record himself, as
-    # the fixture's D-1, a steward's default, is refused as it was.
-    assert run(go()) == [(202, None, None)] * 3 + [(503, "router_drift", {"path": "conductor"})]
-    assert ctx.calls == [] and ctx.db.execute("SELECT COUNT(*) FROM holds").fetchone()[0] == 3
-
-
-def test_a_message_meets_the_copys_files_when_its_hold_falls_due_and_goes_by_the_own_way(tmp_path):
-    ctx, d = setup(tmp_path)
-    class Drifted(ApprovedCopy):
-        def check_files(self, now):
-            return False
-    async def go():
-        async with client_for(build_app(ctx)) as c:
-            await open_chat(c, d)
-            assert (await chat_message(c, d, "Status, please.", hold_ms=3000)).status == 202
-            ctx.copy = Drifted()  # the copy's files changed after the acceptance
-            own_way(ctx)
-            await ctx.holds.tick(NOW + 3)
-            # a declared poll's label, which only the copy carries, is refused as before (amended for the
-            # coordinator's ruling of 2026-12-02 on J99: a steward's More goes by the own way too now)
-            return await send(ctx, steward_session(ctx), "Yes", chat_id=STEWARD_CHAT, op="answer", item_id="ask:d-1")
-    more = run(go())
-    (john,) = messages(ctx)
-    # Amended for J84: John's message goes by the gateway's own way, with nothing of the copy's.
-    assert (john["delivery"]["state"], john["delivery"]["line"]) == ("sent", "Sent; no reply matched yet")
-    assert (more["state"], more["code"]) == ("refused", "router_drift")
-    assert len(sends(ctx)) == 1 and [(r["state"], r["code"]) for r in records(ctx, "conductor-send")] == [
-        ("sent", None), ("refused", "router_drift")]
 
 
 def test_a_wall_clock_jump_cuts_off_no_send_still_in_flight(tmp_path):
@@ -2181,9 +2090,7 @@ def hold_end(ctx, hold_id):
 # drops its hold `not_sent`.
 @pytest.mark.parametrize("refusal,code", [
     ("stopped", "session_stopped"), ("error", "session_changed"), ("stopped_before", "session_stopped"),
-    # amended for the coordinator's ruling of 2026-12-02 (J99): a path paused after the acceptance is no refusal
-    # any more, the gateway typing the line itself (tests/test_steward_calls.py)
-    ("no_identity", "session_changed"), ("no_baseline", "session_changed"),
+    ("no_baseline", "session_changed"),
     ("not_found", "not_sent"), ("menu_open", "menu")])
 def test_a_steward_call_refused_before_typing_drops_its_hold_not_sent(tmp_path, call, refusal, code):
     ctx, d = setup(tmp_path)
@@ -2201,12 +2108,8 @@ def test_a_steward_call_refused_before_typing_drops_its_hold_not_sent(tmp_path, 
             assert r.status == 202, await r.json()
             if refusal in ("stopped", "error"):
                 await relisted(ctx, status=refusal)
-            elif refusal == "paused":
-                ctx.switches.pause_path("conductor", "router_drift", float(NOW))
-            elif refusal == "no_identity":
-                ctx.run = answering(ctx.calls, identity={"error": "no such session"})
             elif refusal == "no_baseline":
-                ctx.run = answering(ctx.calls, transcript={"outcome": "held", "reason": "launcher_failed"})
+                own_way(ctx, RunResult(1, None, 0, "", False))
             elif refusal == "not_found":
                 ctx.run = answering(ctx.calls, sent=failed(2, NOT_FOUND))
             elif refusal == "menu_open":
@@ -2219,10 +2122,10 @@ def test_a_steward_call_refused_before_typing_drops_its_hold_not_sent(tmp_path, 
     assert (state, {name: reason[name] for name in line}) == ("dropped", line)
     assert [(e["state"], e["reason"] and {name: e["reason"][name] for name in line}) for e in told][-2:] == [
         ("applied", None), ("dropped", line)]
-    assert [(r["state"], r["code"]) for r in records(ctx, "conductor-send")] == [("refused", code)]
+    # nothing typed: agent-deck was not called, or it says that it typed nothing; so the line had its three tries more
+    assert [(r["state"], r["code"]) for r in records(ctx, "conductor-send")] == [("refused", code)] * 4
     assert [r["code"] for r in records(ctx, "hold-drop")] == ["not_sent"]
-    # nothing typed: agent-deck was not called, or it says that it typed nothing
-    assert len(sends(ctx)) == (1 if refusal in ("not_found", "menu_open") else 0)
+    assert len(sends(ctx)) == (4 if refusal in ("not_found", "menu_open") else 0)
 
 
 @pytest.mark.parametrize("sent,state", [(SENT, "sent"), ({**SENT, "tagged": True}, "uncertain"),
@@ -2389,40 +2292,26 @@ def test_a_reply_that_expired_with_no_chat_keeps_the_request_its_poll_gave(tmp_p
 
 # M19 of the whole-branch review: the kill switch, the breaker, the copy's files and the path's pause are checked
 # again just before agent-deck is called, in the transaction that keeps the send's baseline, so that a switch set
-# while the copy takes the session's identity or its snapshot stops the send, nothing typed.
-
-class DriftingCopy:
-    """The copy's guard of `make_ctx`, whose files stop matching once `drift` is set."""
-    def __init__(self):
-        self.drift = False
-    def check_files(self, now):
-        return not self.drift
-    async def check_stores(self, now):
-        return []
+# while the baseline is taken stops the send, nothing typed.
 
 
-@pytest.mark.parametrize("switch,code", [("kill_switch", "not_sent"), ("breaker", "not_sent"),
-                                         ("paused", "router_drift"), ("files", "router_drift")])
-def test_a_switch_set_while_the_copy_takes_the_identity_stops_the_send(tmp_path, switch, code):
+@pytest.mark.parametrize("switch", ["kill_switch", "breaker"])
+def test_a_switch_set_while_the_baseline_is_taken_stops_the_send(tmp_path, switch):
+    code = "not_sent"
     ctx, _ = setup(tmp_path)
-    ctx.copy = DriftingCopy()
     plain = answering(ctx.calls)
     async def runner(argv, *, stdin=None, timeout, env=None):
-        if str(LAUNCHER) in argv and argv[-1] == "identity":
+        if "output" in argv:
             if switch == "kill_switch":
                 ctx.cfg.kill_switch_path.touch()
-            elif switch == "breaker":
+            else:
                 for _ in range(3):
                     ctx.switches.note_digest_mismatch(float(NOW))
-            elif switch == "paused":
-                ctx.switches.pause_path("conductor", "router_drift", float(NOW))
-            else:
-                ctx.copy.drift = True
         return await plain(argv, stdin=stdin, timeout=timeout, env=env)
     ctx.run = runner
     got = run(send(ctx, steward_session(ctx), "digest", chat_id=STEWARD_CHAT, op="digest"))
     assert (got["state"], got["code"]) == ("refused", code) and sends(ctx) == []
-    assert [call[0][-1] for call in ctx.calls] == ["identity", "transcript"]  # both taken, then nothing typed
+    assert [argv[2] for argv, _ in ctx.calls] == ["output"]  # taken, then nothing typed
     (row,) = rows(ctx)
     assert (row["state"], row["baseline"]) == ("refused", None)  # never baselined: no cut-off reads it as typed
     assert [(r["state"], r["code"]) for r in records(ctx, "conductor-send")] == [("refused", code)]
@@ -2740,8 +2629,8 @@ def test_steward_calls_refused_before_typing_still_drop_not_sent(tmp_path, reply
             await ctx.holds.tick(NOW)
             return (await r.json())["hold_id"]
     hold_id = run(go())
-    assert hold_end(ctx, hold_id)[0] == "dropped" and len(sends(ctx)) == 1
-    assert [(r["state"], r["code"]) for r in records(ctx, "conductor-send")] == [("refused", code)]
+    assert hold_end(ctx, hold_id)[0] == "dropped" and len(sends(ctx)) == 4  # the first try and three more
+    assert [(r["state"], r["code"]) for r in records(ctx, "conductor-send")] == [("refused", code)] * 4
 
 
 def test_steward_calls_still_reach_hera_steward(tmp_path):
@@ -2789,8 +2678,6 @@ def test_delivery_of_reads_each_outcome_as_its_line():
     assert shown("refused", "session_stopped") == (
         "session_stopped", "Session stopped 14:20; your message was not sent", False, "session_stopped")
     assert shown("refused", "not_sent") == ("refused", "Not sent", False, "not_sent")
-    assert shown("refused", "router_drift")[:2] == (
-        "refused", "This cannot be sent from the inbox: the director's router is not approved on hera. Use the session's terminal")
 
 
 # The direct route's reply and C1.8's rule 11 (J82; the coordinator's ruling 11): the reply to a message that John

@@ -3,7 +3,7 @@ that Codex asks an approval for is in the session's record exactly as a command 
 output, and its dialog takes a typed character for its answer (on Codex CLI 0.172.0 `y` approved at once, and a
 digit took its row). So a send into a Codex session reads the session's record afresh, under the session's lock,
 and refuses `working` from the record alone: before any command of agent-deck's, any key and any look at the pane,
-by the gateway's own way and by the copy's alike.
+whoever's session it is.
 
 The records are real files of the test's; agent-deck and tmux are scripted, and a send that reaches either is
 seen."""
@@ -34,14 +34,11 @@ def no_waits(monkeypatch):
     monkeypatch.setattr(conductor, "OWN_CONFIRM_READS_MOST", 2)
 
 
-def session_with(tmp_path, *lines, copy=False, session=CODEX, reader=True):
+def session_with(tmp_path, *lines, session=CODEX, reader=True):
     """A context whose catalog lists one Codex session with the record `lines`, nothing kept of it by the
-    reader; with `copy` an approved copy allows the path, and without it the path is paused, so that the
-    gateway's own way carries the send. `ctx.calls` are agent-deck's and the launcher's commands, `ctx.tmux`
+    reader. `ctx.calls` are agent-deck's commands, `ctx.tmux`
     every command of tmux's that is no look at the session's own process."""
-    ctx = make_ctx(tmp_path / "state", with_fixture_fleet=copy)
-    if not copy:
-        ctx.switches.pause_path("conductor", "router_drift", float(NOW))
+    ctx = make_ctx(tmp_path / "state")
     ctx.calls, ctx.tmux = [], []
     ctx.catalog = Catalog(session)
     if lines:
@@ -82,12 +79,10 @@ def sent(ctx):
 WAITING = (meta(), started(), call("call_a", cmd="touch made-up.txt", sandbox_permissions="require_escalated"))
 
 
-@pytest.mark.parametrize("copy", [False, True])
 @pytest.mark.parametrize("status", ["waiting", "idle", "running"])
-def test_a_call_with_no_output_refuses_the_send_by_either_way_whatever_the_session_is_listed_as(tmp_path, copy,
-                                                                                               status):
+def test_a_call_with_no_output_refuses_the_send_whatever_the_session_is_listed_as(tmp_path, status):
     session = dataclasses.replace(CODEX, status=status)
-    ctx = session_with(tmp_path, *WAITING, copy=copy, session=session)
+    ctx = session_with(tmp_path, *WAITING, session=session)
     assert ctx.pinative.readings() == {}                             # the reader has kept nothing of it yet
     assert given(ctx, session=session) == ("refused", "working") and untouched(ctx)
 
@@ -104,7 +99,7 @@ def test_any_call_at_all_without_an_output_refuses_it(tmp_path, lines):
 
 
 @pytest.mark.parametrize("op", ["message", "resend", SEND_OP])
-def test_every_write_that_the_own_way_carries_is_refused_alike(tmp_path, op):
+def test_every_write_is_refused_alike(tmp_path, op):
     ctx = session_with(tmp_path, *WAITING)
     assert given(ctx, op) == ("refused", "working") and untouched(ctx)
 
@@ -125,17 +120,15 @@ def test_a_record_that_was_read_and_does_not_show_its_newest_turn_refuses_it_too
     assert mid_call(Reading("none", waiting=(("c", "exec_command", {}),)))
 
 
-@pytest.mark.parametrize("copy", [False, True])
 @pytest.mark.parametrize("end", [complete(), aborted(), output("call_a")])
-def test_a_session_whose_call_has_its_output_or_whose_turn_is_over_is_sent_to(tmp_path, copy, end):
-    ctx = session_with(tmp_path, *WAITING, end, copy=copy)
+def test_a_session_whose_call_has_its_output_or_whose_turn_is_over_is_sent_to(tmp_path, end):
+    ctx = session_with(tmp_path, *WAITING, end)
     given(ctx)
     assert len(sent(ctx)) == 1                                       # agent-deck's send was made, once
 
 
-@pytest.mark.parametrize("copy", [False, True])
-def test_a_session_with_no_record_yet_takes_its_first_message(tmp_path, copy):
-    ctx = session_with(tmp_path, copy=copy)
+def test_a_session_with_no_record_yet_takes_its_first_message(tmp_path):
+    ctx = session_with(tmp_path)
     given(ctx)
     assert len(sent(ctx)) == 1
 
@@ -150,8 +143,8 @@ def test_a_gateway_with_no_reader_of_codex_sessions_and_a_session_of_another_hos
     assert len(sent(ctx)) == 1
 
 
-def test_a_conductors_own_codex_session_goes_by_the_copy_as_before(tmp_path):
+def test_a_conductors_own_codex_session_is_not_held_to_its_record(tmp_path):
     own = dataclasses.replace(CODEX, conductor_name="director", title="conductor-director")
-    ctx = session_with(tmp_path, *WAITING, copy=True, session=own)
+    ctx = session_with(tmp_path, *WAITING, session=own)
     given(ctx, session=own)
     assert len(sent(ctx)) == 1                                       # not held to its record (C8.27)

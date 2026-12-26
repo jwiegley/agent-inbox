@@ -404,7 +404,7 @@ async def _answer_option(ctx: Context, item: dict, nonce: sqlite3.Row, given: di
     nothing is awaited, so that the checks and the write see one state of the store. The item is read again, since
     it may have changed while a steward's files were read: one whose display digest is no longer the one the nonce
     was issued for is `item_changed`, as at H6 and counting nothing toward the breaker, or the answer would be typed
-    for words John never saw. Then the switches, the kill switch, the breaker, the copy's pause of the item's path,
+    for words John never saw. Then the switches, the kill switch, the breaker, for a card the copy's pause of its path,
     its session's pause and its host's reach (`writes._check_switches`); the item, held, claimed or decided
     `already_answered` with the winner, its kind, its needs-pane mark, its steward's readiness and the choice, an
     enabled option (`writes._check_item`), and `not_answerable` for one that no executor carries; the rule for a

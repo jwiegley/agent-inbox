@@ -46,9 +46,9 @@ from tests import test_own_way as own
 from tests import test_steward_calls as steward_calls
 from tests.test_claudenative import CLAUDE_ID, prompt
 from tests.helpers import client_for, dev_state, enrol, run, signed, until
-from tests.test_conductor_route import (LISTED, MID, NOW, SID, STATUS, STEWARD_CHAT, failed, launched, messages,
-                                        own_way, polls, result, rows, sent_message, ticked_at)
-from tests.test_own_way import LATER, paused
+from tests.test_conductor_route import (LISTED, MID, NOW, SID, STATUS, STEWARD_CHAT, failed, messages,
+                                        own_way, result, rows, ticked_at)
+from tests.test_own_way import LATER, ready
 from tests.test_send_let_go import logged
 from tests.test_steward_answers import AT_WORK, NOT_SAID, queued
 
@@ -274,7 +274,7 @@ def outputs(ctx):
 def own_sent(tmp_path):
     """A context whose steward chat holds a message of John's that the gateway's own way carried, awaiting its
     reply, and how many times `session output` was called for it by then."""
-    ctx, d = paused(tmp_path)
+    ctx, d = ready(tmp_path)
     assert own.sent_message(ctx, d) == 202 and rows(ctx)[0]["state"] == "sent"
     return ctx, len(outputs(ctx))
 
@@ -398,12 +398,6 @@ def test_a_host_listed_once_in_the_process_is_listed_though_its_last_listing_fai
     hera = ctx.catalog.hosts()["hera"]
     assert not hera.reachable and hera.listed_at is not None
     assert ticked_at(ctx, 5) == 0 and logged(caplog, "conductor.poll_failed") == [{"send": send_id}]
-
-
-def test_a_send_that_the_copy_reads_is_polled_at_the_first_tick_whatever_is_listed(tmp_path):
-    ctx, _ = sent_message(tmp_path)                                  # the conductor route's, read by the launcher
-    unread(ctx)
-    assert ticked_at(ctx, 5) == 0 and len(polls(ctx)) == 1 and launched(ctx, "transcript") != []
 
 
 def test_with_no_catalog_at_all_nothing_waits(tmp_path, caplog):

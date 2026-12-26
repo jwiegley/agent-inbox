@@ -17,6 +17,7 @@ from agent_inbox.suggested import REPLY_CALL, Suggested
 from agent_inbox.vocab import ANSWER_IN_PANE, CHAT_UNDER_QUESTION
 from tests.fakes import FakeSources
 from tests.helpers import run
+from tests.helpers import scripted_polls  # noqa: F401  (autouse: this file scripts what a poll answers)
 from tests.test_session_chats import (AGAIN, BOUND, MID, NOW, STEWARD, WORKER, agent_deck_sends, calls, holds, message,
                                       msg, resend_path, setup)
 
@@ -154,7 +155,6 @@ def test_a_discussions_chat_is_left_to_the_director_who_keeps_a_message_until_th
 
 def test_a_dialog_that_opens_under_a_message_on_its_way_refuses_it_as_ever_and_its_send_again_too(tmp_path):
     ctx, d = setup(tmp_path)
-    ctx.switches.pause_path("conductor", "router_drift", float(NOW))  # no approved copy, as on hera: the own way
     reads(ctx, NONE)
     ((status, _), (accepted, _)) = calls(ctx, d, ("/v1/chats", {"session": WORKER}),
                                          (f"/v1/chats/{CHAT}/messages", msg()))

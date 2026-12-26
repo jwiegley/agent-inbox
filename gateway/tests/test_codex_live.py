@@ -218,14 +218,10 @@ class Gateway:
         return get_item(self.ctx.db, native_id(SID, reading.asked.call_id))
 
     def chat(self, text: str) -> tuple:
-        """A message of John's into the session, by the gateway's own way, its path of the direct route paused
-        as while no copy is approved: the send's state and code. agent-deck is no part of this gateway: a send
+        """A message of John's into the session, by the gateway's own way: the send's state and code. agent-deck is no part of this gateway: a send
         that reached it would fail the test."""
         del self.seen[:]
         self.who = "chat"
-        if not getattr(self, "paused", False):
-            self.ctx.switches.pause_path("conductor", "router_drift", self.ctx.clock.now())
-            self.paused = True
         got = run(send(self.ctx, self.session, text, chat_id=f"chat:{SID}", op="message"))
         return got["state"], got["code"]
 

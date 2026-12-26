@@ -10,6 +10,7 @@ from agent_inbox.readers.discussions import Discussion, Turn
 from agent_inbox.store import get_item, head_seq, meta_get, put_item
 from tests.fakes import FakeSources
 from tests.helpers import REQUIRED_KEYS, run, router_row, make_ctx, events
+from tests.helpers import scripted_polls  # noqa: F401  (autouse: this file scripts what a poll answers)
 import asyncio
 import dataclasses
 import gc

@@ -24,7 +24,7 @@ chat.
 
 Delivered is one thing, applied another (John's ruling of 2026-12-02 on J99; C8.17). The answer is delivered when its
 session's own record shows one more prompt of exactly its text (`executors.conductor`'s own way), or, where no record
-is read or a copy made the send, when agent-deck says that the session took the line. Delivered, the item closes
+is read, when agent-deck says that the session took the line. Delivered, the item closes
 `answered`, `Answered {key} · {secs} s`, its receipt `sent`, `Sent to {steward}`, and the answer's row of `answers`
 keeps, beside what its applier sent, when the send returned (`sent_at`) and the send's id (`send_id`), from which the
 settle reads it (`sent_answer`). A line typed into a session in mid-turn, which its record does not show yet, is no
@@ -33,8 +33,7 @@ while the conductor route reads the record for it at each tick, for ten minutes 
 engine then writes what the record said (`settle_cut_off`): delivered, or `uncertain`. The line is never typed again.
 A send whose text may have landed and that no record confirms (a timeout, a tagged line, an answer out of form, the
 record silent for those ten minutes) is `uncertain`, the item `uncertain` in its run, never sent again (§4.7); one
-refused before anything was typed is `refused`, `Not sent`, or C11.1's line for the conductor path while no router
-copy is approved, the item `refused` in its run. The receipt goes on the answer's row and on the item only while the
+refused before anything was typed is `refused`, `Not sent`, the item `refused` in its run. The receipt goes on the answer's row and on the item only while the
 answer is still in flight: one that the engine settled while it was being sent, rule 4 closing its question, keeps
 that settle (`receipts.record_receipt`'s `unsettled_only`), so that nothing settles an answer twice. Each send, made or
 refused, is one `steward-answer` record: the answer, the send's id, the receipt's state and code, and the signature of
@@ -99,16 +98,14 @@ first records its topic's `topic_since`, an answer in flight to a question asked
 `question_gone` by `asked_again` and the question registered afresh, so that when the steward applies the answer, rule 4
 credits it to the pane on the fresh item.
 
-Without the copy, and kept (John's J99 and J90 of 2026-12-01; the contracts' C8.17, C8.21). While no router copy allows
-the conductor path, the app's answer is typed all the same, by the conductor route's own way
-(`executors.conductor.own_way_carries`): the same text, the same row and record, the reply read from the session's own
-record, and the settle above unchanged, by the steward's own word. And an answer of the app's of which nothing was
+Kept (John's J90 of 2026-12-01; the contracts' C8.21). An answer of the app's of which nothing was
 typed is no longer given back to be answered again: where the last look could not read the steward's files
 (`steward_unread`), the catalog lists no session of the steward's that is the question's own (`no_session`), or the
 send was refused before a key (its code: `not_sent`, `menu`, `working`, `turn_unsettled`, `session_stopped`,
 `session_changed`), it is kept for another try (`_keep`, `redelivery.keep`), the item `delivering`; a steward that does
 not take the app's answers ends the tries at once, `at_terminal`. A question that its files show decided or changed is
-refused as it was. An answer from a notification is neither typed by the own way nor kept.
+refused as it was. An answer from a notification, which has no hold and no Undo, is typed as the app's is (CC-271), and
+not kept: one of which nothing was typed is refused.
 
 An answer from a notification (C7.3, C7.7) is the pseudo device's write: its executor is handed it with `ha` as its
 device, under which its row of `answers`, its `steward-answer` records and its place in `_SENDING` stand, and with no
@@ -122,10 +119,8 @@ from agent_inbox import redelivery
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import parse_ts, ts
 from agent_inbox.context import Context
-# C11.1's line for a write paused on the conductor path, without its closing period, as the conductor route's own
-# messages print it, so that the two have one copy.
-from agent_inbox.executors.conductor import (_PAUSED, CUT_OFF_GRACE_S, SEND_TIMEOUT_S, UNSEEN, conductor_session,
-                                             in_call, send, watched)
+from agent_inbox.executors.conductor import (CUT_OFF_GRACE_S, SEND_TIMEOUT_S, UNSEEN, conductor_session, in_call, send,
+                                             watched)
 from agent_inbox.ids import new_uuid
 from agent_inbox.lifecycle import close
 from agent_inbox.logrule import log_event
@@ -147,7 +142,7 @@ ZONE = "America/Los_Angeles"  # the global constraints' zone of composed times, 
 # conductor route's own bound holds the answer (`executors.conductor.in_call`; the review of Task 35c).
 SENDING_BOUND_S = SEND_TIMEOUT_S + CUT_OFF_GRACE_S + 60.0
 # The states of a send's row in which the send was made, its text typed and agent-deck's answer `sent`: `replied` once
-# its reply is matched, `held` once the copy held its poll, and `gone` once its session left its host with no reply
+# its reply is matched, `held` once no reply was found, and `gone` once its session left its host with no reply
 # matched (CC-185); as `sent` itself, the answer was sent.
 _MADE = {"replied": "sent", "held": "sent", "gone": "sent"}
 # An answer's row of `answers` once its text was delivered: `sent`, and `applied` once the steward said so, which
@@ -172,8 +167,7 @@ async def send_steward_answer(ctx: Context, item: dict, answer: dict) -> dict:
     `device_id`, `choice`, `condition`, and where it has them its hold's `hold_id` and the request's `signature`), to
     the steward once its files allow it (`_last_look`), and return the receipt that the answer then has: `sent`,
     delivered, the item answered; `sending` still, its line typed and not yet in its session's record; `uncertain`;
-    `retrying` or `undelivered` for one kept (C8.21); or `refused`, `closed`, `item_changed`, `not_sent` or
-    `router_drift`. The receipt is written as the module's docstring says, and an answer that the engine or withdrawal
+    `retrying` or `undelivered` for one kept (C8.21); or `refused`, `closed`, `item_changed` or `not_sent`. The receipt is written as the module's docstring says, and an answer that the engine or withdrawal
     settled meanwhile keeps that settle, whose receipt is returned, nothing typed when the settle came before
     agent-deck was called for it (`_link`, `_unsettled`). While it runs the answer is this process's (`_SENDING`), which
     the engine's settle of a cut-off answer passes over for SENDING_BOUND_S, and while agent-deck is called for it
@@ -223,7 +217,7 @@ async def _send_answer(ctx: Context, item: dict, answer: dict) -> dict:
                       hold_id=answer.get("hold_id"), send_id=send_id, wanted=lambda db: _unsettled(db, answer),
                       conductor=steward)
     now = ctx.clock.now()
-    if sent["state"] == "refused" and sent["code"] != "router_drift":  # nothing was typed: the answer is John's still
+    if sent["state"] == "refused":  # nothing was typed: the answer is John's still
         kept = _keep(ctx, item["id"], answer, sent["code"] or "not_sent", now, send_id=sent["send_id"])
         if kept is not None:
             return kept
@@ -233,7 +227,7 @@ async def _send_answer(ctx: Context, item: dict, answer: dict) -> dict:
         return _watching(ctx, item["id"], answer, now, sent["send_id"])
     if sent["state"] == "sent":
         return _write_delivered(ctx, item, answer, now, now, send_id=sent["send_id"])
-    receipt, state = _send_receipt(sent["state"], sent["code"], now, ctx.cfg.tz)
+    receipt, state = _send_receipt(sent["state"], now, ctx.cfg.tz)
     return _write(ctx, item["id"], answer, receipt, state, now, send_id=sent["send_id"])
 
 
@@ -430,14 +424,11 @@ def _last_look(item: dict, files: StewardFiles | None, now: float) -> tuple[str,
     return None
 
 
-def _send_receipt(state: str, code: str | None, now: float, tz: str) -> tuple[dict, str]:
-    """The receipt of a send that `executors.conductor.send` ended `state` with `code` otherwise than delivered
-    (`_write_delivered`), and the item's state after it: `refused` before anything was typed, `Not sent`, or for no
-    approved copy C11.1's line for the conductor path, which is C11.2's for the router's; and `uncertain` otherwise,
-    the text perhaps typed and its session's record not showing it."""
+def _send_receipt(state: str, now: float, tz: str) -> tuple[dict, str]:
+    """The receipt of a send that `executors.conductor.send` ended `state` otherwise than delivered
+    (`_write_delivered`), and the item's state after it: `refused` before anything was typed, `Not sent`; and
+    `uncertain` otherwise, the text perhaps typed and its session's record not showing it."""
     if state == "refused":
-        if code == "router_drift":
-            return new_receipt("refused", "router_drift", _PAUSED, now), "refused"
         return line_receipt("refused", "not_sent", now, tz), "refused"
     return line_receipt("uncertain", None, now, tz), "uncertain"
 
@@ -563,7 +554,7 @@ def settle_cut_off(ctx: Context, item: dict, files: StewardFiles | None, now: fl
         kept = _write_delivered(ctx, item, given, now if linked["sent_at"] is None else linked["sent_at"], now,
                                 send_id=linked["send_id"], recorded=recorded)
         return kept["state"], None
-    receipt, state = _send_receipt(made, None, now, ctx.cfg.tz)
+    receipt, state = _send_receipt(made, now, ctx.cfg.tz)
     kept = _write(ctx, item["id"], given, receipt, state, now, recorded=recorded, **linked)
     return kept["state"], None
 

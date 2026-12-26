@@ -15,10 +15,9 @@ an item uses too (`executors.conductor.open_chat`).
 
 `POST /v1/chats/{chat_id}/messages` (C3.4) takes John's text for a chat through its checks, the first failure its
 refusal, in this order: the body's shape; the switches, the kill switch and the breaker; then, for a message whose
-route is `discussion` or `conductor` (the chat's own, or the direct route for a reply under a message that the
-director does not hold, below), the router copy's files and that route's path, by the three routes' one check
-(`executors.router.writable_copy`; §12.7 check 3), which refuses no message: where it does not allow the write the
-message goes by the direct route, the gateway's own way (`_check_switches`; C8.17, John's J84); idempotency, by
+route is `discussion`, the router copy's files and that route's path (`executors.router.writable_copy`; §12.7 check
+3), which refuses no message: where it does not allow the write the
+message goes by the direct route (`_check_switches`; C8.17, John's J84); idempotency, by
 the device and the message id, bound to the chat id and the text (CC-18), a replay answering C3.1's
 body again; the chat: not found, held or being sent, `already_answered`, the hold being the pending write, and one with
 no text path, `needs_pane`: a `pane` route, and a discussion route that binds no discussion or whose copy lacks R2
@@ -74,7 +73,7 @@ A message goes by its chat's route, with one exception: in a chat that a discuss
 carries the handover, a message whose capture is of the kind `not_directors`, the message named being none of the
 director's and the chat's newest agent message at acceptance, goes by the direct route (`route_of`). The capture is
 therefore read before the route's checks (`captured_of`), nothing awaited between that read and the transaction that
-keeps it, and the checks are those of the message's own route: the `conductor` path's pause, the host's last
+keeps it, and the checks are those of the message's own route: the host's last
 listing and a steward's grammar for such a reply, as in a session with no discussion. It is stored with no binding,
 its row's route `conductor`, which its applier, the settles of a message left `sending` and Send again read; nothing
 is submitted to the director for it, and its capture is kept in its row all the same. A replay is checked on the
@@ -104,7 +103,7 @@ bound, and the new message goes by the direct route, with no binding, under that
 grammar on the original's text among them, which its first acceptance, for the discussion, did not make. Its checks,
 in this order, the first failure its refusal:
 the body's shape (`resend_id` a lowercase UUID v4 and `shown_message_id` in its form, `malformed`; `hold_ms`,
-`invalid_hold`); the switches, and the copy's check of that route's path, `discussion` or `conductor`, which
+`invalid_hold`); the switches, and the copy's check of the route `discussion`'s path, which
 refuses none and sends it by the direct route where the copy does not allow it (`_check_switches`); idempotency, by
 the device and `resend_id` over the chat id and the original message's id, a replay answering its 202 again; the
 chat, `not_found`, and one held or being sent, `already_answered`, and so while a held Chat on an item of the chat's
@@ -136,8 +135,7 @@ unfinished, which that turn's reply brings back once (UX-9; withdrawal's rule 5)
 
 `POST /v1/stewards/{name}/digest` and `POST /v1/decisions/{steward}/{decision}/undo` (C3.4) are held writes that type
 `digest` and `D-<n> undo` into the steward's conductor session once their holds fall due, the line made then from the
-hold's op and target and the steward and, for D-n undo, the decision kept in its `note`, typed operations on the
-`conductor` path, its copy checked as the call is accepted, that change no item, their replies landing in the steward's
+hold's op and target and the steward and, for D-n undo, the decision kept in its `note`, typed operations that change no item, their replies landing in the steward's
 chat. A name that no steward's directory has is `not_a_steward`, and a decision that the steward's DECISIONS.md does not
 hold `unknown_decision` (404s); D-n undo needs `confirmed: true`, and its text goes through the steward's own grammar,
 as a chat message to it would, the confirmation naming its control (C8.6, C11.6). A steward has one held Digest (C3.4):
@@ -168,8 +166,7 @@ from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
 from agent_inbox.context import Context
 from agent_inbox.executors.conductor import (apply_typed, follow_catalog, give_back, open_chat, send_again,
-                                             send_message, sent_again, session_chat, steward_note,
-                                             steward_path_carried)
+                                             send_message, sent_again, session_chat, steward_note)
 from agent_inbox.executors.discussion import (NOT_SENT_LINE, SENDING_LINE, SHOWN_MESSAGE_ID, app_event,
                                               back_undelivered, capture, delivery, record_delivery, repark,
                                               routed_direct, stored_message, submit_turn, turn_key, unfinished)
@@ -418,15 +415,13 @@ def _shown_given(body: dict) -> tuple[bool, str | None]:
 def _check_switches(ctx: Context, route: str | None, now: float, *, own_way: bool = True) -> str | None:
     """§12.7 check 3's switches for a message of John's whose route is `route` (`route_of`), and the route that
     carries it. `writes_disabled` and `breaker_tripped` first (`Switches.check_writes`), which refuse every write.
-    Then, for a route `discussion` or `conductor`, the three routes' one check of the copy and that route's path
-    (`executors.router.writable_copy`): while it allows the write, the route is `route`. While it does not,
-    `router_drift`, no copy approved, its files not matching their hashes, which the check itself settles into the
-    paused paths, or the path paused, the message is not refused: it goes by the direct route, `conductor`, by the
-    gateway's own way, which needs no copy (`executors.conductor._own_way`; John's J84, the gateway acts itself). A
-    chat with no text path, and no chat, takes no path's pause: its refusal is the chat's own. Not `own_way`, as
-    for a reply from a notification, which is not held (C7.3), the path's refusal stands as it was."""
+    The direct route, `conductor`, needs nothing more (C8.17). For the route `discussion`, the check of the approved
+    copy and of that path (`executors.router.writable_copy`): while it does not allow the write, `router_drift`, no
+    copy approved, its files not matching their hashes, which the check itself settles into the
+    paused paths, or the path paused, the message is not refused: it goes by the direct route (John's J84). Not
+    `own_way`, as for a reply from a notification, which is not held (C7.3), that refusal stands."""
     ctx.switches.check_writes(now)
-    if route not in _ROUTES:
+    if route != "discussion":
         return route
     try:
         writable_copy(ctx, now, route)  # the route's name is its write path's (C10.1)
@@ -698,8 +693,8 @@ def _resend(ctx: Context, request: web.Request, device_id: str, chat_id: str, me
     """The checks of Send again of the chat's message `message_id`, in C3.4's order, and then its acceptance
     (`_accept_resend`) or its replay: `resend_id` a lowercase UUID v4 and `shown_message_id` in its form
     (`_shown_given`), else `malformed`, and `hold_ms` (`_hold_ms`);
-    the switches, the copy and the pause of the path that the original's route takes (`_resend_route`;
-    `executors.router.writable_copy`), the `conductor` path's for a message that the chat lacks; idempotency, by the
+    the switches, and for a discussion's turn the copy and that path's pause (`_resend_route`;
+    `_check_switches`); idempotency, by the
     device and `resend_id`, bound to the chat id and `message_id`, a replay answering C3.1's body again, and an id
     that `answers` holds no row for held to the first record that names it (`writes.held_to_its_first_record`), the
     tuple's hash `noted` for a refusal's record as soon as the body is read in its form; the chat,
@@ -917,8 +912,7 @@ def close_done(ctx: Context, chat: dict, now: float) -> dict:
 async def _digest(ctx: Context, request: web.Request, device_id: str, name: str, body: dict) -> dict:
     """The checks of Digest from the steward `name`, in their order, and its acceptance: the write's id
     (`writes.signed_write`), then `hold_ms` (`_hold_ms`); the steward's files, read off the event loop; the kill switch,
-    the breaker (`conductor.steward_path_carried`: with no copy the gateway types the line itself, C8.17); a name
-    that no steward's
+    the breaker; a name that no steward's
     directory has, `not_a_steward`; the steward's conductor session, `chat_unavailable` when the catalog names none; a
     Digest that still waits on that steward's chat, which answers this one (`_standing_digest`); and last the device's
     rate. Accepted, the hold, on the steward's chat, with the steward in its `note`
@@ -929,7 +923,7 @@ async def _digest(ctx: Context, request: web.Request, device_id: str, name: str,
     hold_ms = _hold_ms(body)
     files = await _steward_files(ctx, name)
     now = ctx.clock.now()
-    steward_path_carried(ctx, now)  # the switches refuse; with no copy the gateway types the line itself (C8.17)
+    ctx.switches.check_writes(now)
     if files is None:
         raise GatewayError("not_a_steward")
     session = steward_route(ctx, name)
@@ -958,11 +952,9 @@ def _standing_digest(ctx: Context, sig: dict, device_id: str, name: str, standin
 
 async def _undo(ctx: Context, request: web.Request, device_id: str, steward: str, decision: str, body: dict) -> dict:
     """The checks of D-n undo, in their order, and its acceptance: the write's id (`writes.signed_write`), then
-    `hold_ms` (`_hold_ms`); the steward's files, read off the event loop; the kill switch and the breaker
-    (`conductor.steward_path_carried`); a name that no steward's directory has, `not_a_steward`; a decision of C0.5's
+    `hold_ms` (`_hold_ms`); the steward's files, read off the event loop; the kill switch and the breaker; a name that no steward's directory has, `not_a_steward`; a decision of C0.5's
     form that a line of the steward's DECISIONS.md holds, else `unknown_decision` (the reader keeps the steward's
-    topic's own lines); with no copy that carries the path, where the gateway types the line itself, a decision that
-    John recorded himself, else `router_drift` as every undo was refused then (C8.17); `confirmed: true`, else
+    topic's own lines), whoever decided it; `confirmed: true`, else
     `needs_confirmation`; the text, `D-<n> undo`, through the steward's own grammar as a chat message to it would
     go, the confirmation naming its control
     (C8.6); the steward's conductor session, `chat_unavailable` when the catalog names none; and last the device's rate.
@@ -973,16 +965,11 @@ async def _undo(ctx: Context, request: web.Request, device_id: str, steward: str
     hold_ms = _hold_ms(body)
     files = await _steward_files(ctx, steward)
     now = ctx.clock.now()
-    copied = steward_path_carried(ctx, now)
+    ctx.switches.check_writes(now)
     if files is None:
         raise GatewayError("not_a_steward")
-    named = [line for line in files.decisions if f"D-{line.n}" == decision] if ids.DECISION.fullmatch(decision) else []
-    if not named:
+    if not (ids.DECISION.fullmatch(decision) and any(f"D-{line.n}" == decision for line in files.decisions)):
         raise GatewayError("unknown_decision")
-    if not copied and named[-1].who_kind != "john":
-        # The gateway's own way types the undo of a decision that John himself recorded, and of no other: a
-        # steward's default, a worker's line and a label no one knows are refused as they were with no copy.
-        raise GatewayError("router_drift", path="conductor")
     if body.get("confirmed") is not True:
         raise GatewayError("needs_confirmation")
     text = f"{decision} undo"

@@ -39,8 +39,9 @@ from agent_inbox.server import startup
 from agent_inbox.shape.escapes import card_escapes
 from agent_inbox.store import events_after, get_item, put_item, put_message, txn
 from tests.fakes import FakeSources
-from tests.helpers import (CTX_NOW, client_for, enrol, kept_as, make_ctx, open_ids, router_row, run,
+from tests.helpers import (STOOD, CTX_NOW, client_for, enrol, kept_as, make_ctx, open_ids, router_row, run,
                            set_capabilities, signed, until, records)
+from tests.helpers import scripted_polls  # noqa: F401  (autouse: this file scripts what a poll answers)
 
 NOW = int(CTX_NOW)
 WORKER = "0a1b2c3d-1794000000"  # hera's ares-pipeline, a session of no conductor's, which the fixture fleet lists
@@ -103,6 +104,8 @@ class Programs:
                 if json.loads(stdin)["request"]["op"] == "snapshot":
                     return self.snapshot if isinstance(self.snapshot, RunResult) else result(self.snapshot)
                 return result(self.polls.pop(0) if self.polls else {"outcome": "pending", "state": {"cursor": 2}})
+        if "output" in argv:
+            return result(STOOD)
         if "send" in argv:
             return self.sends.pop(0) if self.sends else result(SENT)
         raise KeyError(tuple(argv))
@@ -860,8 +863,7 @@ def test_no_then_chat_not_typed_goes_by_the_direct_route(tmp_path):
     (row,) = sends(ctx)
     assert (row["message_id"], row["prompt"], row["state"]) == (MID, TEXT, "sent")
     assert json.loads(row["baseline"])["own_write"] is True
-    assert [t["request"]["op"] for t in ctx.programs.launched("transcript")] == ["snapshot", "snapshot"]
-    assert ctx.programs.launched("transcript")[1]["request"]["mode"] == "prompt"
+    assert [t["request"]["op"] for t in ctx.programs.launched("transcript")] == ["snapshot"]  # the router write's own
     assert get_item(ctx.db, CHAT)["chat"]["turn"] == "agent"
 
 

@@ -1344,7 +1344,7 @@ def test_a_stop_waits_for_the_task_of_an_accepted_answer_before_the_serving_ends
         async with asyncio.timeout(server.WIND_DOWN_S + 5):
             await serving
         return task.done() and not task.cancelled()
-    assert run(go()) is True and wrote == [0]
+    assert run(go()) is True and len(wrote) == 1
     assert logged(tmp_path, "server.cut_off") == []
 
 
