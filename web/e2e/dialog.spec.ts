@@ -23,7 +23,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, pairIn, test } from "./fixtures";
 import { readEnv } from "./support/env";
-import { declare, DIALOG_OPEN, fleetFile, MENU_OPEN, NO, openForm, paneHolds, paneText, scan, typedIn, typedOnce, YES } from "./support/fleet";
+import { declare, DIALOG_OPEN, fleetFile, MENU_OPEN, openForm, paneHolds, paneText, scan, typedIn, typedOnce, YES } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
   noEscapes, dump, goOffline, goOnline, HAND_MS, HOLD_S, itemWrites, member, open, openItem, openStream, question, RECORDED_WAIT_MS,
@@ -427,7 +427,7 @@ test("returnConfirmsTheArmedAnswerWhereverTheFocusIs", async ({ fresh }, info) =
   await expect(option("2")).toHaveAttribute("data-armed", "true");
   await expect(option("1")).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(line).toHaveText("Answered " + NO + " \u00B7 dev-permission");
+  await expect(line, "the strip, which cuts a long label").toHaveText(/^Answered No, and tell Codex .*\u2026 \u00B7 dev-permission$/);
   await expect.poll(answers).toEqual([["A", "keyboard"], ["B", "keyboard"], ["2", "keyboard"]]);
   await undo(risky, "2");
 

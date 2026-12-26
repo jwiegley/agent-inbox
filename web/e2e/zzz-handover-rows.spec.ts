@@ -24,7 +24,7 @@
 // no hold, on a device of its own (ownDevice).
 import type { Locator, Page, TestInfo } from "@playwright/test";
 import { expect, LIVE_WAIT_MS, paced, test } from "./fixtures";
-import { agentIds, agentsAfter, chatRow, message, openChat, ownDevice, posted, recordLines, reopened, REPLY_WAIT_MS, said, say, taps } from "./support/chat";
+import { agentIds, agentsAfter, chatRow, message, openChat, ownDevice, posted, recordLines, reopened, REPLY_WAIT_MS, said, taps } from "./support/chat";
 import { readEnv } from "./support/env";
 import { bind, later, paneText, restartFleet, resumeLoop, scan, typedIn, typedOnce } from "./support/fleet";
 import { member, ROW_WAIT_MS, WRITE_WAIT_MS } from "./support/page";
