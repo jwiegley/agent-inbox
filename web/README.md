@@ -301,24 +301,10 @@ commits of the conductor's repository, and the suite is right for either:
 first written, whose Health reads `R1 R2 R6 R8 Handover`; and
 `01a6eb017f8efa90f23ce33d40b2a11ce0ceebcc`, the director's corrected answer
 path, whose Health reads `R1 R2 R6 R8 (answers only) Handover`. Both carry
-the handover, so no test skips at one that runs at the other. For the specs
-they differ in one capability, C8.9's `no_then_chat`: the first copy takes
-No, then chat, and the second does not, so that hera serves a permission
-dialog's Chat disabled, under the reason `Answer at the terminal:
-<title> on <host>` (C1.2; until J99 `Needs the pane for now`).
-Four cases read the capability from a sync (`carriesNoThenChat` of
-`e2e/support/chat.ts`) and hold either way: `row6NoThenChat`,
-`row12TheSamePathsWithHeraUnreachable` and `row13TheKeys` of
-`e2e/dialog.spec.ts`, and `theItemScreenReadsAsTheDesignDrawsIt` of
-`e2e/item.spec.ts`. With the capability they are what they were: the
-sheet, the strip's `No, then chat`, the pane's reply, the text kept in the
-sheet while hera is out of reach, C opening the sheet, and the bar's `Chat
-(No, then chat)`. Without it they assert what the app shows in that
-place (`chatNeedsThePane` of `e2e/support/page.ts`): the button titled
-`Chat` and no more, disabled and described by hera's reason, which stands
-under it; a press of it and C opening no sheet and writing nothing; and
-the dialog left standing in its pane. Row 6 then types nothing, which is one
-typed operation fewer in each project than at the first commit. The second
+the handover, so no test skips at one that runs at the other. No spec turns on
+what else tells them apart, C8.9's `no_then_chat`: since CC-271 no card is
+answered through a copy, and since CC-272 the fleet's questions are its
+sessions' own calls. The second
 commit's other changes have no case of their own: a reply after a hold that
 followed a send is typed only where it names a message made after the hold
 (C8.4), and `e2e/handover.spec.ts`, `e2e/zzz-handover-rows.spec.ts` and the
@@ -622,10 +608,6 @@ again. A test that uses `fresh` alone pairs nothing and acknowledges
 nothing. `aSecondProfileIsADeviceOfItsOwn` and
 `everyTestBeginsWithNoStandingAlarmOfANewDevice` of `e2e/harness-app.spec.ts`
 hold both.
-The run's gateway is started through `e2e/support/cards.py`, which gives the
-fleet's router cards, `dev-menu`'s menu and `dev-permission`'s dialog, an owner:
-the gateway itself answers no card (CC-271), and most specs press one of the two.
-
 `e2e/support/gateway.ts` holds what a spec needs of the gateway's processes:
 the tool run once (`inbox`), `pair` driven through its pipes (`startPair`),
 `revoke`, a tripped breaker reset at the terminal (`resetBreaker`), the
@@ -722,6 +704,16 @@ answered stays answered for the next. Its limits:
   gateway's README does not say that a pass by hand is safe beside the loop;
   none has failed for it so far, and a test whose `scan` throws for the
   loop's sake waits for the loop's pass instead, 60 s at the most.
+- `dev-menu`'s menu and `dev-permission`'s dialog are the sessions' own
+  calls, a Claude session's and a Codex session's (CC-272): polls, which
+  hera reads by herself some ten seconds after the pane shows them, and
+  which offer no Chat and mark no option recommended; and while one stands
+  its session's chat takes no message. A case that needs a recommended
+  option, a chat beside a question, or a question that is no session's own
+  call declares one (`declare`, `declareAtADialog`). No question of the
+  fleet's changes under its id, and none is a yes/no with its buttons: the
+  first is brought by the page's sync (`aPollThatChanges`), and the keys of
+  the second are held by the unit cases alone.
 - `dev-menu`'s own menu has one step and two options. The fleet opens two
   other forms of it, each in the menu's place and each only once the call
   before it is answered: a form of two questions, a tab for each and then
@@ -740,9 +732,9 @@ answered stays answered for the next. Its limits:
 
 The helpers: `fleet(args)` runs `dev-fleet` with those arguments for the
 run's gateway and gives its status and what it printed; `scan()` is one
-pass, and throws what a failed one wrote; `openForm(title, { esc })` opens a
-fresh menu on `dev-menu` or a fresh dialog on `dev-permission`, with `esc`
-the dialog whose No row takes no text, and then scans; `declare(title,
+pass, and throws what a failed one wrote; `openForm(title)` opens a
+fresh menu on `dev-menu` or a fresh dialog on `dev-permission`, and then
+scans; `declare(title,
 args)` declares a question for a session by `inbox-declare`'s own arguments
 and gives the record's id; `paneText(title)` is the pane as tmux shows it;
 `paneKeys(title, keys)` types into it, for a question that is answered in
@@ -1205,9 +1197,8 @@ each as the page kept it. What several specs find and do on the item's
 screen and a row stands there once: `option(page, key)` is the option of a
 key on the item's screen; `queuedMark(row)` is a row's mark `queued` and
 `answersOf(row)` the answers that the row itself offers;
-`chatNeedsThePane(page)` holds that the Chat of the permission dialog on
-screen is the one hera serves under a router copy without `no_then_chat`:
-titled `Chat`, disabled, and described by the reason under it;
+`noEscapes(page)` holds that the permission dialog on screen offers no
+Reply and no Chat;
 `backToTheStream(page)` goes back by the screen's own way back, from an
 item's screen or from a chat's (`chat-back`), the two screens a pass stands
 on, and holds that neither stands after; and `holdPointer(page, on,
@@ -1478,9 +1469,7 @@ What the chat's specs meet in the fleet, beside its limits above:
 The helpers of `e2e/support/chat.ts`: `chatRow(page, title)` is the row of
 a session's chat, the last of that title whose kind is `chat`;
 `openChat(page, title)` opens it by the row's own control and waits until
-the chat's screen is listed (`chat` with `data-listed`), and
-`carriesNoThenChat(page)` says whether the approved copy takes No, then
-chat, by `capabilities`, and so loads the page again and awaits it live;
+the chat's screen is listed (`chat` with `data-listed`);
 `openSessionChat(page, itemTitle)` opens the chat of the session that asks
 an item's question, from that item's menu. `say(page, text)` fills the
 composer and presses Send, which is one typed operation of the device;
@@ -1934,7 +1923,6 @@ four, with the cases of the parity pass's Task 33 in them; and
 | `aRowHeAnsweredAtTheListsEndMovesNoRowOverItAndHisUndoPutsItBackAtTheEnd` | polish | the list keeps its extent when a row he dealt with leaves it (`src/ui/look/extent.ts`; the browser pass of 2026-12-02, where a list scrolled to its end was brought back by its browser at his answer, the rows over the answered one coming down, and his Undo put the row back into a list that stood elsewhere), on dev-menu's question answered from its row with the hold at 5 s, two joined polls above it, in a window made so short that the list is 48 pixels longer than its scroller, and scrolled to its end: at his answer the scroller stands where it stood and is scrolled by nothing, no row over the answered one moves, the row under it slides up a row's height and ends there (J114, which was skipped here before), the list is as long as what is shown of it by the room at its foot, `.stream-held`, in which nothing is drawn, and the foot band is where it was; his Undo puts the row back at the list's end, after every row that stood, and moves none of them (the hard rule, J117, John's word of 2026-12-03; until then it put every row where it had stood), and the page loaded anew, which opens the list sorted, and a scroll to the end put every row and the scroller where they stood, with no room held; answered again and scrolled up by hand, every row is drawn lower by exactly what was scrolled, the room is shorter by as much, and the list scrolls no further down than it stands, and at its top it fits its scroller; undone again; and the question answered at its terminal with the list at its end and a mouse at rest on the row under it, where its row stands as a row of what was (J147), holds nothing, the list as long as it was and the scroller where it stood | all four; Firefox |
 | `anOptionTapShowsTheNextItemAtOnceAndIsHeldThenRecorded` | item | "Task 40's steps", step 2, first half: an option's tap, its strip with Undo, the receipt, the pane moved on, to the list's top row since J223 (`nextOf` of `e2e/support/page.ts`) | all four |
 | `anAnswerOnARowInTheMiddleShowsTheListsTopRowAtOnce` | item | J223 (John's word of 2026-12-14: "the top item in the inbox should always be made visible the moment a question is answered on the right side"), on a device of the test's own: a question declared on `dev-prose` stands in the middle of the list opened anew, two questions that hera does not hold above it (`longStream`) and the fleet's own under it; its option tapped on its own screen, the screen shows the list's top row, not the row under the one answered, and the time from the click to the change of the screen's `data-item` is measured in the page by `performance.now` and a MutationObserver (`timeTheAdvance`) and is under 300 ms (`AT_ONCE_MS`; measured 14 ms in chromium-desktop and 10 ms in webkit-phone on 2026-12-14); the strip says the answer and then `Recorded`, and the screen stays on that item | all four |
-| `aLoneFormsNextQuestionTakesThePaneItsAnswerClearedAndInOnePaneIsARow` | form | the lead's ruling of 2026-12-14 (the review of J223's change, F2), on the fleet's form, a device of the test's own under no hold, the list filtered to its polls so that the form's row is the one: its first question answered on its own screen, no item stands in the pane; in the desktop projects the page stays at the item's route and the form's second question takes the pane by itself when hera serves it, under no `Changed, show new version`, its options his once they have stood; in the phone projects the list stands, the form's row comes at its second step, and no screen comes over the list by itself | all four |
 | `aChatThatIsTheRowTheScreenComesToShowsOnItsOwnScreenAtOnce` | item | J223, where the row the screen comes to is a chat, on a device of the test's own: the list opened anew holds the fleet's questions and a chat under them; the top question is opened and the down chevron taken from each question to the one under it, which sets each aside; the last question's first option tapped, the first row he has not set aside is the chat, whose own screen (`chat`) stands in the item's place with its way back, no `item` beside it, within 300 ms of the click by the page's clock (measured 9 ms in chromium-desktop and in webkit-phone on 2026-12-14) | all four |
 | `anUndoInsideTheHoldSendsNothing` | item | step 2, second half: Undo inside the hold, hera's `cancelled`, the steward's pane as it was; the steward's question is opened by the link to its tag (no row of the Inbox since J125), and the Undo brings the screen back to it all the same | all four; Z in the desktop projects |
 | `theItemScreenReadsAsTheDesignDrawsIt` | item | S6.1 to S6.4: the header, the status, the question, the default line, the options, the command of a permission dialog, its refusing option first, and its Chat as the router copy has it: `Chat (No, then chat)`, or no Chat at all where hera disables it (5b163848, John's word of 2026-12-03: a control he cannot use is not drawn; `Chat` disabled under hera's reason until then); and the screen's order on `dev-menu`'s item (J121, J124: title, metadata, buttons, description): right under the bar the question and then the header's lines, under them the panel with the answers, under the panel what scrolls with the description in it, and the same order in the document, which Tab follows | all four |
@@ -1959,14 +1947,13 @@ four, with the cases of the parity pass's Task 33 in them; and
 | `row3ReplyUndoneInsideItsHold` | dialog | row 3 | all four |
 | `row5ThePermissionDialogsYes` | dialog | row 5 | all four |
 | `row6NoThenChat` | dialog | row 6, as far as the item goes: the sheet, the strip, the pane's reply; under a router copy without `no_then_chat`, no Chat drawn on the dialog's screen (hera disables it; 5b163848), no sheet open and nothing written | all four |
-| `row12TheSamePathsWithHeraUnreachable` | dialog | row 12; under a router copy without `no_then_chat`, the Reply's half, and the dialog's Chat disabled offline too | all four |
-| `row13TheKeys` | dialog | row 13: R, Escape, Cmd-Return or Ctrl-Return, which sends the Reply once, Y, Return, C; under a router copy without `no_then_chat`, C opens nothing | desktop |
-| `yArmsAndEscapeDisarmsWithNoRequestAndASecondEscapeGoesBack` | dialog | S6.7 and section 8, case 9 of the reviews' list, by the parity pass's Task 31, on `dev-permission`'s dialog: Y arms the affirming option; Escape lets it go, with no write to any item, and the item stays on screen with its options; a second Escape goes back to the stream; the dialog stands in its pane | desktop |
+| `row12TheSamePathsWithHeraUnreachable` | dialog | row 12; the Reply's half, and no Chat on the dialog offline either | all four |
+| `row13TheKeys` | dialog | row 13: R, Escape, Cmd-Return or Ctrl-Return, which sends the Reply once, Y, Return, C; C opens nothing | desktop |
+| `aDigitArmsAndEscapeDisarmsWithNoRequestAndASecondEscapeGoesBack` | dialog | S6.7 and section 8, case 9 of the reviews' list, by the parity pass's Task 31, on `dev-permission`'s dialog: the digit 1 arms the affirming option; Escape lets it go, with no write to any item, and the item stays on screen with its options; a second Escape goes back to the stream; the dialog stands in its pane | desktop |
 | `aListsPanelLeftOpenUnderAReply` | dialog | section 8, case 13 of the reviews' list, by the parity pass's Task 31, on `dev-menu`'s item and a device of the test's own, at 1,440 and at 800 wide: the list's filter is opened beside the item, a panel and no modal sheet; R with the focus on the bar's Reply opens nothing, since under the list's open panel only Escape is taken, and Return on that button opens the Reply over the panel; the send key in its field posts one Reply, which is undone inside its hold; and with a second Reply open over the panel, on the text that was undone, Escape closes the item's sheet, then the list's panel, then leaves the item | desktop |
 | `returnConfirmsTheArmedAnswerWhereverTheFocusIs` | dialog | S6.7: with an answer armed, Return sends the armed option, once and by the keyboard's path, while the focus is on the list's row that opened the item, by J and Return or by a click, and while it is on another option's button | desktop |
 | `aDigitOnAProtectedPollSendsNothingUntilReturn` | dialog | S6.7 on a declared, protected poll: a digit arms, the arming lapses at J, which sets the item aside (the one row the filter leaves, it shows still since J223, where until then J ended the pass and K came back to it), Return then sends nothing, and only Return on an armed option sends | desktop |
 | `aHeldReplyGoesOnAndIsLoggedAnswered` | dialog | S6.5, S6.9 and S6.12, case 28 of the reviews' list, by the parity pass's Task 33, on a device of the test's own under a hold of 5 s: `dev-menu`'s Reply is sent and hera holds it, 202; the sheet is closed and the pass has moved on; the Reply is undone inside its hold and the pass is back; and the time log holds one record of the question, `answered` with neither a key nor a path. Nothing of the Reply reaches the pane | all four |
-| `aHeldNoThenChatPushesTheChatAndLeavesOneAnsweredRecord` | dialog | S6.9 and S6.12, case 28, by the parity pass's Task 33, on a device of the test's own, by the router copy's capability. With No, then chat: the text is sent from its sheet, the session's chat stands in front on its own screen, the time log holds the one record of the dialog's question, `answered`, and the pane takes the text. Without it, as under the director's corrected line: no Chat is drawn on the dialog's screen (hera disables it; 5b163848), no sheet and no chat is open, nothing is written, and the log holds no record of the question still on screen | all four |
 
 Rows that these three specs leave. Of "Phase 2A's dialog run": row 1,
 Health's capabilities, which is W5's; rows 7 to 11, the chat's own, which
@@ -2365,13 +2352,12 @@ and its cells are that day's.
 | 5 | `row5AMessageOfHisOwnAnswersThePollAsText` | a message sent in that chat: `Message to dev-prose` with Undo; after its hold the pinned poll is resolved, reads `Answered (text)`, offers no option, and Next stands; the pane was typed the message and no other line, and no answer was sent; the History's row reads `Answered (text)`, as served | passed | passed | passed | passed |
 | 6 | `row6ThePollLeavesWhenTheSessionMovesOn` | `dev-fleet later --unposted dev-prose "Never mind."`: the poll, open on screen, stays the item shown, reads `Resolved in the session` with Next and no option; nothing was written and nothing typed; the History's row reads the same, as served | passed | passed | passed | passed |
 | 7 | `row7ADeclaredChatIsBlockingUntilHeReplies` | a question with no options, declared blocking: `CHAT`, `dev-prose` in the blocking run, the `counts.badge` of a sync one more than before, and the Inbox's own badge the number of the rows it lists, the chat's among them, which is another number (J126: every run's rows, where hera's counts the blocking and time-sensitive alone); the question is the chat's newest message; his message is typed into the pane, once; the chat's row is then in the rest, a sync's `counts.badge` what it was, and the Inbox's badge the number of its rows still | passed | passed | passed | passed |
-| 8 | `row8ADeclarationBesideAMenuIsOneCard` | a record declared with `--menu` and then `dev-fleet menu dev-menu`: one row for `dev-menu` among the questions, the menu's own card (`qna:`) and no `ask:` item, `POLL !` with its deadline's mark and `time-sensitive`; on its screen `Default by {the mark's time}: Permissive \u00B7 in {n} min`, the star on option 1, which the fixture menu marks itself (C8.12), and none on 2, Reply and Chat enabled; 2: `Answered 2 \u00B7 dev-menu` with Undo, then `\u2713 Recorded`, the pane reading `Using Permissive for the evaluation.`, and the one write the answer to that card | passed | passed | passed | passed |
 | 9 | `row9AMenuAnsweredInThePaneLeavesByThatLine` | `1` and Enter in the pane, the card left alone and open on screen: it stays the item shown and reads `Answered in the pane` with Next and no option; nothing was written; the History's row reads `Answered in the pane`, as served; and the row has left the stream | passed | passed | passed | passed |
-| 10 | `row10ATapInsideItsHoldIsNotSentOnceAPassFindsItsQuestionGone` | the device's hold doubled by Settings' own control, to 10 s; 2 is tapped, `Answered 2 \u00B7 dev-menu`, its body carrying `"hold_ms":10000`, and hera answers 202; then, with the fleet's loop held still and the run's gateway stopped where it stands, `1` and Enter go into the pane and one pass is made, and the gateway goes on: the strip's line changes to `Not sent`, and to no other; the pane reads `Using Strict (Recommended) for the evaluation.` and was typed nothing more, 13 s on; one answer, 2, by the path `screen`; the History's row reads `Question gone`, as served (below, "Row 10 stages a pass") | passed | passed | passed | passed |
+| 10 | `row10ATapInsideItsHoldIsNotSentOnceItsQuestionIsAnsweredInThePane` | the device's hold doubled by Settings' own control, to 10 s; 2 is tapped, its body carrying `"hold_ms":10000`, and hera answers 202; then `1` and Enter go into the pane: the strip's line changes to `Not sent`, or to `Not sent: already answered in the pane`; the pane reads `Using Strict (Recommended) for the evaluation.` and was typed nothing more, 13 s on; one answer, 2, by the path `screen`; the History's row reads `Answered at the terminal`, as served. Until CC-272 the question was a router card, which a pass of the scanner closed | passed | passed | passed | passed |
 | 11 | `row11AHoldIsANoticeAndItsEndReadsInTheHistory` | `dev-fleet set dev-limited hold=usage limit reached`: `NOTICE`, `dev-limited`, `\u00B7 hera` in the rest, its line `usage limit reached; answer or recover it in the session.`, and a sync's `counts.badge` unchanged; its screen reads `since {time}` with Next; Chat opens `dev-limited`'s chat, and its way back returns to the notice; `hold=none` and a pass: the notice is resolved, and the History's row reads `Hold ended {time}`, as served | passed | passed | passed | passed |
 | 12 | `row12TheStewardsQuestion` | `stq:dev-steward:dev-1` reads `Q dev-1 \u00B7 blocks 1 item`; the star on A and on no other; each option's label on its button with the first line of its consequence, as hera served them in the item read whole, and no Options block (the options are said once since 2026-11-30); nothing is written | passed | passed | passed | passed |
 | 13 | `row13APositronPollIsFetchedAndFetchedAgain` | the row's own read held back: `POLL`, `Positron item`, `\u00B7 hera`, with no line; the read let go: `dev-positron` and the ask; its screen under the page's title `Positron item`, with the ask and the asker; hidden, the cover and no question; shown, `GET /v1/items/{id}` is made again and the ask is back, under the same title | passed | passed | passed | passed |
-| 14 | (the iPad's row) | rows 1 and 8 assert the layout they stand in, `one` in the phone projects and `three` in the desktop ones, where the row stays in the list beside its item | `one` | `one` | `three` | `three` |
+| 14 | (the iPad's row) | row 1 asserts the layout it stands in, `one` in the phone projects and `three` in the desktop ones, where the row stays in the list beside its item | `one` | `one` | `three` | `three` |
 | 15 | `row15NothingOfThePositronPollIsInAnyStore` | after row 13's flow on a poll of its own, with the text on screen: what the page keeps (`dump`) holds none of the ask, the two labels, the two consequences and `dev-positron`, and every record it keeps of the item is `withheld`. The poll then answered, A, and hera's 202 in: the journal has one row more, under the id the answer was sent with, whose value is exactly `{ kind: "answer", at: <a number> }` (J43), and none of those texts is in anything the page keeps | passed | passed | passed | passed |
 
 What the rows found of hera, of the fleet and of the page, and what they
@@ -2389,92 +2375,16 @@ leave:
   881 ms after that tick`, at a load of 15.6. The other three projects'
   columns of those two rows are of the runs before the wave; the whole run
   is the coordinator's. Row 10's message went with the stagings it told of,
-  in the parity pass's Task 40 (the next paragraph); row 15's clause stands
+  in the parity pass's Task 40; row 15's clause stands
   as it was run.
-- **Row 10 stages a pass, and reads `Not sent`** (the parity pass's Task
-  40; as it was built before, the row raced hera's clock). The native row
-  says "as timing allows", and read `Not sent: already answered in the
-  pane`. hera drops a hold when its item resolves on other evidence, and
-  that line is the drop's where the evidence is hera's own read of the
-  session (C1.8's rule 7, `_transcript_watch` of
-  `gateway/agent_inbox/withdrawal.py`), which it makes in a tick: in the
-  first tick whose listing shows the session out of its menu after one that
-  showed it there, and otherwise in the first that begins a minute or more
-  after its last read of that session (`WATCH_S`). hera lists its sessions
-  every 10 s and judges every 5 s, and a hold lasts 10 s at the most, so no
-  test has that read fall inside a hold but by placing its tap against
-  hera's ticks. As first built the row tapped 15 s after its card came and
-  answered the pane at once: nine runs of that form on 2026-11-22 read the
-  router's refusal for a hold that had run out, `That question changed or
-  was answered locally. No input sent.`, nine times, and the test took
-  either line. As the fix slice left it, the row read hera's newest tick off
-  the Fleet's snapshot, tapped 2 s before the tick of the minute's read,
-  staged twice at the most and passed on its own line alone, as it did in
-  every run recorded; it still turned on 2 s of room on either side of a
-  tick, counted on from two constants copied from the gateway (the review's
-  `phase 2D's row 10 proves less than its name`). Since Task 40 the row lays
-  the other evidence that ends such a card, which a test lays by itself: a
-  pass of the scanner that finds no question in the pane (rule 3,
-  `_question_gone`), at which hera closes the card `Question gone`, with no
-  winner, and drops the hold as `Not sent`, C11.2's `resolved` row alone.
-  Three things make that the one line the row reads. The first two were
-  measured on 2026-11-27 in `chromium-desktop`, at loads of 4 to 5, by a
-  scratch form of the row that staged three times under each hold with the
-  gateway left running:
-  - *The hold is doubled, to 10 s.* hera learns of a pass at its next tick,
-    and the pass itself (`dev-fleet scan`) took 2.9 to 3.6 s at background
-    priority. Under a hold of 5 s two stagings read `Not sent`, each 4.6 s
-    after the tap, and the third read the router's refusal, its hold run
-    out before a tick had the pass. A tick that has the pass begins inside
-    10 s wherever the tap falls against hera's clock. The row sets the hold
-    by Settings' `Double the hold`, and holds the tap's body to
-    `"hold_ms":10000`.
-  - *The gateway is stopped while the pane is answered and the pass is
-    made* (`pauseGateway` and `resumeGateway` of `e2e/support/gateway.ts`,
-    the second in a `finally`), from hera's 202 for the tap until the pass
-    has ended. With the gateway running, under the hold of 10 s, two
-    stagings read `Not sent`, 6.0 and 6.5 s after the tap, and the third
-    read `Not sent: already answered in the pane`, 3.5 s after the tap: a
-    tick fell inside the pass's seconds, a listing had just shown the
-    session out of its menu, and rule 7 closed the card before there was a
-    pass to read. A stopped gateway ticks nothing; the first tick after it
-    goes on has the pass, and rule 3 stands before rule 7 in a tick. The
-    hold's time runs on meanwhile, hera's clock being the machine's: some 3
-    to 4 of its 10 s are spent stopped.
-  - *The fleet's loop is held still* (`pauseLoop`, from 5 s before the tap,
-    and let go in a `finally`), as in row 9, so that the one pass is the
-    row's own.
-
-  The row as it stands passed in each of the five runs made of it that day:
-  in `chromium-desktop` by itself, and with its file in each of the four
-  projects. What it no longer shows is the native row's own line: `Not
-  sent: already answered in the pane` on the strip is held by
-  `test/core/item/answerFlow.test.ts`, and hera's rule 7 by the gateway's
-  own tests and by row 9. A miss is still possible where a pass takes more
-  than some 9 s; none was seen. The stopped gateway moves the row's race
-  with hera's clock and does not end it (the whole-branch review's E15):
-  hera applies its holds by a loop of its own, every 0.25 s, apart from
-  its ticks, so where the gateway goes on with the hold already due the
-  tap is begun before a tick has read the pass, the strip reads that
-  tap's outcome and not `Not sent`, and the row fails at the strip's line
-  with nothing saying that the pass outlasted the hold. The row's comment
-  says so, for whoever meets that failure under a heavy load.
-- **hera reads a card's session at once only after a listing showed the
-  session at its menu.** The rule that finds a menu answered in its pane
-  (C1.8's rule 7, `_transcript_watch` of `gateway/agent_inbox/withdrawal.py`)
-  reads the session when a listing shows it out of its menu after one that
-  showed it there, and otherwise once a minute. A menu answered within
-  seconds of its card's coming, before any listing showed it, was found
-  answered the better part of a minute later, in the one run that tried
-  it; answered 15 s after its card came (`LISTED_WAIT_MS`), within some
-  15 s, in every run since. Row 9 waits that long before the pane's keys.
-- **Row 9 holds the fleet's loop still while the pane is answered.** A
-  question answered in its pane leaves by whichever of hera's rules sees the
-  pane first (above, "The W2 runbook rows"), and a pass of the scanner that
-  finds no question closes the card `Question gone`. The native run's card
-  was left alone with no pass between, and read `Answered in the pane`; the
-  row asserts that line, so it stops the loop (`pauseLoop`) from the keys
-  until the card is resolved, and lets it go on in a `finally`.
+- **Rows 9 and 10 were staged against the scanner until CC-272**: a card
+  answered in its pane left by whichever of hera's rules saw the pane first,
+  so row 9 held the fleet's loop still, and row 10 stopped the gateway while
+  a pass was made. The question is the session's own call now, which hera
+  closes by her own read of the session's record, whatever the scanner does.
+  Under a load at which no such read falls inside row 10's hold of 10 s, the
+  tap is begun and refused with nothing typed, and the row fails at the
+  strip's line.
 - **Chat on a question's bar is a write to the item.** For a declared poll
   and for a notice of `dev-limited`'s, Chat is `POST /v1/items/{id}/chat`
   in the form that types nothing and is held for nothing (C3.3; `openChat`
@@ -2498,7 +2408,7 @@ leave:
   option left to tap, which the row asserts; and `Question gone` for a card
   whose tap raced its pane, which no row stages. Row 10: the native row's
   own line, `Not sent: already answered in the pane`, with `Answered in the
-  pane` in the History (above, "Row 10 stages a pass"); and what the item's
+  pane` in the History; and what the item's
   own screen reads after the tap: its History row is read. Row 12: that a
   button of the bar carries no consequence. Row 13: the header's words
   while the page is hidden. Row 14: the keys of John's own iPad, which no
@@ -3865,7 +3775,6 @@ minute and a half in a desktop one.
 | `aTapOnAVersionHeraNoLongerHoldsIsRefusedAndTheBarThenReadsChanged` | digest | 7.6's change case: a tap on a version hera does not hold carries that version's digest and is refused 409 `item_changed`; the strip reads hera's line. Since J104 the screen went on at the press and is not brought back: the item is a row of the list again, and opened by its row it is hera's own version, which takes an answer. The bar that says an item changed (`changedShowNewVersion`) is held by the case's own first steps, on the item as it changes while he reads it | all four |
 | `theDigestIsNeverTheServedValueSentBack` | digest | an item served with a digest that is not its own: the page says so (`C5.1: display digest differs`), and its answer carries the digest the page computed, which hera takes | all four |
 | `aRowsButtonKeyAndSwipeCarryTheDigestOfTheRowAsDrawn` | digest | 7.6 item 4, case 19 of the reviews' list, by the parity pass's Task 32, on a device of the test's own: `dev-menu`'s item is altered on its way to the page, one revision back and under another title, with the digest that hera serves of its own, newer item left on it, for which the page says `C5.1: display digest differs`; the row reads the earlier title; and an answer from the row, by a digit on the selected row and by the row's own button in the desktop projects and by a full swipe in the phone projects, carries the client's own digest of the row as drawn, neither hera's nor the one served, which hera refuses 409 `item_changed` each time; nothing reaches the pane | all four; the key and the button in the desktop projects, the swipe in the phone projects |
-| `aFormIsAnsweredStepByStepAndItsReviewSubmits` | form | 6.11, 7.6 and C1.2's Form, by the parity pass's Task 36, on the form that the fleet opens in place of `dev-menu`'s menu (`menuOf("form")`), on a device of the test's own under no hold: one item, at each of its three steps as hera last served it whole to the page: `Which lanes should the evaluation cover?` as step 1 of 3 (the panel reads `Question 1 of 2`), `Which records should the evaluation keep?` as step 2 of 3, and the review, `Ready to submit your answers?`, as step 3 of 3 (`Review`); the panel's question is the served one, its step line the served step of its steps, and its options the served keys, labels and recommended one in order, the labels being the pane's rows without Claude's mark; the first option tapped is one answer more, 202, with the served key, the path `screen` and the client's own digest of the served item, and at that tap the screen leaves the form for the list's top row, `dev-permission`'s question, the time from the click to the next item measured in the page at each step and under 300 ms (J223; `timeTheAdvance`; measured 3 to 8 ms in chromium-desktop and 3 to 6 ms in webkit-phone on 2026-12-14); the pane then stands at the next tab or at the review, and after a pass the form's row reads its next step, which is opened from that row, in one pane after the way back to the list, the same item under no `Changed, show new version` (until J223 the same screen showed the next step by itself); the form's row said `Question 1 of 2` before it was opened; the review's tap leaves the item likewise; after the third the pane says `Using All lanes (Recommended) and Every record (Recommended) for the evaluation.`; the three digests differ, and the page said of no step that its served digest differed; `dev-menu` is brought back to its own menu (`settleMenu`) | all four |
 | `aMenuOfSevenShowsFourOnItsBarAndAnswersFromItsSheet` | form | 6.4 and 7.6, by the parity pass's Task 36, on the menu of seven that the fleet opens in place of `dev-menu`'s menu (`menuOf("seven")`), on a device of the test's own under no hold: the item as hera served it whole has the seven options of the pane's rows, the first recommended, and no form; the bar shows the first four as served, the first of them recommended, and no step line; More options opens the sheet of all seven as served, in order, and answers nothing; the sixth, which only the sheet lists, tapped there closes the sheet and is one answer, 202, with the sixth served key, the path `screen` and the client's digest of the served item, and the pane says `Using Export for the evaluation.`; with a keyboard, on a second such menu, an item of its own, the key 7 answers the seventh option, which the bar does not show and with the sheet never opened: one write to the item, an answer, 202, with the seventh served key, the path `keyboard` and that item's digest, and the pane says `Using Archive for the evaluation.`; `dev-menu` is brought back to its own menu | all four; the key in the desktop projects |
 | `theSendKeySendsTheLetterSheetOnceWhereverTheFocusIs` | zz-steward | the letter sheet's send key, Cmd-Return or Ctrl-Return: one answer with the letter chosen, by a click or by Return on its button, with the focus on that button or in the condition's field; each undone inside its hold; the steward's question is opened by the link to its tag (no row of the Inbox since J125) | desktop |
 | `aLettersSendGoesOnAndARefusedSendKeepsItsSheet` | zz-steward | the letter sheet's Send: refused by hera, 409 `item_changed`, it leaves the sheet, the letter, the condition and hera's line, and no answer in the time log; taken, it moves the pass on and leaves one record, answered, with the letter and the path `screen`; undone inside its hold, which brings the screen back to the question though it is no row (opened by the link to its tag, J125) | all four |
@@ -4281,9 +4190,9 @@ number of its own:
   list's first frame answered the row that stood where he had pressed. The
   list his own press brings, his Back or his answer to a pass's last item,
   keeps its settle time (J139; `e2e/still.spec.ts` holds that one, and
-  until J223 held the other by a form's end; since J223 a form's step
-  whose next one does not come brings no list by itself, which
-  `aFormsStepWhoseNextOneDoesNotComeShowsTheListsTopRowAtHisPressAndNoListComesByItself`
+  until J223 held the other by a form's end; since J223 no answer
+  brings a list by itself, which
+  `anAnswerShowsTheListsTopRowAtHisPressAndNoListComesByItself`
   there holds, and the rest time of a list that came unasked is held by
   the unit cases of `test/ui/item.test.ts` and `test/ui/chat.test.ts`). The list
   that the review of the answers not sent uncovers is held the same way
@@ -4856,7 +4765,7 @@ with W5 in it").
 | 6 | J, the selected row wheeled out of view, `1` sends nothing and brings the row back; the second `1` answers | Built, by the last fix round: `aDigitWritesFromTheStreamOnlyWithTheFocusInTheSelectedRowAndTheRowInView` (stream) |
 | 7 | J, Tab to the next row, `1`: nothing goes to the first row; with the focus on Filter, `1` only selects | Built, by the last fix round: the same test |
 | 8 | The gallery: a hovered row that is not selected has no fill on its control | Built, by W7's Task 11: `aHoveredRowThatIsNotSelectedHasNoFillOnItsControl` (gallery), in the two desktop projects and both themes; with the row's exception taken out of `base.css` it fails, the control then drawn in the selected row's fill |
-| 9 | Y arms, Escape leaves the item with nothing armed and no request; a second Escape goes back | Built, by W7's Task 31: `yArmsAndEscapeDisarmsWithNoRequestAndASecondEscapeGoesBack` (dialog), in the two desktop projects; with the armed answer's letting go taken out of Escape's order (`itemKey` of `src/ui/keys.ts`) it fails, the first Escape going back |
+| 9 | Y arms, Escape leaves the item with nothing armed and no request; a second Escape goes back | Built, by W7's Task 31: `aDigitArmsAndEscapeDisarmsWithNoRequestAndASecondEscapeGoesBack` (dialog), in the two desktop projects; with the armed answer's letting go taken out of Escape's order (`itemKey` of `src/ui/keys.ts`) it fails, the first Escape going back |
 | 10 | A row selected by J with its menu, the filter's panel or the review open: a digit, Y and E send nothing; after Escape the digit answers | Built, by W7's Task 31: `aRowUnderItsMenuTheFiltersPanelOrTheReviewTakesNoAnsweringKey` (stream), in the two desktop projects; with the key map made to read no open sheet (`keyAction` of `src/core/app/keyMap.ts`) it fails, Y under the review opening the row's item |
 | 11 | More options or Drop's confirmation open: a digit and E send nothing; Escape closes the sheet and leaves the item | Built, by W7's Task 31: `underMoreOptionsAndUnderDropsConfirmationADigitAndESendNothing`, a test of that name in each of two specs, More options' in `states` and Drop's confirmation's in `zz-steward`, in the two desktop projects; with the same change of the key map each fails, the digit answering under its sheet |
 | 12 | The pane pushed over an item: a digit, Y and E send nothing and J moves nothing; Escape closes it and the same item shows | Built, by W7's Task 31: `underAPaneADigitYAndESendNothingAndJMovesNothing` (pane), in the two desktop projects. J is the list's beside the pane from 700 (below, "Keys, since the parity pass's Task 25"): what the case holds of it is that nothing of the item moves, neither its pass nor the row that reads as selected. With a pane on top no longer in front and the item's screen taking its keys under a screen pushed over it (`frontOf` and `takesItsKeys` of `src/ui/keys.ts`) it fails, J moving the pass; the digit, Y and E write nothing even then, since the item's model refuses its writes under a cover |
@@ -4875,7 +4784,7 @@ with W5 in it").
 | 25 | A key at once after J, and at once after Show new version, sends nothing; after the item's wait it answers | Built: `aKeyAtOnceAfterTheScreenChangedAnswersNothing` (item) |
 | 26 | A sheet open when the stream moves the screen to another item is not drawn over it and does not reopen when the first returns | Since J104 no move of the stream's comes under an open sheet: a refusal no longer brings the pass back, and a sheet is a modal dialog, under which neither the strip's Undo nor a row is pressed. The rule that a sheet is its item's is held by `aSheetGoesWithItsItemAndDoesNotComeBackWithIt` of `test/core/item/screenModel.test.ts`; in the browser `aRefusedAnswerHeWentOnFromLeavesTheItemHeIsOnAndItsSheetAsTheyAre` (item), in the four projects, holds what a refusal does now: an answer's call held by the test while the Reply of the item the screen went on to is opened, and then refused in hera's own form, which moves neither the screen nor the sheet |
 | 27 | The steward's letter with a condition, Send: the next item shows and the time log has `answered` with the letter and the path `screen`; a refused Send (409, 422) keeps the sheet, the letter, the condition and the line | Built: `aLettersSendGoesOnAndARefusedSendKeepsItsSheet` (zz-steward), with the 409. The 422 is struck: the page refuses such a condition before it sends |
-| 28 | A held Reply moves on and is logged answered; a held No, then chat pushes the chat and leaves one answered record | Built, by W7's Task 33: `aHeldReplyGoesOnAndIsLoggedAnswered` and `aHeldNoThenChatPushesTheChatAndLeavesOneAnsweredRecord` (dialog), in the four projects, the time log read from everything the page keeps (`dump`). The second reads the router copy's capability and holds either way: under the director's corrected line, which every run since has used, it is the branch without No, then chat that runs, and the branch with it was written from the row 6 test and has not been run. With the item of a held Reply no longer closed as answered (`sheetEnded` of `src/core/item/screenModel.ts`) the first fails, the log holding no record of the item |
+| 28 | A held Reply moves on and is logged answered; a held No, then chat pushes the chat and leaves one answered record | Built, by W7's Task 33: `aHeldReplyGoesOnAndIsLoggedAnswered` (dialog), in the four projects, the time log read from everything the page keeps (`dump`); the second half went with a card's No, then chat (CC-271). With the item of a held Reply no longer closed as answered (`sheetEnded` of `src/core/item/screenModel.ts`) the first fails, the log holding no record of the item |
 | 29 | Open A, J to B, click A's row: A shows; Open pane from A's row menu while A shows opens the pane | Built, by W7's Task 33: `aRowOfAnItemBehindThePassShowsItAndItsMenuOpensThePane` (stream), in the two desktop projects, at 1,440 and at 800 wide. Since the entry follows the pass (J56) the row of the item behind the pass is a new entry, which the case holds. And the case found the other half of the W2 review's N1: the row of the item under its own pane was dead, its open writing nothing at the path already shown. That open is the way back to the item now, as a panel's title over its own item is since X10 (`listStep` of `src/core/app/routes.ts`, with its unit test `anOpenFromTheListOfTheItemUnderAScreenPushedOverItIsTheWayBack`), the history no longer for it; without that rule, as the case first ran, it fails, the pane still in front after the click |
 | 30 | From 700, Open pane from a row's menu while that item's pane is in front: no second entry, one Back returns | Built, by W7's Task 33: `openPaneTwiceFromARowsMenuIsOneEntry` (stream), in the two desktop projects. With the screen in front made an entry again (`pushStep` of `src/core/app/routes.ts`) it fails, the history one entry longer after the second Open pane |
 | 31 | A letter and a condition chosen, the browser's Back, Reply again: both there; on a Positron steward question, gone after the page was hidden | Built, by W7's Task 34, the personal half: `aLetterAndAConditionOutliveTheBrowsersBack` (zz-steward), in `chromium-desktop` alone, on a question the steward asks again. With nothing found of what is kept of a letter sheet (`of` of `KeptLetters`, `src/core/item/sheets.ts`) it fails, Reply opening with no letter chosen. The Positron half is held in Vitest, `aPositronItemsKeptWordsGoAtThePurge` of `test/core/item/sheets.test.ts`, and has no browser case: the fixture fleet cannot ask a steward's question on a Positron session. Its steward's session is of the group `conductor`, and a question declared for `dev-positron` (`dev-fleet declare`) is an `ask:` item, which has no Reply at all (C8.12; `gateway/agent_inbox/shape/declared.py`), so no letter sheet opens on it: the letters travel by a Reply via `steward-condition`, which the steward's shaper alone serves (`shape/steward.py`) |
@@ -6208,9 +6117,8 @@ where a form's steps ended (J138's reading for a form).
   (J201) comes that much later in this one case. In one pane the screen
   gave way to the list at his press, and the next question is a row
   there: nothing navigates by itself. Held by the cases of `a form's
-  steps` in `test/core/item/screenModel.test.ts` and, in the browser, by
-  `aLoneFormsNextQuestionTakesThePaneItsAnswerClearedAndInOnePaneIsARow`
-  of `e2e/form.spec.ts`.
+  steps` in `test/core/item/screenModel.test.ts`; its browser case went
+  with the router card's form (CC-272).
 - **A move back is taken only to the question he answered** (the review
   of 2026-12-14, F1). An Undo that did not take, one pressed too late or
   one told at its tap as a chat's is, left its return owed until his
@@ -6355,8 +6263,7 @@ where a form's steps ended (J138's reading for a form).
   `anItemJustDrawnTakesNoTapUntilItsWaitIsOver` (the second tap of a
   double tap, where the answered option stood, answers nothing of the
   question that came) and `aNoticeIsReadAndThePassGoesOn` of
-  `e2e/item.spec.ts`, `aFormIsAnsweredStepByStepAndItsReviewSubmits` of
-  `e2e/form.spec.ts`, `aHeldReplyGoesOnAndIsLoggedAnswered` of
+  `e2e/item.spec.ts`, `aHeldReplyGoesOnAndIsLoggedAnswered` of
   `e2e/dialog.spec.ts` and
   `aLettersSendGoesOnAndARefusedSendKeepsItsSheet` of
   `e2e/zz-steward.spec.ts`; and, in the desktop projects,
@@ -6766,8 +6673,6 @@ real Pi whose call the fixture asks (`gateway/tests/question_fleet.py`),
 by `e2e/question-series.spec.ts` (`series`, three questions of one
 choice) and the first two cases of `e2e/question-broker.spec.ts` (`mixed`
 and `private`: boxes, a note, and a question that only his words answer).
-`e2e/form.spec.ts` keeps the form of the router's cards, which says no
-questions and is answered a step at a time.
 
 ### An answer hera keeps since J90
 
@@ -11111,7 +11016,7 @@ rest of the native header on the Fleet's own line (E18).
 | 10 | `row10ASessionsDetail` | fleet-detail | |
 | 11 | `row11TheStewardsDetail`; `row11TheDecisionJohnGaveIsListed` and `sentThenAppliedShowsOnAStewardsDetailPanel` in `chromium-desktop` alone | fleet-detail, zz-steward | the Digest's reply in the steward's chat: the Digest is undone inside its hold. `Sent` and then `Applied` on a steward's detail is `sentThenAppliedShowsOnAStewardsDetailPanel` of zz-steward since the parity pass's Task 34, on a question the steward asks again (`askSteward`), in `chromium-desktop` alone: one engine holds the clause, as it holds the decision's |
 | 12 | `row12ThePausedSteward` | fleet-detail | |
-| 13 | `row13AConductorThatIsNeithersIsASessionWithItsMark`; a message sent there is `aMessageToAConductorWithNoPaneIsHeldAndSaysSo`, since the parity pass's Task 39, on a device of the test's own: the message is answered 202 and comes to read `Held: input may have landed; check the session`; the page is loaded again on the chat, and the `delivery.line` that hera served for that message in the chat's messages is the one the page draws, letter for letter, `Held: nothing sent` (`vocab.py`'s row `held_unsent`): the fleet's stand-in refuses a session with no pane, and hera's log has `conductor.no_identity` and `conductor.no_baseline` for it. The chat is then left by Done for now, where the message brought it into the stream | fleet | |
+| 13 | `row13AConductorThatIsNeithersIsASessionWithItsMark`; a message sent there is `aMessageToAConductorWithNoPaneIsHeldAndSaysSo`, since the parity pass's Task 39, on a device of the test's own: the message is answered 202 and comes to read `Held: input may have landed; check the session`; the page is loaded again on the chat, and the `delivery.line` that hera served for that message in the chat's messages is the one the page draws, letter for letter (`vocab.py`'s row `held_uncertain`): the fleet's stand-in refuses a session with no pane, and hera's log has `conductor.no_identity` and `conductor.no_baseline` for it. The chat is then left by Done for now, where the message brought it into the stream | fleet | |
 | 14 | `row14ATopic` | fleet | |
 | 15 | `row15AnItemsHeaderOpensItsSessionOrItsSteward` | fleet-detail | |
 | 16 | `row16TheWideFleetWithAKeyboard`, `theInspectorFollowsTheSelectedItem`; the Fleet in a window of its own is a second tab, `thePaneIsOpenInOneWindowAtATime`; Cmd-3 is `theFleetsChordOpensTheFleetFromAnotherRoot`, from the stream and from Settings, since the parity pass's Task 39, and `theFleetsEntryReturnsToTheListFromADetailAndAPane`, from a detail and a pane, since its Task 19 | fleet-wide, pane, keys | the real press of Cmd-3, which a tab's browser keeps for its own tabs: the tests make the event in the page, as an installed window hands it one. The desktop projects alone |
