@@ -35,7 +35,7 @@
 // to give (`hasEnded`).
 //
 // Each move, John's or the stream's, is shown at once (`show`).
-import { Pass, advanceNext, advancePrevious, onwardFrom, unreachableHosts } from "../stream/pass";
+import { Pass, advanceNext, advancePrevious, onwardFrom } from "../stream/pass";
 import type { Item } from "../wire/item";
 
 // The stream as the pass walks it now (S5.7).
@@ -51,10 +51,9 @@ export interface Walk {
   // queued, and those John has just answered or marked read on their screens
   // (`leave`).
   excluded: ReadonlySet<string>;
-  // The gateway's count of the items on each unreachable host
-  // (`counts.unreachable`), by which advanceNext passes over an item on
-  // such a host.
-  unreachable: Readonly<Record<string, number>>;
+  // The hosts hera cannot reach, by her health, as the list gathers their
+  // items (stream/model.ts): advanceNext passes over an item on one.
+  unreachable: ReadonlySet<string>;
   // The ids of the items that wait in the stream and are no rows of the
   // Inbox (the stream model's `unlisted`: a steward's or a conductor's, one
   // that needs its terminal), without the `excluded` ids. The pass walks
@@ -67,11 +66,6 @@ export interface Walk {
 // - back: to the item whose write John undid, now that the stream has it again (S6.6), a row of the Inbox or not.
 // - on: to the item the pass comes to, after it had ended (S5.7).
 export type PagerMove = { type: "back"; id: string } | { type: "on"; id: string };
-
-// The hosts the gateway counts items on as unreachable, as the pass has them (unreachableHosts).
-function downHosts(walk: Walk): Set<string> {
-  return new Set(unreachableHosts(walk.unreachable).map(([host]) => host));
-}
 
 export class ItemPager {
   // What John has set aside since he opened the first item (S5.7).
@@ -111,7 +105,7 @@ export class ItemPager {
   // is those of them that the stream has, without the ids in `sending` or
   // `queued` and those John has just answered or marked read here. `items`
   // are the unread stream's items, the first of an id where two have it; and
-  // `unreachable` is the gateway's count of items on each unreachable host,
+  // `unreachable` is the hosts hera cannot reach,
   // and `unlisted` the ids of the stream's items that are no rows.
   //
   // The item shown keeps its place in `places` though neither order has it
@@ -120,7 +114,7 @@ export class ItemPager {
   // last had its place, and at the end where none of those is left. So the
   // pass goes on from where the item stood, whoever made the write.
   walk(order: readonly string[], items: readonly Item[], sending: ReadonlySet<string>, queued: ReadonlySet<string>,
-    unreachable: Readonly<Record<string, number>>, listed: readonly string[] = [], unlisted: readonly string[] = []): Walk {
+    unreachable: ReadonlySet<string>, listed: readonly string[] = [], unlisted: readonly string[] = []): Walk {
     const excluded = new Set([...sending, ...queued, ...this.#leaving]);
     const byId = new Map<string, Item>();
     for (const item of items) if (!byId.has(item.id)) byId.set(item.id, item);
@@ -142,7 +136,7 @@ export class ItemPager {
   // the list's top): once John has set the item shown aside. After the pass
   // has ended, from the top. Null when every item left is passed over.
   next(walk: Walk): string | null {
-    return advanceNext(onwardFrom(this.#current, walk.places, walk.order), walk.items, this.#pass, downHosts(walk), walk.excluded);
+    return advanceNext(onwardFrom(this.#current, walk.places, walk.order), walk.items, this.#pass, walk.unreachable, walk.excluded);
   }
 
   // The row under the item shown, which is drawn ahead of time: the one the
@@ -154,13 +148,13 @@ export class ItemPager {
     if (this.#current === null) return null;
     const pass = this.#pass.copy();
     pass.skip(this.#current);
-    return advanceNext(onwardFrom(this.#current, walk.places, walk.order), walk.items, pass, downHosts(walk), walk.excluded);
+    return advanceNext(onwardFrom(this.#current, walk.places, walk.order), walk.items, pass, walk.unreachable, walk.excluded);
   }
 
   // The first row of the list, as the list shows it, that `pass` does not
   // pass over, the item shown apart (advanceNext from the list's top).
   #first(walk: Walk, pass: Pass): string | null {
-    return advanceNext(walk.order.filter((id) => id !== this.#current), walk.items, pass, downHosts(walk), walk.excluded);
+    return advanceNext(walk.order.filter((id) => id !== this.#current), walk.items, pass, walk.unreachable, walk.excluded);
   }
 
   // The item the screen shows once an act of John's has closed the item

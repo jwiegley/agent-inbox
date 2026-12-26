@@ -7005,27 +7005,13 @@ own, held by `src/core/stream/stable.ts` (`StableStream`) and its tests,
   whatever drawing comes next, the stream's screen draws the list again at
   each change the session takes (`InboxSession.changes`).
 - **The numbers change at the press.** The heading's `Inbox n`, the
-  sections' headers, the navigation's badge and the page's title read
-  hera's counts less the items he has dealt with on this device that those
-  counts still count, each by exactly what hera counts it as
-  (`src/core/stream/dealt.ts`, `InboxSession.counts` and `shownCounts`).
-  An item is taken out when a write of this device's first has it; it is
-  put back when the write lets go of it with the item in the stream still,
-  refused or undone; and it is taken out no more once hera's counts have
-  been heard with the item out of the stream. hera sends an item's event
-  before the counts that follow from it, and in between the number he read
-  at his press does not go back up. By the same order of hera's words an
-  item that was taken out here, and that hera's counts were then heard
-  without, is put into them from when hera's event brings it back into
-  the stream, at his Undo of a write hera held or at hera's refusal of
-  one, until hera's counts are next heard (`including`): its row and the
-  numbers come back in one drawing, where the numbers followed a frame
-  later (the flicker probe of 2026-12-02, in Firefox and WebKit). Every
-  number was the gateway's then, and nothing counted rows. Since J126
-  (2026-12-03; "What the Inbox lists, and what it counts", below) each of
-  these numbers counts the rows the Inbox lists, and hera's counts say
-  only that she has been heard: no number is drawn before them. The
-  app's badge on the device's own icon was hera's number as it was sent,
+  sections' headers, the navigation's badge, the page's title and an
+  item's place, `3 of 11` (CC-270), count the rows the Inbox lists (J126,
+  2026-12-03; "What the Inbox lists, and what it counts", below), so they
+  change in the drawing that takes a row away or brings it back. Hera's
+  counts say only that she has been heard: no number is drawn before them.
+  The app's
+  badge on the device's own icon was hera's number as it was sent,
   C2.6's `badge`, which counts the open blocking and time-sensitive
   items alone, and could be lower than the Inbox entry's number, which
   counts every row, the chats and notices in the rest among them. Since

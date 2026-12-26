@@ -227,7 +227,6 @@ import { DEFAULT_SETTINGS } from "../store/settings";
 import type { Settings, SettingsStore } from "../store/settings";
 import { TIMING_MAX_AGE_MS, TimingLog } from "../store/timing";
 import type { TimingRecord } from "../store/timing";
-import { DealtCounts } from "../stream/dealt";
 import { unheardLine } from "../stream/freshness";
 import { fullSwipeEnabled } from "../stream/fullSwipe";
 import { glanceOfFleet } from "../stream/glance";
@@ -398,8 +397,6 @@ export class InboxSession {
   readonly timing: TimingLog;
   // The flow's marks and the opened marks, as the stream last took them.
   readonly local = new Cell<LocalState>(NO_MARKS);
-  // hera's counts as John reads them (`counts`): what the page's navigation and its title draw by.
-  readonly shownCounts = new Cell<Counts | null>(null);
   // The list's own order by its items, as the stream's screen last drew it
   // (J104; StableStream's `places`): the screen says it at each drawing, and
   // it stays as last said while no list is drawn, as in one pane while an
@@ -553,11 +550,6 @@ export class InboxSession {
   // The counts and the health hera last sent, or the cache held at the start.
   #counts: Counts | null = null;
   #health: Health | null = null;
-  // The items John has dealt with on this device that hera's counts still
-  // count (J100; stream/dealt.ts), and whether hera's counts have come since
-  // it was last told what the session holds.
-  readonly #dealt = new DealtCounts();
-  #countsHeard = false;
   // The refusals of a chat's send that do not end by themselves, as hera's health and its refusals on this page say
   // them: every chat's model asks it why a send would be refused now, and tells it of each refusal (chat/standing.ts).
   readonly #standing = new StandingRefusals(() => this.#health);
@@ -760,7 +752,6 @@ export class InboxSession {
   async start(snapshot: CacheSnapshot): Promise<void> {
     for (const item of snapshot.items) this.#take(item);
     this.#counts = snapshot.counts;
-    this.shownCounts.set(this.counts);
     this.#health = snapshot.health;
     this.synced.set(snapshot.syncedAt !== null);
     const at = Math.round(this.#now());
@@ -811,7 +802,6 @@ export class InboxSession {
     if (this.#closed) return;
     if (change.counts !== null) {
       this.#counts = change.counts;
-      this.#countsHeard = true;
     }
     if (change.health !== null) this.#health = change.health;
     // A round that goes by a resync brings the open items anew: the page's own notifications are raised for none of its rows (notifyHere.ts).
@@ -942,15 +932,11 @@ export class InboxSession {
     return this.#supersessions.get(id) ?? 0;
   }
 
-  // The counts hera last sent, or the cache held at the start, as John reads
-  // them: less the items he has dealt with on this device that they still
-  // count, so that a number changes at his press and not a round trip after
-  // it (J100; stream/dealt.ts). null before either. The item screen's place
-  // in the stream is of their `unread`, and its pass walks by their
-  // unreachable hosts (S5.7, S6.10). `shownCounts` holds the same, for
-  // whoever draws by it: the page's navigation and its title.
+  // The counts hera last sent, or the cache held at the start; null before
+  // either. No number of the Inbox's is one of these: its title, its headers,
+  // its badge and an item's place are counted from its rows.
   get counts(): Counts | null {
-    return this.#dealt.of(this.#counts);
+    return this.#counts;
   }
 
   // Whether `host` is one hera cannot reach, by the health she last sent or
@@ -961,7 +947,12 @@ export class InboxSession {
   // not name, and before any health is held. A health that changes it is
   // fed to the stream, whose view every screen of an item hears.
   hostDown(host: string): boolean {
-    return (this.#health?.hosts ?? []).some((one) => one.host === host && !one.reachable);
+    return this.hostsDown.has(host);
+  }
+
+  // Every such host, which the pass of an item's screen walks past (S5.7).
+  get hostsDown(): ReadonlySet<string> {
+    return new Set((this.#health?.hosts ?? []).filter((one) => !one.reachable).map((one) => one.host));
   }
 
   // hera's line where she refused the last read of the item `id` whole
@@ -2218,15 +2209,8 @@ export class InboxSession {
         sendingLines: marks.sendingLines, reviewLines: marks.reviewLines, returned: marks.returned, quiet: this.#quiet, forms: this.forms,
         ...(marks.stepwise === undefined ? {} : { stepwise: marks.stepwise }), ...(marks.flagging === undefined ? {} : { flagging: marks.flagging }), ...(flags ? { flags } : {}) });
     }
-    // The numbers at his press: an item a write of this device's has just
-    // taken is out of them from now, and one given back is in them again.
-    const heard = this.#countsHeard;
-    this.#countsHeard = false;
-    this.#dealt.note(new Set([...marks.sending, ...marks.queued]), this.#counted(), heard);
-    const counts = this.counts;
-    this.shownCounts.set(counts);
     if (!this.#mayShow) return;
-    const local = this.local.get();
+    const local = this.local.get(), counts = this.#counts;
     const items = [...this.#inStream.values()];
     const fed = this.#fed;
     if (fed !== null && fed.counts === counts && fed.health === this.#health && fed.local === local && sameItems(fed.items, items)) return;
@@ -2254,13 +2238,6 @@ export class InboxSession {
 
   #isStamped(item: Item): boolean {
     return this.#hasFlags && item.asker.flagged === true;
-  }
-
-  // The items of the stream that hera's numbers count, by id (C2.6): all but those of a session he has flagged (C8.31), which leave the numbers as
-  // an item does that leaves the stream, and come into them again when the flag goes (stream/dealt.ts).
-  #counted(): ReadonlyMap<string, Item> {
-    const stamped = [...this.#inStream.values()].some((item) => this.#isStamped(item));
-    return stamped ? new Map([...this.#inStream].filter(([, item]) => !this.#isStamped(item))) : this.#inStream;
   }
 
   // The copy this session has read of `item` with its text, of that version or a later one; else the item as held.

@@ -4,9 +4,8 @@
 // previous(of:) and position(of:) are advanceNext, advancePrevious and
 // position here.
 //
-// Membership and every number that comes from `counts` stay the gateway's
-// (C1.1, C2.5): `order` is the stream as it is now, and the functions only
-// choose among its ids.
+// `order` is the stream as it is now, and the functions only choose among its
+// ids.
 import * as L from "../lines";
 import type { Item } from "../wire/item";
 
@@ -41,14 +40,6 @@ export class Pass {
     for (const id of this.#skipped) copy.skip(id);
     return copy;
   }
-}
-
-// The hosts the gateway counts items on as unreachable (`counts.unreachable`):
-// each host whose count is above zero, with that count, by host name in code
-// unit order, as the list's heading has them. advanceNext passes over an item
-// on one of them.
-export function unreachableHosts(unreachable: Readonly<Record<string, number>>): [string, number][] {
-  return Object.entries(unreachable).filter(([, count]) => count > 0).sort(([a], [b]) => L.byCodeUnit(a, b));
 }
 
 // The item the pass shows next: the first id in `order` that John has not
@@ -103,11 +94,10 @@ export function advancePrevious(id: string, order: readonly string[]): string | 
   return index > 0 ? order[index - 1] ?? null : null;
 }
 
-// `{place} of {total}`, `3 of 11`, for the item screen's bar. The place is
-// that of `id` in `order`, counted from one, and `total` is the gateway's
-// `counts.unread`, not the length of `order`. Null for an `id` that is not in
-// `order`.
-export function position(id: string, order: readonly string[], total: number): string | null {
+// `{place} of {total}`, `3 of 11`, for the item screen's bar: the place of
+// `id` in `order`, counted from one, and how many `order` has, so that both
+// are the list's he walks. Null for an `id` that is not in `order`.
+export function position(id: string, order: readonly string[]): string | null {
   const index = order.indexOf(id);
-  return index < 0 ? null : L.position(index + 1, total);
+  return index < 0 ? null : L.position(index + 1, order.length);
 }

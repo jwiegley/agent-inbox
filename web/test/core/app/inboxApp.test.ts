@@ -589,7 +589,7 @@ describe("the start (7.3, 7.4)", () => {
       const app = await liveWith(here.port, true);
       const session = app.session.get()!;
       const titled = (): { title: string; icon: number } =>
-        carried(true, session.shownCounts.get(), listedCarried(session.hiddenListed.get(), session.stream.view.get().listed), false);
+        carried(true, session.counts, listedCarried(session.hiddenListed.get(), session.stream.view.get().listed), false);
       const reads = (): unknown[] => [session.hiddenListed.get(), session.stream.view.get().listed, titled()];
       expect(reads()).toEqual([null, 1, { title: "(1) Inbox", icon: 1 }]);
       app.setVisible(false);
@@ -973,7 +973,7 @@ describe("the start (7.3, 7.4)", () => {
       // What the title and the tab's icon are given, as the root asks core for it.
       const titled = (app: InboxApp): unknown[] => {
         const session = app.session.get()!;
-        return [session.hiddenListed.get(), session.stream.view.get().listed, carried(true, session.shownCounts.get(), listedCarried(session.hiddenListed.get(), session.stream.view.get().listed), false)];
+        return [session.hiddenListed.get(), session.stream.view.get().listed, carried(true, session.counts, listedCarried(session.hiddenListed.get(), session.stream.view.get().listed), false)];
       };
 
       it("itListensThoughThePagesOwnAreOffAndItsTitleCountsWhatComesAndItRaisesNothing", async () => {

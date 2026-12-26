@@ -116,7 +116,13 @@ function mirrored(one: Item): Item {
 
 // A session over a scripted hera that is heard, whose sync brought `items`, each asked at its mirrored moment.
 async function synced(given: Item[]): Promise<void> {
-  const items = given.map(mirrored);
+  await unsynced();
+  await session.changed(page(given.map(mirrored)));
+  await settle();
+}
+
+// The same session before any sync has ended.
+async function unsynced(): Promise<void> {
   f = new ScriptedFetch();
   clock = new TestClock(T0);
   live = true;
@@ -132,8 +138,6 @@ async function synced(given: Item[]): Promise<void> {
     channel: new TestChannel().port(), deviceId: DEVICE, timeZone: "UTC", now: clock.now, sleep: clock.sleep, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
   await session.start(NO_CACHE);
   session.connectionChanged("live", CONNECTION);
-  await session.changed(page(items));
-  await settle();
   deps = { now: clock.now, timeZone: "UTC", size: () => "standard", live: () => live, lastSyncedMs: () => T0, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout };
 }
 
@@ -1005,6 +1009,38 @@ describe("the item screen's model: the plan's own cases", () => {
     alone.close(); await settle();
   });
 
+  // CC-270: the place and its total are of the list the pass walks, and not of hera's count, which is heard a round trip after his press and counts items
+  // that are no rows: 44 of them here, and one that needs its terminal. The total follows his press, and his Undo brings it back with the item.
+  it("theItemsPlaceIsCountedFromTheListAtThePressAndAfterAnUndo", async () => {
+    const terminal = item("permission-r8", { id: "page:" + "7".repeat(32) }), rows = [item("c17-poll"), item("permission-r8"), item("notice-stall")];
+    await session.changed({ ...page([...rows, { ...terminal, marks: { ...terminal.marks, needs_pane: "Answer at the terminal" } }].map(mirrored)), counts: { ...session.counts!, unread: 44 } });
+    const m = await opened(POLL);
+    const place = (): unknown[] => [m.view.get().id, m.view.get().position, session.stream.view.get().listed, session.counts?.unread];
+    expect(place()).toEqual([POLL, "1 of 3", 3, 44]);
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    const tapped = m.tapOption("1");
+    expect(place(), "at the press, before hera has answered").toEqual([PERMISSION, "1 of 2", 2, 44]);
+    await tapped;
+    expect(place()).toEqual([PERMISSION, "1 of 2", 2, 44]);
+    f.on("DELETE", "/v1/holds/" + H, { status: 200, json: { hold_id: H, state: "cancelled", op: "answer", target: POLL } });
+    expect(await m.undo()).toEqual({ type: "undone" });
+    expect(place(), "his Undo brings the item and its place back").toEqual([POLL, "1 of 3", 3, 44]);
+    m.close(); await settle();
+  });
+
+  // A page opened straight on an item, by a card or a link, before a sync has ended: no place is said, and then the place in the list as it comes.
+  it("aPageOpenedStraightOnAnItemHasNoPlaceUntilTheListHasCome", async () => {
+    const rows = [item("c17-poll"), item("permission-r8"), item("notice-stall")].map(mirrored);
+    await unsynced();
+    const m = new ItemScreenModel(session, PERMISSION, deps);
+    m.refresh();
+    expect([m.view.get().id, m.view.get().position]).toEqual([PERMISSION, null]);
+    await session.changed(page(rows));
+    m.refresh();
+    expect([m.view.get().id, m.view.get().position]).toEqual([PERMISSION, "2 of 3"]);
+    m.close(); await settle();
+  });
+
   // The review of J223's change, F3. J on the list's top row, every row set aside, began the pass again at that very row: a press that moved nothing,
   // though two rows were left. The pass that starts again goes on from the item shown, as a new pass does, so J comes round the list for good, and
   // each J that moved leaves its record.
@@ -1132,7 +1168,7 @@ describe("the item screen's model: the plan's own cases", () => {
   it("thePassEndsOnceNoRowIsLeftAndTheUpChevronComesBackFromTheEnd", async () => {
     await synced([item("c17-poll", { context: null })]);
     const m = await opened(POLL);
-    expect([m.view.get().ended, m.view.get().position]).toEqual([false, "1 of 3"]);
+    expect([m.view.get().ended, m.view.get().position]).toEqual([false, "1 of 1"]);
     f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
     await m.tapOption("1");
     expect([m.view.get().id, m.view.get().screen, m.view.get().ended]).toEqual([null, null, true]);
@@ -3725,7 +3761,7 @@ describe("the item screen's model: a question of the bridge of one choice that a
     const m = await opened(BRIDGE_ID);
     const v = m.view.get(), bar = v.screen!.bar;
     expect([v.id, v.position, bar.type, bar.type === "options" && [bar.custom, bar.note, bar.skips], v.opened, v.shown!.item.direct?.opening])
-      .toEqual([BRIDGE_ID, "1 of 3", "options", [true, undefined, undefined], null, OPENING]);
+      .toEqual([BRIDGE_ID, "1 of 2", "options", [true, undefined, undefined], null, OPENING]);
     f.on("POST", BRIDGE_ANSWER, { status: 202, json: { ...ACCEPTED, target: BRIDGE_ID } });
     expect(await m.tapOption("2")).toEqual({ type: "held", holdId: H });
     // The answer of one option, bound to the question read whole, with no form of the editor's: hera sends that choice alone through the bridge.

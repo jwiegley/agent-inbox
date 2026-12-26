@@ -242,7 +242,7 @@ const STEP_WAIT_MS = 15_000;
 export interface ItemView {
   // The item shown; null once the pass has ended.
   id: string | null;
-  // `3 of 44`: the item's place in the stream, of the gateway's unread count; null for an item out of the stream, and before any counts.
+  // `3 of 11`: the item's place in the list the pass walks, and how many that has; null for an item out of it.
   position: string | null;
   // Whether the up chevron has an item to show: one stands before the item shown in the pass's order, or the pass has ended on a list that holds
   // one. False on the list's first item and on an item that is no row of the list, where the chevron is drawn and takes no press.
@@ -696,7 +696,6 @@ export class ItemScreenModel {
     const waits = this.#waiting();
     const armed = armedKey(this.#armed, screen);
     if (armed === null) this.#armed = null;
-    const counts = this.#session.counts;
     const bar = screen?.bar.type;
     // The item whose options this screen has drawn, by its id alone, for as long as it is the item shown (`ItemView.away`).
     if (this.#offered !== id) this.#offered = null;
@@ -745,7 +744,7 @@ export class ItemScreenModel {
     const opened = id === null || what === null || screen?.bar.type !== "options" || screen.bar[what] !== true ? null : what;
     this.view.set({
       id,
-      position: id === null || counts === null ? null : position(id, walk.order, counts.unread), hasPrevious: this.#pager.previous(walk) !== null,
+      position: id === null ? null : position(id, walk.order), hasPrevious: this.#pager.previous(walk) !== null,
       screen, shown, armedKey: armed,
       ended: this.#pager.hasEnded(walk) && !(walk.order.length === 0 && this.#syncedMs() === null),
       positron: item?.positron === true, waits, away, earlier, notDelivered: back, closedOut: id === null && this.#closedOut,
@@ -1726,11 +1725,10 @@ export class ItemScreenModel {
   // The stream as the pass walks it now: its items in the order the list
   // last drew them (the session's `listed`), without what the flow is
   // sending or holds queued and what John has just left with a write, the
-  // items of its rows, and the gateway's count of items on each unreachable
-  // host.
+  // items of its rows, and the hosts hera cannot reach.
   #walk(): Walk {
     const stream = this.#session.stream, marks = this.#session.flow.marks.get();
-    return this.#pager.walk(stream.orderedIds, stream.rows, marks.sending, marks.queued, this.#session.counts?.unreachable ?? {}, this.#session.listed,
+    return this.#pager.walk(stream.orderedIds, stream.rows, marks.sending, marks.queued, this.#session.hostsDown, this.#session.listed,
       stream.unlisted.map((item) => item.id));
   }
 

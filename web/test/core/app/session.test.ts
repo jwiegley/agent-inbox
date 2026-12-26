@@ -1121,33 +1121,32 @@ describe("one session for a pairing: what the flow, the stream and the log are t
   });
 
   // J100, with the coordinator's word of 2026-12-02: the counts "change at the tap, not after hera's 202 ... undone if the answer is refused". The
-  // session takes out of hera's numbers the item John has just dealt with, for the stream's title and its sections' headers and for the page's
-  // navigation and title (`shownCounts`), and never lets the number he read go back up between hera's event of the item and the counts after it.
+  // numbers are counted from the rows (J126), so they follow his press by themselves, and the number he read never goes back up between hera's event of
+  // the item and the counts after it.
   it("theCountsChangeAtThePressAndComeBackWhenHeraRefuses", async () => {
     // hera's counts with the sections' numbers, as a gateway since J82 sends them.
     const SECTIONED = { ...COUNTS, questions: 7, chats: 2, notices: 2 };
     const b = await following();
     await b.session.changed(change({ counts: SECTIONED }));
-    const read = (): unknown[] => [b.session.counts?.unread, b.session.shownCounts.get()?.badge, b.session.stream.view.get().headers.questions, b.session.stream.view.get().title];
-    const n = SECTIONED.unread, badge = SECTIONED.badge, questions = SECTIONED.questions;
+    const read = (): unknown[] => [b.session.stream.view.get().listed, b.session.stream.view.get().headers.questions, b.session.stream.view.get().title];
+    const n = SECTIONED.unread, questions = SECTIONED.questions;
     const title = (unread: number): string => b.session.stream.view.get().title.replace(/^Inbox \d+/, "Inbox " + unread);
-    expect(read()).toEqual([n, badge, "QUESTIONS " + questions, title(n)]);
-    expect(b.session.counts, "hera's own numbers while nothing is dealt with").toBe(SECTIONED);
-    // His press, hera's answer still out: the numbers are one down already, each that the poll is counted in.
+    expect(read()).toEqual([n, "QUESTIONS " + questions, title(n)]);
+    // His press, hera's answer still out: the numbers are one down already.
     const posted = gate(b.f, "POST", answerOf(POLL), accepted(H, "answer", POLL));
     const answering = b.session.swipeAnswer(show(sample(POLL)), "1", false);
     await until(() => sending(b).includes(POLL));
-    const down = [n - 1, badge - 1, "QUESTIONS " + (questions - 1), title(n - 1)];
+    const down = [n - 1, "QUESTIONS " + (questions - 1), title(n - 1)];
     expect(read()).toEqual(down);
     posted.open();
     await answering;
     // hera's event of the item, held and out of the stream, comes before the counts that follow from it: the numbers stay as he read them.
     await b.session.changed(frame(sample(POLL, { seq: 1013, rev: 2, state: "held", stream: null })));
     expect(read()).toEqual(down);
-    // hera's counts, without the item by themselves: shown as they are, and nothing is taken out twice.
-    const heras = { ...SECTIONED, unread: n - 1, blocking: SECTIONED.blocking - 1, questions: questions - 1, badge: badge - 1 };
+    // hera's counts, without the item by themselves: nothing is taken out twice.
+    const heras = { ...SECTIONED, unread: n - 1, blocking: SECTIONED.blocking - 1, questions: questions - 1, badge: SECTIONED.badge - 1 };
     await b.session.changed(change({ counts: heras }));
-    expect([b.session.counts, b.session.shownCounts.get(), read()]).toEqual([heras, heras, down]);
+    expect([b.session.counts, read()]).toEqual([heras, down]);
 
     // A press hera refuses: one down at the press, and back as it was when the refusal lifts the mark.
     const refused = await following();
@@ -1155,12 +1154,12 @@ describe("one session for a pairing: what the flow, the stream and the log are t
     const held = gate(refused.f, "POST", readOf(NOTICE), { status: 409, json: refusal("item_changed", "This item changed.") });
     const reading = refused.session.flow.write({ type: "read" }, show(sample(NOTICE)));
     await until(() => sending(refused).includes(NOTICE));
-    expect([refused.session.counts?.unread, refused.session.shownCounts.get()?.unread, refused.session.stream.view.get().headers.notices])
-      .toEqual([n - 1, n - 1, "NOTICES " + (SECTIONED.notices - 1)]);
+    expect([refused.session.stream.view.get().listed, refused.session.stream.view.get().headers.notices])
+      .toEqual([n - 1, "NOTICES " + (SECTIONED.notices - 1)]);
     held.open();
     await reading;
     await until(() => !sending(refused).includes(NOTICE));
-    expect([refused.session.counts, refused.session.shownCounts.get(), refused.session.stream.view.get().headers.notices]).toEqual([SECTIONED, SECTIONED, "NOTICES " + SECTIONED.notices]);
+    expect([refused.session.stream.view.get().listed, refused.session.stream.view.get().headers.notices]).toEqual([n, "NOTICES " + SECTIONED.notices]);
   });
 
   // An item its own write took out of the stream, settled there, comes back into the model's rows at once when it is in the stream again (J91: the
