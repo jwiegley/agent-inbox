@@ -252,7 +252,8 @@ class Pane:
 
     def __init__(self, screen=AT_REST):
         self.screen, self.keys, self.looks, self.on_enter, self.fail = list(screen), [], 0, None, set()
-        self.cursor = "0.45"                                         # the dialog's second line, as on a real Pi
+        self.cursor, self.moves = "0.45", 0                          # the dialog's second line, as on a real Pi; and
+                                                                     # the Enters that find the cursor elsewhere
 
     async def run_text(self, argv, *, timeout, env=None, quiet=False):
         assert argv[:2] == ["tmux", "-u"]
@@ -263,7 +264,12 @@ class Pane:
                 return TextResult(1, "", False)
             return TextResult(0, "\n".join([f"0 0 {PANE} {self.cursor}".rstrip(), *self.screen]) + "\n", False)
         assert argv == native.enter_argv(PANE, "0.45")               # the one key ever sent, to the pane's own id and
-        self.keys.append("Enter")                                    # only while the cursor stands where the look saw it
+        if self.moves:                                               # only while the cursor stands where the look saw it
+            self.moves -= 1
+            return TextResult(0, "moved\n", False)
+        self.keys.append("Enter")
+        if "enter" in self.fail:
+            return TextResult(1, "", False)
         if self.on_enter is not None:
             self.on_enter()
         return TextResult(0, "", False)
@@ -516,6 +522,22 @@ def test_a_send_that_brings_the_dialog_up_in_a_narrow_pane_has_its_enter(tmp_pat
     monkeypatch.setitem(globals(), "IDLE_SCREEN", cut_to(50))        # what `typing` draws after the send
     ctx, session = idle_send(tmp_path)
     assert run(send(ctx, session, "Go on, then.", chat_id=f"chat:{PI_SID}", op="message"))["state"] == "sent"
+    assert ctx.pane.keys == ["Enter"]
+
+
+@pytest.mark.parametrize("moves", [1, 7, 8])
+def test_an_enter_that_found_the_cursor_moved_has_another_look_and_goes_again(tmp_path, moves):
+    ctx, session = idle_send(tmp_path)
+    ctx.pane.moves = moves                                           # lines that tick on the screen draw there
+    got = run(send(ctx, session, "Go on, then.", chat_id=f"chat:{PI_SID}", op="message"))["state"]
+    assert got == ("sent" if moves < 8 else "uncertain") and len(ctx.pane.keys) == (moves < 8)
+    assert ctx.pane.looks == 1 + min(moves + 1, 8)
+
+
+def test_an_enter_whose_command_failed_is_never_followed_by_another(tmp_path):
+    ctx, session = idle_send(tmp_path, enters=False)
+    ctx.pane.on_enter, ctx.pane.fail = None, {"enter"}
+    assert run(send(ctx, session, "Go on, then.", chat_id=f"chat:{PI_SID}", op="message"))["state"] == "uncertain"
     assert ctx.pane.keys == ["Enter"]
 
 

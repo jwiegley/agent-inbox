@@ -590,6 +590,7 @@ class Terminal:
         self.comment: str | None = None
         self.auditor_off = False  # whether a look of this answer's showed a goal draft's auditor disabled (CC-260)
         self.last: list[str] | None = None  # the last look's lines, None for none yet and for one that failed
+        self.moved = False  # whether the last Enter surely sent no key, the cursor being elsewhere (`enter`)
 
     def _seen(self, screen: list[str] | None) -> list[str] | None:
         """`screen`, a look's lines, where its flags name a pane: the pane, for the first of them, and the same
@@ -687,15 +688,20 @@ class Terminal:
 
     async def enter(self, at: str | None = None) -> bool:
         """Send Enter; whether the command that sent it succeeded. With `at`, the cursor's place in the look that
-        allowed the Enter (`cursor_of`), it is sent only while the cursor stands there (`enter_argv`; CC-235)."""
+        allowed the Enter (`cursor_of`), it is sent only while the cursor stands there (`enter_argv`; CC-235); where it did not,
+        `moved` says so, and no key went, which another failure does not say."""
+        self.moved = False
         if self._pane is None:
             return False
         if self._destination is not None:
             result = await self._remote("enter", at)
             self._expect()
+            self.moved = isinstance(result, dict) and result.get("state") == "moved"
             return isinstance(result, dict) and result.get("state") == "sent"
-        return await self._local(key_argv(self._pane, "Enter", self._socket) if at is None
-                                 else enter_argv(self._pane, at, self._socket)) == ""
+        said = await self._local(key_argv(self._pane, "Enter", self._socket) if at is None
+                                 else enter_argv(self._pane, at, self._socket))
+        self.moved = said is not None and said.strip() == "moved"
+        return said == ""
 
     def _expect(self) -> None:
         """Tell the sessions' reader that an Enter was sent into this pane, another host's, whether or not its

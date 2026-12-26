@@ -314,9 +314,10 @@ class HeldRecords:
             else:
                 self._looked.pop(session.id, None)
 
-    def alive(self, session_id: str) -> bool:
-        """Whether the last look found the one live Pi of the session's pane."""
-        return session_id in self._looked
+    def alive(self, session_id: str) -> bool | None:
+        """Whether the last look found the one live Pi of the session's pane; None where it did not and a command of
+        it failed, so that nothing is known."""
+        return True if session_id in self._looked else None if self._failed is not None else False
 
     def find(self, roots: Sequence[Path], session_id: str) -> tuple[Path, os.stat_result] | Reading:
         """The file of the session's record with its status as listed, or the `unknown` reading that says why

@@ -361,6 +361,7 @@ OWN_CONFIRM_READS_MOST = 12
 OWN_REMOTE_POLL_S = 30.0
 OWN_IDLE_LOOKS = 3  # the looks in which a Pi session's idle dialog is looked for after a send, and how far apart
 OWN_IDLE_EVERY_S = 0.5
+OWN_IDLE_TRIES = 8  # and the looks in all, once one showed it, for an Enter that found the cursor moved (CC-266)
 PASSED_MOST = 2  # the assistant's messages in a row that pass over words entered into its work, till they are held
 QUEUED_MOST_S = 6 * 3600.0  # ... and how long the record may gain nothing while they wait (CC-235)
 AWAY_S = 1800.0  # but a longer time than this between two readings, their host away, say, counts for none of it
@@ -894,19 +895,26 @@ async def _idle_enter(terminal: "Terminal", send_id: str) -> bool:
     now shows that dialog, within OWN_IDLE_LOOKS looks OWN_IDLE_EVERY_S apart; whether it was sent. The dialog
     was not there before this send's text was typed, and the session's lock is held, so the line that it holds
     back is this send's (the coordinator's ruling of 2026-11-30, `pi_idle_send`). It goes only while the cursor stands
-    where that look saw it (`Terminal.enter`; CC-266). Any other screen: no key."""
+    where that look saw it (`Terminal.enter`; CC-266): lines that tick on the screen move it, and so an Enter that
+    was held back for that has another look, OWN_IDLE_TRIES in all; but none follows one that went or may have gone.
+    Any other screen: no key."""
     from agent_inbox.executors import native  # which imports this module
-    for look in range(OWN_IDLE_LOOKS):
+    seen = False
+    for look in range(OWN_IDLE_TRIES):
+        if look >= OWN_IDLE_LOOKS and not seen:
+            break
         if look:
             await asyncio.sleep(OWN_IDLE_EVERY_S)
         screen = await terminal.look()
-        if _idle_on(screen):
-            at = native.cursor_of(screen)
-            if at is None:
-                return False
-            sent = await terminal.enter(at)
+        at = native.cursor_of(screen)
+        if not _idle_on(screen) or at is None:
+            continue
+        seen, sent = True, await terminal.enter(at)
+        if not terminal.moved:
             log_event("conductor.idle_enter", send=send_id, sent=sent)
             return sent
+    if seen:
+        log_event("conductor.idle_enter", send=send_id, sent=False)
     return False
 
 

@@ -162,7 +162,7 @@ def test_the_script_reads_the_record_that_the_sessions_pi_holds_open_where_its_d
     (far.root / SID).mkdir(parents=True)                             # and with a directory that is empty
     assert far.part(shell)["look"] == "held" and read_of(far.part(shell))[2] == reading
     assert far.part(shell, size=live.stat().st_size) == {
-        "file": [str(live), ""], "state": "unchanged", "size": live.stat().st_size, "look": "held", "pid": "510", "idle": [""]}
+        "file": [str(live), ""], "state": "unchanged", "size": live.stat().st_size, "look": "held", "pid": "510"}
 
 
 @EVERY
@@ -244,22 +244,19 @@ def test_the_script_refuses_several_records_and_one_that_is_a_link_or_no_regular
     record(far.root, assistant(ask()), chosen(), name=OLD)
     one, two = record(far.home / "elsewhere", assistant(ask())), record(far.home / "other", assistant(ask()))
     far.pi(holds=(one, two))
-    assert far.part(shell) == {"state": "held-several", "look": "several", "pid": "510", "idle": [""],
-                               "beside": [OLD, ""]}
+    assert far.part(shell) == {"state": "held-several", "look": "several", "pid": "510", "beside": [OLD, ""]}
     assert read_of(far.part(shell)) == (None, None, Reading("unknown", None, "held-several"))
     far.hold("510", one, one)                                        # one file under two descriptors is one
     assert far.part(shell)["look"] == "held"
     (far.home / "dir.jsonl").mkdir()
     far.hold("510", far.home / "dir.jsonl")
-    assert far.part(shell) == {"state": "held-not-regular", "look": "held", "pid": "510", "idle": [""],
-                               "beside": [OLD, ""]}
+    assert far.part(shell) == {"state": "held-not-regular", "look": "held", "pid": "510", "beside": [OLD, ""]}
     assert read_of(far.part(shell))[2] == Reading("unknown", None, "held-not-regular")
     if not proc:  # a descriptor's name is never a link's own where the host says it by `/proc`
         link = far.home / "link.jsonl"
         link.symlink_to(one)
         far.hold("510", link)
-        assert far.part(shell) == {"state": "held-link", "look": "held", "pid": "510", "idle": [""],
-                                   "beside": [OLD, ""]}
+        assert far.part(shell) == {"state": "held-link", "look": "held", "pid": "510", "beside": [OLD, ""]}
     # A name that is no file to be found again is a look that says nothing sure
     far.hold("510", far.home / "gone.jsonl")
     assert (far.part(shell)["look"], far.part(shell)["file"]) == ("none", [OLD, ""])
