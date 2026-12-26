@@ -13,7 +13,7 @@
 // set to queue what it is sent, dev-menu's form and its menu of seven opened
 // and settled back to its own menu, and a commit made for the router review.
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { expect } from "@playwright/test";
 import { readEnv } from "./env";
@@ -231,6 +231,23 @@ export function scan(): void {
   if (done.status !== 0) throw new Error("dev-fleet scan failed: " + done.stderr.trimEnd());
 }
 
+// How long hera takes at the most to hear that a question was answered in its pane: her round of the sessions' records, every 10 s, and her tick, every 5 s; and a second.
+const HEARD_MS = 16_000;
+
+// Once `title`, dev-menu or dev-permission, stands at its prompt, hera has
+// heard of the answer before its next question is asked: the question
+// answered would else be a row beside the next one, or in its place, until
+// she had. The answer is as old as the session's live state (the gateway's
+// devfleet/talkback.py).
+function heard(title: string): void {
+  const text = paneText(title);
+  if (text.includes(MENU_OPEN) || text.includes(DIALOG_OPEN)) return;
+  const id = session(title).split("_").at(-1) ?? "", live = join(readEnv().fleetDir, "live");
+  const said = existsSync(live) ? readdirSync(live).find((name) => name.startsWith(id)) : undefined;
+  const left = said === undefined ? 0 : HEARD_MS - (Date.now() - statSync(join(live, said)).mtimeMs);
+  if (left > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, left);
+}
+
 // A fresh menu on dev-menu, or a fresh dialog on dev-permission, each a call
 // of the session's own that the development gateway reads itself, within
 // about 10 s and a tick; then a pass, for what the prose sessions ask.
@@ -238,6 +255,7 @@ export function scan(): void {
 // failure, since the form a test asked for is then there. Any other refusal
 // is thrown.
 export function openForm(title: "dev-menu" | "dev-permission"): void {
+  heard(title);
   const done = fleet(["menu", title]);
   const stillOpen = title + " has a call still open: answer it first";
   if (done.status !== 0 && done.stderr.trimEnd() !== stillOpen)
@@ -253,6 +271,7 @@ export function openForm(title: "dev-menu" | "dev-permission"): void {
 // refusal is thrown with what it printed: the form that the test asked for
 // is not the one that stands.
 export function menuOf(kind: "form" | "seven"): void {
+  heard("dev-menu");
   const done = fleet(["menu", "dev-menu", "--" + kind]);
   if (done.status !== 0) throw new Error("dev-fleet menu dev-menu --" + kind + " failed; it printed:\n" + said(done));
   scan();
@@ -273,6 +292,7 @@ const SETTLE_WAIT_MS = 1_000;
 export function settleMenu(): void {
   let refused = "";
   for (let tries = 0; tries < SETTLE_TRIES; tries += 1) {
+    heard("dev-menu");
     const done = fleet(["menu", "dev-menu"]);
     if (done.status === 0) {
       scan();

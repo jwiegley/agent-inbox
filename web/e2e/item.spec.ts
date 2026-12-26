@@ -43,7 +43,7 @@ import { expect, LIVE_WAIT_MS, NOT_FOUND_LINE, paced, pairIn, takeLines, test } 
 import { CONFLICT_LINE, digestOf, objectOf, withItem, ZEROS } from "./support/digest";
 import { declaredPoll } from "./support/appPage";
 import { readEnv } from "./support/env";
-import { answerDialogInThePane, declare, fleet, NO, openForm, paneHolds, paneText, scan, STEWARD_QUESTION, STRICT, typedIn, typedOnce, YES } from "./support/fleet";
+import { answerDialogInThePane, declare, fleet, later, NO, openForm, paneHolds, paneText, scan, STEWARD_QUESTION, STRICT, typedIn, typedOnce, YES } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
   ACT_WAIT_MS, alter, AT_ONCE_MS, backToTheStream, noEscapes, dump, FRAMES_MS, goOffline, goOnline, HAND_MS, HOLD_S, itemWrites, join, letPass, listedIds, live, longStream,
@@ -1001,6 +1001,9 @@ test("noLineMovesAnOptionAsItComesAndGoes", async ({ page, profile, guard }, inf
   // Nothing was written to any item but the Chat that the test refused, and the browser wrote its one line for that refusal.
   expect(itemWrites(seen), "the writes to items").toEqual(["/v1/items/" + id + "/chat"]);
   expect(takeLines(guard, UNPROCESSABLE_LINE), "the browser's line for the staged refusal").toBe(1);
+  // The session goes on without an answer, so that the question stands for no test after this.
+  later("dev-prose", "Never mind.", { unposted: true });
+  scan();
 });
 
 // The one poll that `longStream(page, 0, 1)` joins to a page's syncs (e2e/support/page.ts).
