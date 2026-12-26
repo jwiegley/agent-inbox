@@ -1041,8 +1041,9 @@ test("aRefusedAnswerHeWentOnFromLeavesTheItemHeIsOnAndItsSheetAsTheyAre", async 
   await openStream(page);
   const item = page.getByTestId("item"), sheet = page.getByTestId("sheet"), dialogs = page.locator(OPEN_DIALOGS), reply = page.getByTestId("escape-reply");
   await expect(question(page, "dev-menu")).toBeVisible({ timeout: ROW_WAIT_MS });
-  await expect(question(page, "dev-permission"), "the dialog answered in the pane has left the list").toHaveCount(0, { timeout: ROW_WAIT_MS });
   await onlyQuestions(page);
+  // The dialog answered in its pane, and what the case before this one asked, leave as hera reads each: these two are the list's polls.
+  await expect.poll(async () => (await listedIds(page)).filter((one) => one !== "").length, { message: "the polls of the list", timeout: ROW_WAIT_MS }).toBe(2);
   const first = await openItem(page, "dev-menu");
   const write = "/v1/items/" + first + "/answer";
 
