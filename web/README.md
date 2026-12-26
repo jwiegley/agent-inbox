@@ -6776,14 +6776,20 @@ acts. The page's side:
   rows above his answer and of what stands under his pointer, and so
   stands alone: until 2026-12-04 it held that no row above moved, which
   was true only of the list that the cases before it in the file leave,
-  with dev-menu's question the newest and first. The notice's screen, with its two acts, is held in the browser, in
+  with dev-menu's question the newest and first. The notice's screen and its two acts are held in the browser, in
   every project, by
-  `anAnswerNotDeliveredArrivesAsOneNoticeWithItsQuestionAndItsTwoActs` of
+  `tryAgainOnTheNoticeOfAnAnswerNotDeliveredDeliversTheSameAnswer` and
+  `answerDifferentlyOnTheNoticeOpensTheQuestionAgainAsAnArrival` of
   `e2e/stable.spec.ts`: the development fleet ends dev-prose's answers
   undelivered at once (`dev-fleet set dev-prose undelivered=at_terminal`);
   the declared question has no row to answer; the one notice arrives at the
-  list's end; and its screen reads the question's words and `Your answer: A`
-  with the option's label over Try again and Answer differently.
+  list's end; its screen reads the question's words and `Your answer: A`
+  with the option's label; Try again, with the cause lifted, has the pane
+  typed the same answer, and the screen goes on from the notice under
+  `Trying again`; Answer differently takes the screen on from the notice
+  under `Open again: ...`, and the question is a row once more, beside the
+  item an arrival at the list's end, and takes another answer, which is
+  delivered.
 
 ### The foot band since J95
 
