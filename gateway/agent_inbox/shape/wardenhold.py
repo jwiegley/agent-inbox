@@ -14,9 +14,10 @@ id made of the hold's, its session's own Chat. What is its own:
   the item has no command of its own.
 - **Its two options** are Approve and Decline, in that order, keyed 1 and 2. A tap sends ONE fixed message into
   the session's chat (`approve_text`, `decline_text`), which each option says under its label; no key is sent to
-  any dialog, since none is open (`executors.wardensteer`). Approve's is the agent's own reply where its question
-  suggests exactly one that approves (CC-234, John's J264: the exact approval text it asks for). **Its Reply** takes
-  John's own words instead, which are sent as that message. After an Approve or his words that the record shows,
+  any dialog, since none is open (`executors.wardensteer`). Approve's is `confirm` and the code of pi-warden's ticket
+  where the hold has one, since nothing else releases it (CC-274, John's J281); else the agent's own reply where its
+  question suggests exactly one that approves (CC-234, John's J264: the exact approval text it asks for). **Its Reply**
+  takes John's own words instead, which are sent as that message. After an Approve or his words that the record shows,
   a goal that is paused or blocked is resumed once that turn has ended (`executors.goalresume`).
 - **Its risk** is `protected` by a floor of its own (WARDEN_RULE), whatever its words: pi-warden held the call
   because it may be destructive, and Approve lets it run. So Auto-approve never takes it
@@ -29,7 +30,9 @@ and none of the second, and Decline's text holds a word of the second and none o
 gives permission for the held action and points at it, so Approve's text names the held call plainly, by its tool
 where that is one that pi-warden guards by name. One approving reply releases one call: where a turn held several,
 the next one is held again, and is a later item. Approve says so there, before the message that it sends
-(ONE_EACH; the coordinator's ruling of 2026-12-04): "the held calls" alone read as if one tap ran them all.
+(ONE_EACH; the coordinator's ruling of 2026-12-04): "the held calls" alone read as if one tap ran them all. But one
+message with every code releases each call of a ticket, so ONE_EACH is said only where a call has none. pi-warden takes
+a code wherever it stands in a message, a refusal too: no other text of the gateway's ever holds one.
 
 The rule that the floor records is also how the item is known for a hold's wherever it is stored (`is_hold`).
 
@@ -73,10 +76,14 @@ def is_hold(item: dict) -> bool:
 
 
 def approve_text(asked: WardenHeld) -> str:
-    """The one message that Approve sends (the module's docstring): the reply that the agent's own question
-    suggests word for word, where it suggests exactly one and pi-warden's word lists read it as approving
-    (`suggested.replies`; CC-234, John's J264); else a fixed text, which names the held call by its tool only where
-    that is one of TOOLS, so that no word of a session's is typed back into it but the agent's own reply."""
+    """The one message that Approve sends (the module's docstring): `confirm` and the codes of the held calls'
+    tickets, where any has one; else the reply that the agent's own question suggests word for word, where it suggests
+    exactly one and pi-warden's word lists read it as approving (`suggested.replies`; CC-234, John's J264); else a
+    fixed text, which names the held call by its tool only where that is one of TOOLS, so that no word of a session's
+    is typed back into it but the agent's own reply."""
+    codes = dict.fromkeys(call.ticket for call in asked.calls if call.ticket is not None)
+    if codes:
+        return " ".join(["confirm", *codes])
     own = suggested.replies(asked.said)
     if own is not None and len(own) == 1 and own[0] != suggested.RESUME and APPROVES.search(own[0]) \
             and not DECLINES.search(own[0]):
@@ -99,9 +106,10 @@ def text_of(asked: WardenHeld, choice: int) -> str | None:
 
 def said_under(asked: WardenHeld, choice: int) -> str:
     """What the option `choice`, Approve or Decline, says under its label: the message that it sends, and before
-    it, for the Approve of several held calls, what will happen (ONE_EACH)."""
+    it, for the Approve of several held calls one of which has no ticket, what will happen (ONE_EACH)."""
     sends = SENDS.format(text=text_of(asked, choice))
-    return f"{ONE_EACH} {sends}" if choice == APPROVE and len(asked.calls) != 1 else sends
+    each = choice == APPROVE and len(asked.calls) != 1 and any(call.ticket is None for call in asked.calls)
+    return f"{ONE_EACH} {sends}" if each else sends
 
 
 def sent_by(description: object) -> str | None:

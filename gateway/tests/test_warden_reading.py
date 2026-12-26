@@ -40,6 +40,25 @@ def held(call_id="c1", tool="bash", why=WHY, **changed):
     return entry({key: value for key, value in message.items() if value is not ...})
 
 
+def release(code, sink="git push"):
+    """pi-warden's reasons for a call that only its code releases, as its `formatHoldReason` words them."""
+    return (f"taint-injection-egress: suspected prompt injection from bash before {sink}. Release: reply \"confirm "
+            f"{code}\" to allow this exact call once (session taint stays armed), or complete local work without this "
+            f"call. Ticket {code} expires after a few prompts")
+
+
+def nested(*held_ones, call_id="c1", tool="mcp", text="The call failed.", error=True):
+    """The result of a tool that itself made calls, each `(tool, arguments, why)`, that pi-warden held, `why` None for
+    one that ran: as the records of `mcp` and `codemode` have it, its copy of an error cut at 500 characters."""
+    made = [{"id": f"{call_id}:{place}", "name": name, "arguments": arguments, "durationMs": 9,
+             **({"status": "ok"} if why is None else
+                {"status": "error", "error": f"pi-warden held this {name} call before it ran: {why}{STEER}"[:500]})}
+            for place, (name, arguments, why) in enumerate(held_ones)]
+    return entry({"role": "toolResult", "toolCallId": call_id, "toolName": tool, "isError": error, "durationMs": 12,
+                  "content": [{"type": "text", "text": text}], "details": {"calls": []},
+                  "nestedCalls": {"calls": made, "complete": True}})
+
+
 def ran(call_id="c1", tool="bash", text="ok\n"):
     return entry({"role": "toolResult", "toolCallId": call_id, "toolName": tool,
                   "content": [{"type": "text", "text": text}], "isError": False, "durationMs": 14})
@@ -135,6 +154,54 @@ def test_a_made_record_of_the_same_form_is_a_hold():
 ])
 def test_what_is_no_held_call_waiting_on_the_user_is_no_hold(entries):
     assert judged(header(), *entries) == NONE
+
+
+def test_a_ticket_is_read_from_pi_wardens_own_words_and_from_no_other():
+    """CC-274: the code that alone releases the call."""
+    push = {"command": "git push made-up main"}
+    (one,) = judged(header(), user(), calls(call(**push)), held(why=release("0a1b2c")), says("Reply confirm 999999."),
+                    ).asked.calls
+    assert (one.ticket, one.reasons, one.command) == ("0a1b2c", release("0a1b2c"), push["command"])
+    both = "sudo: runs as root; " + release("00ff00")                 # held for another reason too
+    assert judged(header(), user(), calls(call()), held(why=both), says()).asked.calls[0].ticket == "00ff00"
+    for why in (WHY, "ticket 0a1b2c", 'reply "confirm 0a1b2c"', release("0A1B2C"), release("0a1b2")):
+        assert judged(header(), user(), calls(call()), held(why=why), says()).asked.calls[0].ticket is None, why
+
+
+def test_a_background_command_is_held_under_the_name_of_bash():
+    """CC-274: pi-warden says `bash` of a `bg_run`, whose result is the tool's own."""
+    block = call(name="bg_run", command="make all")
+    (one,) = judged(header(), user(), calls(block), held(toolName="bg_run", why=release("0a1b2c")), says()).asked.calls
+    assert one == HeldCall("c1", "bash", "make all", None, release("0a1b2c"), "0a1b2c")
+
+
+def test_a_call_held_inside_another_tools_call_is_a_hold():
+    """CC-274: `mcp` and `codemode` end with a result of their own, whatever came of the calls that they made."""
+    outer = call(name="codemode", code="made up")
+    ls, push = ("bash", {"command": "ls"}, None), ("bash", {"command": "git push"}, release("0a1b2c"))
+    for error in (True, False):
+        asked = judged(header(), user(), calls(outer), nested(ls, push, tool="codemode", error=error), says()).asked
+        assert asked == WardenHeld(HOLD_CALL + "c1:1", zoned_seconds("2026-11-30T02:10:05.000Z"), (
+            HeldCall("c1:1", "bash", "git push", None, release("0a1b2c"), "0a1b2c"),), ASKS)
+    assert judged(header(), user(), calls(outer), nested(ls, tool="codemode"), says()) == NONE
+    assert judged(header(), user(), calls(outer), nested(push, tool="mcp"), says()) == NONE    # another tool's result
+
+
+def test_a_ticket_past_the_end_of_a_nested_calls_own_words_is_found_in_the_result_around_them():
+    long = "x" * 480 + "; " + release("0a1b2c")
+    first, second = ("bash", {"command": "ls"}, "y" * 480), ("bash", {"command": "git push"}, long)
+    whole = "\n".join(f"pi-warden held this bash call before it ran: {why}{STEER}" for why in ("y" * 480, long))
+    for text in (whole, json.dumps({"error": whole})):
+        asked = judged(header(), user(), calls(call(name="mcp")), nested(first, second, text=text), says()).asked
+        assert [one.ticket for one in asked.calls] == [None, "0a1b2c"]
+    asked = judged(header(), user(), calls(call(name="mcp")), nested(second, text="cut"), says()).asked
+    assert asked.calls[0].ticket is None                             # said nowhere: Approve is as before
+
+
+def test_a_result_that_only_quotes_pi_wardens_words_is_no_hold():
+    quoted = f"pi-warden held this bash call before it ran: {release('0a1b2c')}{STEER}"
+    block = call(name="vcc_recall", query="holds")
+    assert judged(header(), user(), calls(block), ran(tool="vcc_recall", text=quoted), says()) == NONE
 
 
 def test_only_the_results_of_the_newest_calls_are_read_and_a_call_that_ran_beside_a_held_one_is_left_out():

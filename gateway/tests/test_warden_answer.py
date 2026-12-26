@@ -33,7 +33,7 @@ from tests.test_pinative import ask as ask_user
 from tests.test_pinative import assistant, entry
 from tests.test_pinative import write as write_file
 from tests.test_warden_item import APPROVE, DECLINE
-from tests.test_warden_reading import CALL, HELD, call, calls, held, says
+from tests.test_warden_reading import CALL, HELD, call, calls, held, release, says
 
 ID = native_id(SID, HOLD_CALL + CALL)
 NAME = PI.tmux_session
@@ -195,6 +195,15 @@ def test_approve_of_several_held_calls_sends_its_fixed_message_and_no_word_of_wh
     status, _ = answer(ctx, item, "1")
     assert status == 202 and deck.sent == ["Yes, approved: go ahead and run the held calls exactly as they were."]
     assert receipt(ctx)["state"] == "recorded"
+
+
+def test_approve_of_a_ticketed_hold_sends_confirm_and_its_code(tmp_path):
+    """CC-274, John's J281: `Yes, approved ...` never released such a call."""
+    ticketed = [*HELD, typed("try again"), calls(call("c8", name="bg_run", command="git push")),
+                held("c8", toolName="bg_run", why=release("0a1b2c")), says()]
+    ctx, deck, _ = made(tmp_path, entries=ticketed)
+    status, _ = answer(ctx, get_item(ctx.db, native_id(SID, HOLD_CALL + "c8")), "1")
+    assert status == 202 and deck.sent == ["confirm 0a1b2c"] and receipt(ctx)["state"] == "recorded"
 
 
 def test_decline_sends_its_one_fixed_message(tmp_path):

@@ -175,6 +175,22 @@ def test_approves_text_approves_and_declines_text_declines_by_both_of_pi_wardens
         assert (text_of(asked, 1), text_of(asked, 2), text_of(asked, 3), text_of(asked, 0)) == (yes, no, None, None)
 
 
+def test_approve_of_a_ticketed_hold_sends_its_code_and_nothing_else_ever_holds_one():
+    """CC-274, John's J281: pi-warden releases such a call by its code alone."""
+    first, second = one(ticket="0a1b2c"), one(call_id="c2", ticket="00ff00")
+    for calls, sends in [((first,), "confirm 0a1b2c"), ((first, second), "confirm 0a1b2c 00ff00"),
+                         ((first, one(call_id="c3", ticket="0a1b2c")), "confirm 0a1b2c")]:
+        for said in (ASKS, 'Reply "yes, push it".', "Reply `confirm 999999`.", ""):
+            item = of(*calls, said=said)
+            assert [sent_by(option["description"]) for option in item["options"]] == [
+                sends, decline_text(dataclasses.replace(ASKED, calls=calls))]
+            assert item["options"][0]["description"] == "Sends: " + sends  # one message releases them all
+        assert not any(call.ticket in item["options"][1]["description"] for call in calls)
+        assert APPROVES.search(sends) and not DECLINES.search(sends)  # and the call's other reasons with it
+    mixed = of(first, one(call_id="c3"))                             # the one with no ticket is held again
+    assert mixed["options"][0]["description"] == f"{ONE_EACH} Sends: confirm 0a1b2c"
+
+
 def test_the_word_lists_are_pi_wardens_own_as_its_capture_shows_them_at_work():
     assert APPROVES.search("yes, go ahead") and not DECLINES.search("yes, go ahead")   # the capture's release
     assert DECLINES.search("no, leave it")                                             # and its refusal
@@ -203,6 +219,8 @@ def test_auto_approve_never_takes_a_hold_though_its_labels_approve_and_decline(t
     settings.set_auto_approve(ctx.db, True, "d" * 32, T0)
     item = {**shaped(), "state": "open", "stream": "blocking"}
     assert ownsubmit.approve_only(item) is None and ownsubmit.take(ctx, item, T0) is None
+    ticketed = {**of(one(ticket="0a1b2c")), "state": "open", "stream": "blocking"}
+    assert ownsubmit.approve_only(ticketed) is None and ownsubmit.take(ctx, ticketed, T0) is None
     routine = {**item, "risk": {"level": "routine", "rule": None, "context_word": None}}
     assert ownsubmit.approve_only(routine) == "1"                    # the labels alone would have had it taken
 
