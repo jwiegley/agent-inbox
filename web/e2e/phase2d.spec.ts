@@ -117,8 +117,10 @@ const RETRY_TYPED = "> " + RETRY;
 const ANSWERED_TEXT = "Answered (text)";
 const RESOLVED_IN_SESSION = "Resolved in the session";
 const ANSWERED_IN_PANE = /^Answered at the terminal(?:: \S+)?$/;
-// The strip's line for a held tap that hera dropped because its question was answered in the pane meanwhile (C11.2).
-const NOT_SENT = /^Not sent(?:: already answered in the pane)?$/;
+// The strip's lines for a held tap whose question was answered in the pane meanwhile (C11.2): dropped by hera inside
+// its hold, or begun at its end and refused with nothing typed; and what the History reads of the second.
+const NOT_SENT = /^(?:Not sent(?:: already answered in the pane)?|That question changed or was answered locally\. No input sent\.)$/;
+const NOTHING_SENT = "Changed or answered at the terminal; nothing sent";
 const ANSWERED_B = /^Answered B \u00B7 \d+ s$/;
 const HOLD_ENDED = /^Hold ended \d\d:\d\d$/;
 // A clock time, as a row's deadline mark and a default line read one (C11.0).
@@ -601,9 +603,8 @@ test("row9AMenuAnsweredInThePaneLeavesByThatLine", async ({ page, profile }) => 
 // Row 10. A tap inside its hold, and the menu answered in its pane meanwhile. The device's hold is doubled, to 10 s.
 // Option 2 is tapped, `Answered Permissive . dev-menu`, and hera holds it; then `1` and Enter go into the pane. hera's
 // own read of the session finds the call answered, closes the item `Answered at the terminal` and drops the held tap,
-// and the strip says that it was not sent. Where the machine is so loaded that no read of hera's falls inside the
-// hold, the tap is begun, and refused with nothing typed: the strip then says so in other words, and the row fails at
-// that line. Nothing of the tap reaches the pane, which shows its own answer and is typed nothing more once the
+// and the strip says that it was not sent. Where none of hera's reads, one every 10 s, falls inside the hold, the tap
+// is begun, and refused with nothing typed: the strip then says that in its own words, and so does the History. Nothing of the tap reaches the pane, which shows its own answer and is typed nothing more once the
 // hold's time is over; the one answer sent is the tap.
 test("row10ATapInsideItsHoldIsNotSentOnceItsQuestionIsAnsweredInThePane", async ({ fresh, guard, browserName }) => {
   test.setTimeout(ROW_TEST_MS);
@@ -636,7 +637,8 @@ test("row10ATapInsideItsHoldIsNotSentOnceItsQuestionIsAnsweredInThePane", async 
   expect(typedIn(MENU), "the lines typed into dev-menu's pane").toEqual(typed);
   expect(answers(seen), "the one answer, the tap").toEqual([["2", "screen"]]);
   // The item left by the pane's answer, and its History row says so.
-  expect(await historyReason(page, seen, id)).toMatch(ANSWERED_IN_PANE);
+  const reason = await historyReason(page, seen, id);
+  if (reason !== NOTHING_SENT) expect(reason).toMatch(ANSWERED_IN_PANE);
   // Settings was drawn once.
   await takeSettingsReports(guard, browserName, 1);
 });
