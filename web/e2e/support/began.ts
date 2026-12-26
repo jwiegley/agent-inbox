@@ -20,14 +20,15 @@ const PASS_READ_MS = 30_000;
 // hera has read a pass that the scanner made at `since` or later: a sync's health is asked until its scanner's
 // last pass is no older than that (as `fleetIsRead` of e2e/phase2d.spec.ts asks it). Her health is of the same
 // tick's snapshot as what her engine made of that pass (the gateway's engine.py, `tick`), so that once a sync
-// says the pass, she has taken it.
+// says the pass, she has taken it. A pass is stamped with its second alone, so it is held to the second of `since`:
+// a pass that ends in the second it was asked for in would else read as older, until the loop's next, a minute on.
 async function passReadSince(page: Page, since: number): Promise<void> {
   await expect.poll(async () => {
     const answered = page.waitForResponse((response) => new URL(response.url()).pathname === "/v1/sync" && response.status() === 200, { timeout: LIVE_WAIT_MS });
     await syncNow(page);
     const sync: unknown = await (await answered).json();
     const at = member(member(member(sync, "health"), "scanner"), "last_pass_at");
-    return typeof at === "string" && (parseWireTime(at) ?? 0) >= since;
+    return typeof at === "string" && (parseWireTime(at) ?? 0) >= Math.floor(since / 1_000) * 1_000;
   }, { message: "hera has read a pass made since the fleet's prose sessions were put back", timeout: PASS_READ_MS }).toBe(true);
 }
 

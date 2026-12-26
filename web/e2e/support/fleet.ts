@@ -242,6 +242,10 @@ const HEARD_MS = 16_000;
 function heard(title: string): void {
   const text = paneText(title);
   if (text.includes(MENU_OPEN) || text.includes(DIALOG_OPEN)) return;
+  if (title === "dev-menu" && declaredAtADialog) {
+    declaredAtADialog = false;
+    later(title, "Never mind.", { unposted: true });
+  }
   const id = session(title).split("_").at(-1) ?? "", live = join(readEnv().fleetDir, "live");
   const said = existsSync(live) ? readdirSync(live).find((name) => name.startsWith(id)) : undefined;
   const left = said === undefined ? 0 : HEARD_MS - (Date.now() - statSync(join(live, said)).mtimeMs);
@@ -553,9 +557,12 @@ export async function answerMenuInThePane(): Promise<void> {
 // refuses what is sent to it, `menu_open`, and types nothing, until
 // `atItsPrompt`; the question's answer is taken there alone. Given back: the
 // question's id. One declared before it leaves, since the session has said
-// more, and is a row for as long as hera has not heard of it (`asksAlone`).
+// more, and is a row for as long as hera has not heard of it (`asksAlone`);
+// and the last one leaves so before the session's next menu (`heard`).
+let declaredAtADialog = false;
 export async function declareAtADialog(): Promise<string> {
   await answerMenuInThePane();
+  declaredAtADialog = true;
   const id = "ask:" + declare("dev-menu", ["--ask", "Keep the fixture policy as it is?", "--option", "A|Keep", "--option", "B|Let go", "--blocking"]);
   standsAt("interactive-menu");
   scan();
