@@ -418,7 +418,6 @@ Each is the command's whole argv, run as written with no shell: no word of it is
 **What lights it.** The indicator is lit while a paired browser's title and tab icon would carry a number, and dark while they would carry none. That number is the rows the Inbox lists, with the items gathered under an unreachable host's row (`lifecycle.inbox_badge`, the gateway's copy of the page's own rule, `rowOfTheInbox` of `web/src/core/stream/model.ts`). An item counts when it is in the stream and:
 
 - no conductor and no steward asks or says it;
-- it is not the director's word that a goal draft could not be verified;
 - and John can do something with it in the Inbox: it is a notice, or an item of any kind but a question and a chat; or nothing marks it for its terminal; or it is a session's question that takes a typed answer (`A typed answer: answer at the terminal`); or it is a chat marked only while its session stands in a question.
 
 A question or a chat that only its terminal answers lights nothing, as it is no row. The number is not C2.6's `badge` (the blocking and time-sensitive rows on reachable hosts) and not `unread`. Since J250 (CC-224) it is the app badge's number too, the Dock's or a home screen's: each push carries it as its `badge` (`PushSender._badge`), which the service worker sets the badge to, and a page that runs sets the badge to its own title's number. Until then the app badge carried C2.6's `badge`.

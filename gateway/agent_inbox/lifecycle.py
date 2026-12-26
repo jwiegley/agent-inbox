@@ -14,7 +14,6 @@ from collections.abc import Iterable
 from agent_inbox.clock import ts
 from agent_inbox.sanitize import sanitize, strip_ansi
 from agent_inbox.shape.escapes import closed_escapes, reopened_escapes
-from agent_inbox.shape.pages import LOCAL_ONLY
 from agent_inbox.vocab import (CHAT_UNDER_QUESTION, POSITRON_REASONS, REASONS, TYPED_ANSWER, line,
                                positron_line)
 
@@ -225,8 +224,6 @@ def inbox_row(item: dict) -> bool:
       SAID_SOURCES: the page reads no source, so an item of a steward's source that named no steward would be a
       row there, and is one here;
     - its session is not flagged: it has no `asker.flagged` (`flagged`; J272, CC-248);
-    - it is not the director's word that a Pi session's goal draft could not be verified (J148): a chat whose `ask`
-      holds the director's fixed words (`shape.pages.LOCAL_ONLY`), found anywhere in it, as the page finds them;
     - and John can do something with it here (J123, J189, CC-170), which is any one of: it stands among the notices,
       an item of any kind but `poll`, `yesno` and `chat` (_GROUPS), which is told to him whatever it offers; it has
       no `marks.needs_pane`; its mark is `vocab.TYPED_ANSWER`, a session's own question that only his words answer;
@@ -240,8 +237,6 @@ def inbox_row(item: dict) -> bool:
         return False
     asker, needs = item["asker"], item["marks"]["needs_pane"]
     if asker["conductor"] is not None or asker["steward"] is not None or flagged(item):
-        return False
-    if item["kind"] == "chat" and LOCAL_ONLY in (item["ask"] or ""):
         return False
     return (_GROUPS.get(item["kind"], "notices") == "notices" or needs is None or needs == TYPED_ANSWER
             or (item["kind"] == "chat" and needs == CHAT_UNDER_QUESTION))

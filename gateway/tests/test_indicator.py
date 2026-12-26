@@ -20,7 +20,6 @@ from agent_inbox.indicator import HOLD_STEPS, RESEND_S, RETRY_S, STEP_S, TIMEOUT
 from agent_inbox.lifecycle import counts, inbox_badge, inbox_row, said, stream_of
 from agent_inbox.model import blank_item
 from agent_inbox.readers.run import TextResult, run_text
-from agent_inbox.shape.pages import LOCAL_ONLY
 from agent_inbox.store import get_item, put_item
 from agent_inbox.vocab import (ANSWER_IN_PANE, CHAT_UNDER_QUESTION, NO_TERMINAL, SEVERAL_CHOICES, SEVERAL_QUESTIONS,
                                TYPED_ANSWER)
@@ -125,14 +124,6 @@ def test_an_item_on_an_unreachable_host_is_counted_where_c2_6s_badge_leaves_it_o
     assert inbox_badge([an_item(host="clio", needs=ANSWER_IN_PANE)]) == 0
 
 
-def test_the_directors_word_that_a_draft_could_not_be_verified_is_no_row_as_a_chat():
-    words = "Confirm Goal Draft" + LOCAL_ONLY + " for Discord Q&A."
-    assert not inbox_row(an_item("chat", ask=words))
-    assert not inbox_row(an_item("chat", ask="x" + LOCAL_ONLY))                 # found anywhere in it, as the page finds it
-    assert inbox_row(an_item("poll", ask=words)) and inbox_row(an_item("notice", ask=words))   # a chat's alone
-    assert inbox_row(an_item("chat", ask=None)) and inbox_row(an_item("chat", ask=LOCAL_ONLY[:-1]))
-
-
 def test_the_badge_is_not_unread_nor_c2_6s_badge():
     # one row that is neither blocking nor time-sensitive, and one terminal-only question that is blocking
     row, terminal = an_item(), an_item(needs=ANSWER_IN_PANE, blocking=True, item_id="qna:000000000002")
@@ -145,25 +136,24 @@ def page_says(item):
     """`rowOfTheInbox` of model.ts over a stored item, term for term, with `arrange`'s filter on the stream; the
     page's `quiet`, and its own presses in `flagged`, are the page's own and false here."""
     said_ = item["asker"]["conductor"] is not None or item["asker"]["steward"] is not None
-    unverified = item["kind"] == "chat" and LOCAL_ONLY in (item["ask"] or "")
     section = "questions" if item["kind"] in ("poll", "yesno") else "chats" if item["kind"] == "chat" else "notices"
     under = item["kind"] == "chat" and item["marks"]["needs_pane"] == CHAT_UNDER_QUESTION
     needs = item["marks"]["needs_pane"]
     flagged = item["asker"].get("flagged") is True
-    return item["stream"] is not None and not said_ and not unverified and not flagged and (
+    return item["stream"] is not None and not said_ and not flagged and (
         section == "notices" or needs is None or needs == TYPED_ANSWER or under)
 
 
 def test_every_combination_reads_as_the_pages_rule_reads_it():
     seen = set()
-    for kind, state, needs, conductor, steward, ask, flagged in itertools.product(
+    for kind, state, needs, conductor, steward, flagged in itertools.product(
             ("poll", "yesno", "chat", "notice", "other"), ("open", "held", "uncertain", "answered"),
             (None, TYPED_ANSWER, CHAT_UNDER_QUESTION, ANSWER_IN_PANE, NO_TERMINAL), (None, "director"),
-            (None, "nix-steward"), ("Deploy now?", "Draft" + LOCAL_ONLY, None), (False, True)):
-        one = an_item(kind, state=state, needs=needs, conductor=conductor, steward=steward, ask=ask)
+            (None, "nix-steward"), (False, True)):
+        one = an_item(kind, state=state, needs=needs, conductor=conductor, steward=steward)
         if flagged:
             one["asker"]["flagged"] = True
-        assert inbox_row(one) is page_says(one), (kind, state, needs, conductor, steward, ask, flagged)
+        assert inbox_row(one) is page_says(one), (kind, state, needs, conductor, steward, flagged)
         seen.add(inbox_row(one))
     assert seen == {True, False}
 
