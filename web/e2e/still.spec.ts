@@ -1863,8 +1863,11 @@ test("anItemsOptionsStandAsTheyWereWhenItsQuestionChangesAndTheNewOnesComeAtHisP
 test("anItemsOptionsStandAsTheyWereWhenHeraTakesItAndItsLineIsOverTheScreensHead", async ({ fresh }) => {
   test.setTimeout(240_000);
   openForm("dev-menu");
+  // Another question stands: beside an Inbox that lists nothing the pane is clear (J126).
+  openForm("dev-permission");
   const { page } = await pairIn(fresh, uniqueName("still"));
   await atTheList(page);
+  await expect(question(page, "dev-permission")).toBeVisible({ timeout: ROW_WAIT_MS });
   await open(page, question(page, "dev-menu"));
   const options = page.getByTestId("panel").getByTestId("option");
   await expect(options.first()).toBeEnabled({ timeout: ROW_WAIT_MS });
