@@ -14,6 +14,7 @@ import uuid
 
 import pytest
 
+from agent_inbox import redelivery
 from agent_inbox.api import ha, writes
 from agent_inbox.api.app import build_app
 from agent_inbox.clock import ts
@@ -24,6 +25,7 @@ from agent_inbox.readers.catalog import Catalog, HostState
 from agent_inbox.readers.transcripts import LAUNCHER_FAILED
 from agent_inbox.executors.declared import settle_cut_off
 from agent_inbox.receipts import line_receipt, record_receipt, with_receipt
+from agent_inbox.redelivery import DELAYS_S, read_waits
 from agent_inbox.server import startup
 from agent_inbox.sources import Output
 from agent_inbox.store import get_item, put_item, txn
@@ -42,6 +44,7 @@ from tests.test_declared_chat import CHAT
 from tests.test_declared_leave import GONE, READS, johns_message_sent, stood
 from tests.test_declared_leave import no_evidence_failed  # noqa: F401  (autouse here too: no evidence of this file fails)
 from tests.test_ha_dispatch import never_begun, press, tapped   # a card's button, its tap awaited to its task's end, and an answer accepted with no task
+from tests.test_redelivery import act, notices, turn          # a look of the tries' loop, and a notice's two acts
 from tests.test_steward_answers import Readings, cut_off, no_waits  # noqa: F401  (a reader of transcripts, an executor at work cancelled as a shutdown would, and a fixture)
 
 # The tests whose executor is made to fail, each with the events that say so (`tests.test_declared_accept`'s guard).
@@ -583,6 +586,69 @@ def test_a_cut_off_answer_is_settled_by_what_its_sends_row_says(tmp_path, row, s
     assert receipt(ctx)["state"] == (state or "sending") and after["answer"]["receipt"] == receipt(ctx)
     assert settle_cut_off(ctx, after, CTX_NOW + 11) is None      # settled once: an item no longer `sending` is left as it is
     conductor._FLIGHTS.clear()
+
+# An answer whose hold a restart drops is kept and tried again (C8.21): the declaration stands meanwhile, the try's
+# check reads it, and the question's own evidence closes the item, whose answer is then let go.
+
+def kept_answer(tmp_path, monkeypatch, state):
+    """The poll's answer `A`, still in its hold when a start dropped it, and a tick of the engine after: the item
+    `delivering`, or `undelivered` with its notice where no try mends the cause. `(ctx, made, item)`."""
+    if state == "undelivered":
+        monkeypatch.setattr(redelivery, "NOT_DELIVERED_FINAL", frozenset({"restart"}))
+    ctx, made, item = declared_poll(tmp_path)
+    assert answer(ctx, item, "A", hold_ms=5000, settle=False)[0] == 202
+    assert ctx.holds.drop_pending_at_start(ctx.clock.now()) == 1
+    stood(ctx.sources)
+    run(ctx.engine.tick())
+    assert now_item(ctx, item)["state"] == state and verdict_of(ctx, made["id"])["ended_at"] is None
+    assert len(notices(ctx)) == (state == "undelivered") and sends(ctx) == []
+    return ctx, made, item
+
+def test_an_answer_held_at_a_restart_is_delivered_by_the_next_try(tmp_path, monkeypatch):
+    ctx, made, item = kept_answer(tmp_path, monkeypatch, "delivering")
+    assert turn(ctx, DELAYS_S[0]) == [item["id"]] and sends(ctx) == [(SEND_ARGV, "Push now")]
+    assert (now_item(ctx, item)["state"], receipt(ctx)["state"]) == ("answered", "recorded")
+    assert verdict_of(ctx, made["id"])["ended_at"] is not None
+    assert turn(ctx, 1) == [] and read_waits(ctx.db) == {} and len(sends(ctx)) == 1
+
+@pytest.mark.parametrize("what", ["redeliver", "reanswer"])
+def test_the_notices_two_acts_deliver_the_answer_or_open_the_declared_question_again(tmp_path, monkeypatch, what):
+    ctx, made, item = kept_answer(tmp_path, monkeypatch, "undelivered")
+    [notice] = notices(ctx)
+    assert act(ctx, notice["id"], what)[0] == 200 and notices(ctx) == []
+    if what == "redeliver":
+        assert turn(ctx) == [item["id"]]
+    else:
+        run(ctx.engine.tick())
+        assert (now_item(ctx, item)["state"], now_item(ctx, item)["stream"]) == ("open", "blocking") and turn(ctx) == []
+        assert answer(ctx, now_item(ctx, item), "B")[0] == 202
+    assert sends(ctx) == [(SEND_ARGV, "Push now" if what == "redeliver" else "Hold")]
+    assert (now_item(ctx, item)["state"], receipt(ctx)["state"]) == ("answered", "recorded")
+    assert verdict_of(ctx, made["id"])["ended_at"] is not None
+
+@pytest.mark.parametrize("kept", ["delivering", "undelivered"])
+@pytest.mark.parametrize("how, state, code", [("moved", "resolved_elsewhere", "resolved_in_session"),
+                                              ("ended", "resolved_elsewhere", "session_ended"),
+                                              ("again", "resolved_elsewhere", "superseded"),
+                                              ("words", "answered", "answered_text")])
+def test_a_kept_answer_is_let_go_when_its_declared_question_leaves(tmp_path, monkeypatch, kept, how, state, code):
+    ctx, made, item = kept_answer(tmp_path, monkeypatch, kept)
+    if how == "again":
+        again(ctx, 1)
+    else:
+        ctx.clock.t = ctx.sources.now = CTX_NOW + 20
+        if how == "moved":
+            moved(ctx.sources, GONE)
+        elif how == "ended":
+            ctx.sources.sessions = {}
+        else:
+            johns_message_sent(ctx, ARES, CTX_NOW + 10)
+        run(ctx.engine.tick())
+    after = now_item(ctx, item)
+    assert (after["state"], after["stream"], after["reason"]["code"]) == (state, None, code)
+    assert verdict_of(ctx, made["id"])["ended_at"] is not None
+    assert turn(ctx) == [] and read_waits(ctx.db) == {} and notices(ctx) == [] and sends(ctx) == []
+    assert (receipt(ctx)["state"], receipt(ctx)["code"]) == ("undelivered", "resolved")
 
 def test_an_answer_from_a_notification_whose_executor_fails_is_settled_at_once(tmp_path):
     ctx, posts = ha_ctx(tmp_path / "state")
