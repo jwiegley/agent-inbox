@@ -5,8 +5,10 @@ each `Answer at the terminal`, and the page lists none of them. Most specs need 
 those two are what the fleet has always at hand. So the run's `serve` is started through this file, which has a card
 shaped with its options and its Reply live and hands each to the approved copy's own router, as `helpers.card_owner`
 stands in for one in the gateway's tests; and a menu's Chat opens its session's chat, as a steward's question's does.
-Nothing of it is the product's: once the fleet asks those two questions as calls of the sessions' own, as dev-approve
-does, this file goes.
+Nothing of it is the product's, so a case that answers one of those two cards shows what the page does with an
+answer, and proves nothing of how the gateway delivers one: that is proved by the questions that a session asks in a
+call of its own. It is a bridge to CC-272, whose first step, before the copy's readers go, is to have the fleet ask
+those two questions as calls of the sessions' own, as dev-approve does, and to delete this file.
 
     python -P cards.py --env dev --state-dir DIR serve
 """
