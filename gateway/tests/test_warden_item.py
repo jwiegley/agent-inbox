@@ -352,6 +352,19 @@ def test_a_card_of_a_turn_that_runs_is_shown_beside_the_request_that_stands(tmp_
     assert state_of(ctx, "qna:00000000aaaa")[1] is not None and state_of(ctx, ID) == ("open", "blocking", None)
 
 
+def test_a_dialog_read_from_the_pane_takes_the_place_of_a_standing_request_until_it_is_answered(tmp_path):
+    """Its reading is made of the pane (`carried`): the request comes back after it, as after a box of the record's."""
+    from agent_inbox.readers.pinative import carried
+    from tests.test_piasks import ASKED as BOX
+    ctx, engine = engine_of(tmp_path)
+    running = judge(record([*HELD, GOES_ON, calls(call("g1", command="make"))]), whole=True)
+    tick(ctx, engine, T0, running)
+    tick(ctx, engine, T0 + 10, carried(pending(BOX), running))
+    assert state_of(ctx, ID) == ("resolved_elsewhere", None, "superseded")
+    tick(ctx, engine, T0 + 20, running)
+    assert state_of(ctx, ID) == ("open", "blocking", None)
+
+
 def test_turns_that_begin_by_themselves_neither_close_nor_change_the_item(tmp_path):
     ctx, engine = engine_of(tmp_path)
     tick(ctx, engine, T0, judge(record(HELD), whole=True))
