@@ -2,7 +2,7 @@
 
 Its question is pi-ask-user's (`single`, `freeform`, `mixed`, `private`, `series`; the build that
 AGENT_INBOX_ASK_LIVE_EXT names; `freeform` is `single` that also takes typed words, as pi-ask-user's questions do by
-default, CC-226; `series` is a call of three questions of one choice each under a heading, which take typed words and a
+default, CC-226; `told` is that with a context which tells words for the chat, CC-274; `series` is a call of three questions of one choice each under a heading, which take typed words and a
 skip, as its calls of several do by default, CC-246), or, for `warden`, pi-warden's of a bash call that a rule of its own
 holds for confirmation (CC-222): the running system's build, or the one that AGENT_INBOX_WARDEN_LIVE_EXT names
 (`tests.livebuilds`), opened through the bridge as PI_QUESTION_WARDEN asks. `result` says what came of the question:
@@ -132,7 +132,9 @@ def main(state: Path, action: str):
     deck.write_text('#!/bin/sh\necho '+shlex.quote(json.dumps(row))+'\n')
     deck.chmod(0o700)
     params = {'question': 'Pick a sample', 'options': [{'title': 'Alpha'}, {'title': 'Beta'}],
-              'allowFreeform': action == 'freeform'}
+              'allowFreeform': action in ('freeform', 'told')}
+    if action == 'told':
+        params['context'] = 'It needs a chat message. Dismiss this dialog and type: I approve the sample.'
     if action == 'private':
         params['question'] = 'Pick a sample private-probe-prompt'
     if action in ('mixed', 'private'):
