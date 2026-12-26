@@ -557,7 +557,8 @@ def test_the_reader_reads_the_record_that_a_sessions_pi_holds_open_and_not_an_ol
     reading, at = reader.readings()[SID]
     assert reading.state == "pending" and reading.asked.call_id == "call_9" and at == T0
     assert machine.programs() == ["tmux", piheld.PS, piheld.LSOF]   # once a round, whatever the sessions
-    assert machine.looks == 1                                        # and the pending question's pane, quietly too
+    assert machine.looks == 2                                        # and the pane, quietly too: for the pending
+                                                                     # question, and for Pi's idle dialog (CC-266)
     with live.open("ab") as file:
         file.write(lines(chosen("call_9"))[0] + b"\n")
     ctx.clock.t = T0 + 10
