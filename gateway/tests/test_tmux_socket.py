@@ -415,7 +415,8 @@ def test_the_far_script_looks_on_the_server_that_a_sessions_word_names(tmp_path,
     assert (got.data[SID]["pid"], got.data[OTHER]["pid"]) == ("510", "600")
     assert got.data[OTHER]["file"] == [str(other), ""]
     said = (far.said / "count").read_text().split("\n")[:-1]
-    assert [line.split(" list-panes")[0] for line in said] == ["-u", f"-L {GUI} -u"]  # each server once
+    assert [line.split(" list-panes")[0] for line in said if " list-panes" in line] == [
+        "-u", f"-L {GUI} -u"]  # each server once
     (far.said / "count").unlink()
     for bad in ("-x", ".x", "a/b", "a b", "x;id", "$(id)", "x" * 65, ""):  # whatever the script is given
         got = far.ran(shell, f"{SID}::={NAME}/{bad}")

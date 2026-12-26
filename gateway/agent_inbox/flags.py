@@ -15,7 +15,8 @@ gateway, which has no `from`, is as one pressed while running. No text. A gatewa
 phone are taken away as an item's that left (`notify.policy.closed`). Nothing of it is closed: each keeps its state,
 its answer and its whole life. No answer of the app's goes there (`api.writes.bind_write`, `redelivery.redeliver`:
 `needs_pane`); Auto-approve takes nothing and the gateway submits no review there (`executors.ownsubmit.approving`,
-`take`); no `/goal-resume` of the gateway's is sent there (`executors.goalresume`). His chat is the one way in.
+`take`); no `/goal-resume` of the gateway's (`executors.goalresume`) and no Enter
+into Pi's idle dialog (`executors.idlewait`) is sent there. His chat is the one way in.
 
 **Setting and clearing** (`flag`, `unflag`) put the session's items in the stream again, so that their stamp is
 written and every page hears it at once; what waits for its notification waits with the flag

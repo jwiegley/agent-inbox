@@ -162,7 +162,7 @@ def test_the_script_reads_the_record_that_the_sessions_pi_holds_open_where_its_d
     (far.root / SID).mkdir(parents=True)                             # and with a directory that is empty
     assert far.part(shell)["look"] == "held" and read_of(far.part(shell))[2] == reading
     assert far.part(shell, size=live.stat().st_size) == {
-        "file": [str(live), ""], "state": "unchanged", "size": live.stat().st_size, "look": "held", "pid": "510"}
+        "file": [str(live), ""], "state": "unchanged", "size": live.stat().st_size, "look": "held", "pid": "510", "idle": [""]}
 
 
 @EVERY
@@ -244,19 +244,22 @@ def test_the_script_refuses_several_records_and_one_that_is_a_link_or_no_regular
     record(far.root, assistant(ask()), chosen(), name=OLD)
     one, two = record(far.home / "elsewhere", assistant(ask())), record(far.home / "other", assistant(ask()))
     far.pi(holds=(one, two))
-    assert far.part(shell) == {"state": "held-several", "look": "several", "pid": "510", "beside": [OLD, ""]}
+    assert far.part(shell) == {"state": "held-several", "look": "several", "pid": "510", "idle": [""],
+                               "beside": [OLD, ""]}
     assert read_of(far.part(shell)) == (None, None, Reading("unknown", None, "held-several"))
     far.hold("510", one, one)                                        # one file under two descriptors is one
     assert far.part(shell)["look"] == "held"
     (far.home / "dir.jsonl").mkdir()
     far.hold("510", far.home / "dir.jsonl")
-    assert far.part(shell) == {"state": "held-not-regular", "look": "held", "pid": "510", "beside": [OLD, ""]}
+    assert far.part(shell) == {"state": "held-not-regular", "look": "held", "pid": "510", "idle": [""],
+                               "beside": [OLD, ""]}
     assert read_of(far.part(shell))[2] == Reading("unknown", None, "held-not-regular")
     if not proc:  # a descriptor's name is never a link's own where the host says it by `/proc`
         link = far.home / "link.jsonl"
         link.symlink_to(one)
         far.hold("510", link)
-        assert far.part(shell) == {"state": "held-link", "look": "held", "pid": "510", "beside": [OLD, ""]}
+        assert far.part(shell) == {"state": "held-link", "look": "held", "pid": "510", "idle": [""],
+                                   "beside": [OLD, ""]}
     # A name that is no file to be found again is a look that says nothing sure
     far.hold("510", far.home / "gone.jsonl")
     assert (far.part(shell)["look"], far.part(shell)["file"]) == ("none", [OLD, ""])
@@ -280,12 +283,13 @@ def test_the_script_looks_once_for_all_its_sessions_and_takes_no_name_out_of_its
     other = record(far.home / "other", assistant(ask("call_8")), session_id=OTHER)
     far.pi(holds=(live,))
     far.pi("agentdeck_other_2b3c4d5e", pane="600", pid="620", under=(), holds=(other,))
-    far.stand_in("tmux", f'echo x >> "{far.said}/count"\ncat "{far.said}/panes"\n')
+    far.stand_in("tmux", f'if [ "$2" = capture-pane ]; then exit 0; fi\necho x >> "{far.said}/count"\n'
+                         f'cat "{far.said}/panes"\n')
     words = remote_argv("clio", {SID: None, OTHER: None}, None, {SID: NAME, OTHER: "agentdeck_other_2b3c4d5e"})[10:]
     got = far.ran(shell, *words)
     assert (got.data[SID]["pid"], got.data[OTHER]["pid"]) == ("510", "600")
     assert got.data[OTHER]["file"] == [str(other), ""]
-    assert (far.said / "count").read_text() == "x\n"                 # one tmux, whatever the sessions
+    assert (far.said / "count").read_text() == "x\n"                 # one listing of tmux's, whatever the sessions
     (far.said / "count").unlink()
     for bad in ("-t", ".x", "a b", "x;id", "$(id)", "x" * 129, ""):   # whatever the script is given
         got = far.ran(shell, f"{SID}::={bad}")

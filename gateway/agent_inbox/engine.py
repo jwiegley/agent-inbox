@@ -88,7 +88,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from agent_inbox import copycaps, flags, route, stewardlines
-from agent_inbox.executors import goalresume, ownsubmit
+from agent_inbox.executors import goalresume, idlewait, ownsubmit
 from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
 from agent_inbox.currency import Currency, _letters, folded_question, his_newest
@@ -430,6 +430,10 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
             goalresume.due(self.ctx, self._native, snap.sessions, snap.now)  # a goal resumed after its reply (CC-234)
         except Exception as error:  # its failure stops nothing of the tick
             log_event("engine.goalresume_failed", error=type(error).__name__.lower())
+        try:
+            idlewait.due(self.ctx, snap.sessions, snap.now)  # Pi's idle dialog that has stood five minutes (CC-266)
+        except Exception as error:  # its failure stops nothing of the tick
+            log_event("engine.idlewait_failed", error=type(error).__name__.lower())
         try:
             flags.due(self.ctx, self._native, snap.sessions, snap.now,  # a flag cleared by output or his chat (CC-261)
                       lambda session_id, host: self._session_gone({"asker": {"session_id": session_id, "host": host}},

@@ -314,6 +314,10 @@ class HeldRecords:
             else:
                 self._looked.pop(session.id, None)
 
+    def alive(self, session_id: str) -> bool:
+        """Whether the last look found the one live Pi of the session's pane."""
+        return session_id in self._looked
+
     def find(self, roots: Sequence[Path], session_id: str) -> tuple[Path, os.stat_result] | Reading:
         """The file of the session's record with its status as listed, or the `unknown` reading that says why
         there is none: the choice of the module's docstring, by the last look."""

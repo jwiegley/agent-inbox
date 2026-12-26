@@ -1312,7 +1312,8 @@ def file_identity(roots: Sequence[Path], session_id: str, find: Callable = newes
 # `held-not-owned`. `several`: more than one, none of them its directory's: `{"state": "held-several"}`. Beside
 # `look` stand `"pid"`, the Pi's, wherever one Pi was found, and for `held` and `several` `"beside"`, the name of
 # the directory's newest file where it has one. A directory that proves nothing is `missing` as before, with no
-# look at all. The look sends no key and reads no pane's text.
+# look at all. And with the Pi's pid stands `"idle"` (C8.17, CC-266): the last line of its pane that begins
+# `Session idle for `, as pi-idle-check's dialog does, or none. The look sends no key and gives no other text of a pane.
 #
 # An argument `<session id>:<size>:<path>`, the size empty for a file not read before, is a Claude session's (C8.14):
 # `<path>` is its transcript, or `@<Claude session id>` for a session whose listing gives no path of its own. For
@@ -1428,6 +1429,10 @@ held_of() {
     out=$("$l" -a -p "$1" -Ffn 2>/dev/null) || { heldok=0; return; }
     held=$(printf '%s\n' "$out" | sed -n '/^f[0-9][0-9]*$/{n;s/^n//p;}' | grep '\.jsonl$' | sort -u)
   fi
+}
+idle_of() {
+  if [ -z "$2" ]; then "$t" -u capture-pane -p -t "=$1:" 2>/dev/null
+  else "$t" -L "$2" -u capture-pane -p -t "=$1:" 2>/dev/null; fi | grep -a '^Session idle for ' | tail -n 1
 }
 printf '{'
 sep=''
@@ -1552,7 +1557,9 @@ AGENT_INBOX_HELD
       fi
     fi
     more=$(printf ',"look":"%s"' "$lk")
-    if [ -n "$pi" ]; then more=$(printf '%s,"pid":"%s"' "$more" "$pi"); fi
+    if [ -n "$pi" ]; then
+      more=$(printf '%s,"pid":"%s","idle":[' "$more" "$pi"; idle_of "$name" "$sock" | quote; printf '""]')
+    fi
   fi
   if [ "$lk" = held ] || [ "$lk" = several ]; then
     if [ -n "$newest" ]; then
@@ -1767,6 +1774,7 @@ def _strings(value: object) -> list[str] | None:
     return [line for line in value[:-1] if line.strip()]
 
 
+IDLE_LOOK_S = 30.0  # how often hera's Pi panes are looked at for pi-idle-check's dialog (CC-266), as a remote's round
 TOOLS = ("pi", "claude")  # the tools whose sessions keep a record of their own of an open question
 # What one Pi session may add to a remote command's output at the most: its file's first line and its tail, as JSON
 # strings (each byte at most two), and the rest of its part.
@@ -1869,11 +1877,52 @@ class PiNative:
         # By remote host: when its next early read is due, on the context's monotonic clock (`refresh_early`),
         # and until when its reads go on being early, EARLY_FOR_S after the last change of a Pi record there
         self._early: dict[str, float] = {}
+        # By Pi session id: the first line of the idle dialog that stands in its pane, and since when (`_note_idle`);
+        # and when hera's panes are looked at for one next, on the context's monotonic clock
+        self._idle: dict[str, tuple[str, float]] = {}
+        self._idle_due = 0.0
         self._early_until: dict[str, float] = {}
         self._in_round: set[str] = set()  # the remote hosts whose command is out now: none is begun beside it
         # The remote Pi sessions whose record first showed calls with no result at their last read: their
         # second reading, by which the pane is looked at, is the next read's whether or not the record changed
         self._second: set[str] = set()
+
+    def idles(self) -> dict[str, tuple[str, float]]:
+        """The Pi sessions in whose pane pi-idle-check's dialog was last seen, each with the dialog's first line and
+        since when it is known to have stood untouched (C8.17; CC-266)."""
+        return dict(self._idle)
+
+    def idle_since(self, session_id: str, at: float) -> None:
+        """Count the dialog of the session, if one is noted, from `at`: it was tried then (`executors.idlewait`)."""
+        if session_id in self._idle:
+            self._idle[session_id] = (self._idle[session_id][0], at)
+
+    def _note_idle(self, session_id: str, line: str | None) -> None:
+        """A look that was got shows the dialog whose first line is `line` in the session's pane, or None: the same
+        line is the same dialog, whose line does not change while it stands, and keeps its time; another is a new one."""
+        if line is None:
+            self._idle.pop(session_id, None)
+        elif self._idle.get(session_id, (None,))[0] != line:
+            self._idle[session_id] = (line, self._ctx.clock.now())
+
+    async def _look_for_idle(self, sessions: Sequence[Session]) -> None:
+        """Look, every IDLE_LOOK_S, at the pane of each of hera's Pi sessions `sessions` whose one live Pi the round
+        found (`piheld.HeldRecords.alive`), for that dialog, of which the record says nothing. A look that failed, and
+        one of a pane in a mode of tmux's own, say nothing; and in a pane with no such Pi no dialog stands."""
+        from agent_inbox.executors import native, pibox  # which import this module
+        if self._held is None or self._ctx.clock.monotonic() < self._idle_due:
+            return
+        self._idle_due = self._ctx.clock.monotonic() + IDLE_LOOK_S
+        for session in sessions:
+            try:
+                line, why = None, "no_box"
+                if self._held.alive(session.id) and session.tmux_session is not None:
+                    screen = await native.Terminal(self._ctx, session, None, quiet=True).look()
+                    line, why = native.box_on(screen, pibox.idle_line)
+                if why in (None, "no_box"):
+                    self._note_idle(session.id, line)
+            except Exception as error:  # one pane that cannot be looked at is not the others'
+                log_event("pinative.idle_failed", session=session.id, error=type(error).__name__.lower())
 
     def readings(self) -> dict[str, tuple[Reading, float]]:
         return {session_id: (reading, self._at[session_id]) for session_id, reading in self._readings.items()}
@@ -2069,7 +2118,7 @@ class PiNative:
                      self._menu_seen, self._menu_kept,
                      self._unread, self._goal_unseen, self._goal_unread, self._warden_waiting, self._warden_soon,
                      self._ask_looked, self._unopened, self._described,
-                     self._goals, self._goal_file, self._drafting, self._stepped, self._far_tail, self._far_spent,
+                     self._idle, self._goals, self._goal_file, self._drafting, self._stepped, self._far_tail, self._far_spent,
                      self._claude_goals):
             for gone in kept.keys() - named:
                 del kept[gone]
@@ -2145,6 +2194,7 @@ class PiNative:
                 self._local.pop(session.id, None)
             else:
                 self._local[session.id] = identity
+        await self._look_for_idle([session for session in listed.get(HERA, []) if session.tool == "pi"])
         self._note_unread(listed.get(HERA, []))
         await self._read_claude_goals(listed.get(HERA, []))
         if getattr(self._ctx, "question_hosts", ()) and self._ctx.clock.now() >= getattr(self, "_direct_due", 0):
@@ -2490,6 +2540,10 @@ class PiNative:
                 # Megabytes of tails: split, parsed and judged in a thread, as a local file is read in one
                 found = await asyncio.to_thread(remote_readings, result, wanted, dict(self._far), claude)
                 got = result.code == 0 and not result.timed_out and isinstance(result.data, dict)
+                for session_id in wanted if got and looked else ():  # (also of a record that is as it was)
+                    part = result.data.get(session_id)
+                    line = _strings(part.get("idle")) if isinstance(part, dict) else None
+                    self._note_idle(session_id, line[0].rstrip() if line else None)
                 if got and self._held is not None:
                     found.update({session_id: self._held.far(session_id, result.data.get(session_id),
                                                              found[session_id]) for session_id in wanted})
