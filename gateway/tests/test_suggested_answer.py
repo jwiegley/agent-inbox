@@ -612,11 +612,56 @@ def test_his_own_words_that_read_as_a_command_are_refused(tmp_path, words):
 
 def test_a_reply_whose_message_changed_before_it_went_sends_nothing(tmp_path):
     ctx, deck, item = made(tmp_path, VENDOR)
-    deck.entries.append(user("Never mind."))
+    deck.entries.append({**user("Never mind."), "timestamp": ts(LATER)})
     deck.save()
     answer(ctx, item, "1")
     assert deck.sent == [] and kept(ctx) == []
     assert get_item(ctx.db, item["id"])["reason"]["code"] == "answered_in_pane"
+
+
+def test_a_reply_pressed_while_a_mails_turn_runs_goes_once_at_its_end_and_then_the_goals_resume(tmp_path):
+    """CC-274: the request stands through a turn that began by itself."""
+    from tests.test_redelivery import turn
+    from tests.test_standing import by_itself
+    ctx, deck, item = made(tmp_path, VENDOR)
+    deck.entries.append(by_itself())
+    deck.save()
+    tick(ctx, 10)
+    assert get_item(ctx.db, item["id"])["state"] == "open"  # neither closed nor changed
+    answer(ctx, item, "1")
+    assert deck.sent == [] and receipt(ctx)["code"] == "working" and kept(ctx) == []
+    deck.entries.append(said_pi("The mail is read."))
+    deck.save()
+    tick(ctx)
+    turn(ctx, 5)
+    assert deck.sent == [VENDOR_REPLY] and receipt(ctx)["state"] == "recorded"
+    tick(ctx, 60)
+    assert deck.sent == [VENDOR_REPLY, RESUME] and get_item(ctx.db, item["id"])["state"] == "answered"
+
+
+def test_a_reply_is_recorded_though_a_mails_turn_came_between_and_not_where_he_wrote_something_else(tmp_path):
+    from tests.test_standing import by_itself
+    ctx, deck, item = made(tmp_path / "mail", VENDOR)
+    typed = deck.on_send
+    deck.on_send = lambda text: (deck.entries.extend([by_itself(), said_pi("The mail is read.")]), typed(text))
+    answer(ctx, item, "1")
+    assert receipt(ctx)["state"] == "recorded"
+    ctx, deck, item = made(tmp_path / "his", VENDOR)
+    deck.on_send = lambda text: deck.entries.append({**held.typed("Never mind."), "id": "u0000099"})
+    answer(ctx, item, "1")
+    assert receipt(ctx)["state"] == "uncertain" and deck.sent == [VENDOR_REPLY]
+
+
+def test_a_later_message_that_asks_nothing_leaves_the_chat_to_its_own_rules_beside_an_acted_poll(tmp_path):
+    from tests.test_standing import by_itself
+    ctx, deck, item = made(tmp_path, VENDOR)
+    answer(ctx, item, "2")
+    tick(ctx)
+    assert ctx.engine._acted_on(SID) is True
+    deck.entries += [by_itself(), said_pi("The mail is read.")]
+    deck.save()
+    tick(ctx, 10)
+    assert ctx.engine._acted_on(SID) is False and get_item(ctx.db, item["id"])["state"] == "answered"
 
 
 def test_a_question_that_opens_between_the_first_look_and_the_lock_sends_nothing(tmp_path, monkeypatch):
@@ -625,7 +670,7 @@ def test_a_question_that_opens_between_the_first_look_and_the_lock_sends_nothing
 
     async def opened(*args, **kwargs):  # the record as the look under the lock reads it: a box of the session's own
         if deck.entries[-1]["message"].get("stopReason") != "toolUse":
-            deck.entries += [held.typed("ask me"), assistant(ask_user())]
+            deck.entries += [{**held.typed("ask me"), "timestamp": ts(LATER)}, assistant(ask_user())]
             deck.save()
         return await read(*args, **kwargs)
     monkeypatch.setattr(suggestedsend, "read_now", opened)

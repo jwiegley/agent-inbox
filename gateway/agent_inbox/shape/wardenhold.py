@@ -60,6 +60,7 @@ SENDS = "Sends: {text}"  # an option's description: the message that a tap on it
 ONE_EACH = "pi-warden runs one call for each approval and holds the next again, which comes back as its own question."
 WHY = "Why pi-warden held it: {reasons}"
 ASKS = "**The agent asks:**"
+AGAIN = "Held again after your code: it had expired or did not count."  # (`HeldCall.again`; CC-274)
 # pi-warden's reading of a reply with no judge (its `textApproves`, 2.6.1): a reply approves where it holds a
 # word of the first list and none of the second.
 APPROVES = re.compile(r"\b(?:yes|yep|yeah|go ahead|do it|proceed|approved?|confirm(?:ed)?|ok(?:ay)?|sure|please do|"
@@ -143,8 +144,8 @@ def _fenced(text: str) -> str:
 
 def _context(asked: WardenHeld) -> str | None:
     """Why the call was held and what the agent asks, as Markdown (the module's docstring), each word cleaned;
-    for several held calls, each with what it is before its reasons."""
-    parts = []
+    for several held calls, each with what it is before its reasons; and first AGAIN, where his code was not taken."""
+    parts = [AGAIN] if any(call.again for call in asked.calls) else []
     several = len(asked.calls) != 1
     for number, call in enumerate(asked.calls, 1):
         if several:

@@ -117,7 +117,7 @@ from agent_inbox.context import Context
 from agent_inbox.executors import conductor
 from agent_inbox.lifecycle import close
 from agent_inbox.logrule import log_event
-from agent_inbox.readers import goalstate, pinative
+from agent_inbox.readers import goalstate, pinative, wardenheld
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.scanstate import HERA
 from agent_inbox.receipts import GATEWAY_DEVICE
@@ -191,6 +191,26 @@ def delivered(said: str | None, text: str) -> bool:
     stripped (Pi trims the outer spaces of a line, and pi-dynamic-workflows adds to one that names a workflow), or it
     is what a Pi session makes of it besides (`conductor.same_words`)."""
     return said is not None and (said.strip().startswith(text.strip()) or conductor.same_words(said, text, "pi"))
+
+
+def taken(lines: list, before: str | None, text: str) -> bool | None:
+    """Whether a Pi session's record, `lines` its lines in order, shows `text` as a message of the user's after the one
+    of the id `before`, the newest before the send, whatever else came between (CC-274): True where one after it begins
+    with it (`delivered`); False where another came and none does; None while none has come, and where the lines do not
+    hold `before`, so that an older one may be seen for new. How a reply and an answer to a hold are known."""
+    said, found = [], False
+    for line in lines:
+        entry = pinative._entry(line)
+        message = entry.get("message") if entry is not None and entry.get("type") == "message" else None
+        if not isinstance(message, dict) or message.get("role") != "user":
+            continue
+        if before is not None and entry.get("id") == before:
+            said, found = [], True
+        else:
+            said.append(wardenheld._text(message.get("content")))
+    if any(delivered(one, text) for one in said):
+        return True
+    return False if found and said else None
 
 
 def keep(ctx: Context, item_id: str | None, session: Session, after: str, goal: object, event: str | None,

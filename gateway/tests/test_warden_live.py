@@ -41,13 +41,13 @@ import pytest
 
 from agent_inbox.api.app import build_app
 from agent_inbox.engine import Engine
-from agent_inbox.executors import wardenbox
+from agent_inbox.executors import goalresume, wardenbox
 from agent_inbox.executors.conductor import prompts_of
 from agent_inbox.executors.wardenbox import Box
 from agent_inbox.readers import pinative
 from agent_inbox.readers.pinative import PiNative
 from agent_inbox.readers.run import RunResult, run_text
-from agent_inbox.readers.wardenheld import WardenAsked, WardenHeld, reply_to
+from agent_inbox.readers.wardenheld import WardenAsked, WardenHeld
 from agent_inbox.shape.piask import native_id
 from agent_inbox.shape.wardenhold import is_hold
 from agent_inbox.store import get_item, get_messages
@@ -547,8 +547,7 @@ def test_the_gateways_own_reader_and_executor_answer_a_real_pi_wardens_dialog_an
     pane.say(no)
     pane.wait(lambda: any("held again" in line for line in pane.screen()), "the scripted second question")
     time.sleep(1.5)
-    record = [json.loads(line) for line in pane.lines()]
-    assert reply_to(record, first) == no
+    assert goalresume.taken(pane.lines(), None, no) is True
     runs.append(told(gateway, pane, "steer-decline", "steer mode: the hold as the gateway's reader and shaper give "
                      "it, and Decline's message typed at the prompt; the scripted agent retries the call",
                      [f"typed: {ASK}", f"typed: {no}"], reading, item, [], unseen(caplog), sent=no))
@@ -559,7 +558,7 @@ def test_the_gateways_own_reader_and_executor_answer_a_real_pi_wardens_dialog_an
     pane.say(yes)
     pane.wait(lambda: any("Done: the untracked" in line for line in pane.screen()), "the scripted close")
     time.sleep(1.5)
-    assert reply_to([json.loads(line) for line in pane.lines()], reading.asked.call_id) == yes
+    assert goalresume.taken(pane.lines(), None, yes) is True
     runs.append(told(gateway, pane, "steer-approve", "steer mode: Approve's message typed at the prompt; the "
                      "scripted agent retries the call", [f"typed: {yes}"], reading, item, [], unseen(caplog), sent=yes))
     assert runs[-1]["victim_there"] is False and runs[-1]["results"][-1][:2] == [False, True]

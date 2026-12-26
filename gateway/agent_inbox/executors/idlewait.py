@@ -98,7 +98,9 @@ def _quiet(reading: pinative.Reading, lines: list, line: str, first: float, now:
             continue
         at = zoned_seconds(entry.get("timestamp"))
         if entry["type"] == "message":
-            return reading.rests or (at is not None and at <= first - idle)
+            last = pinative._Last()  # as the session stood before such words, which began no turn in all that time
+            last.note(entry)
+            return reading.rests or last.rests or (at is not None and at <= first - idle)
         if at is None or now - at < STANDS_S:
             return False
     return reading.rests

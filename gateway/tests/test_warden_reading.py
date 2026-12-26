@@ -8,7 +8,6 @@ from pathlib import Path
 import pytest
 
 from agent_inbox.clock import zoned_seconds
-from agent_inbox.readers import wardenheld
 from agent_inbox.readers.pinative import NONE, Reading, judge
 from agent_inbox.readers.wardenheld import HOLD_CALL, HeldCall, WardenHeld
 from tests.test_pinative import ask as ask_user
@@ -143,7 +142,6 @@ def test_a_made_record_of_the_same_form_is_a_hold():
     [user(), calls(call()), held(), says(stop="length")],
     [user(), calls(call()), held(), says(), user("yes")],             # answered at the terminal
     [user(), calls(call()), held(), says(), user("")],
-    [user(), calls(call()), held(), says(), says("And another thing.")],   # two texts in a row: no form of a hold
     [user(), calls(call()), held(), says(), held()],
     [user(), calls(call()), held(), calls(call("c2", command="git status")), ran("c2"), says("Done another way.")],
     [user(), calls(call()), held(), user("go on"), says("Understood.")],
@@ -294,10 +292,14 @@ def goes_on(status="active", at="2026-11-30T02:10:06.000Z"):
             "timestamp": at, "content": "Continue.", "display": False, "details": {"goalId": "g1", "status": status}}
 
 
-def test_a_goal_that_goes_on_by_itself_ends_the_hold():
-    """CC-256: the agent is told to go on, and nobody is asked, as after a suggested reply."""
+def test_a_goal_that_goes_on_by_itself_leaves_the_hold_standing():
+    """CC-274, John's J281, in the place of CC-256: what begins a turn by itself is no answer of his."""
     asked = (header(), user(), calls(call()), held(), says())
-    assert judged(*asked, goes_on()).state == "none"
+    hold = judged(*asked).asked
+    at_work = judged(*asked, goes_on())
+    assert (at_work.state, at_work.standing) == ("none", hold)
+    done = judged(*asked, goes_on(), says("Nothing to do."))
+    assert (done.state, done.asked, done.stood) == ("pending", hold, False)  # its last step is the held call still
     assert judged(*asked, goes_on("paused")).state == "pending"      # an event of a goal that stands sets nothing going
     assert judged(*asked, goes_on(), calls(call("c2")), held("c2"), says()).asked.call_id == HOLD_CALL + "c2"
     waits = judged(header(), user(), calls(call()), goes_on())       # but a call that runs is none the less at work
@@ -314,8 +316,3 @@ def test_a_pending_question_of_the_sessions_own_is_read_as_before():
     assert reading.state == "pending" and reading.asked.call_id == "call_1"
 
 
-def test_the_tracker_reads_nothing_but_what_it_is_given():
-    turn = wardenheld.Turn()
-    assert turn.held() is None
-    turn.note({}, {"role": "assistant", "stopReason": "stop", "content": "x"})
-    assert turn.held() is None

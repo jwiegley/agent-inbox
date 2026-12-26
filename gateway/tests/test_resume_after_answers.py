@@ -137,6 +137,19 @@ def test_an_answer_is_followed_by_one_goal_resume_ten_seconds_after_its_turns_la
     assert deck.sent == [RESUME] and get_item(ctx.db, item["id"])["reason"] == done["reason"]  # success says nothing
 
 
+def test_a_mails_turn_after_the_answers_own_holds_goal_resume_back_till_it_ends(tmp_path):
+    """CC-274: between a notice and the agent's first words the session is not at rest."""
+    from tests.test_standing import by_itself
+    ctx, deck, _ = asked(tmp_path, [header(), paused(), user("Go on."), CALL])
+    answer(ctx, get_item(ctx.db, native_id(SID, "call_1")), "2")
+    deck.goes_on(at(ctx, said_pi("Postgres it is.")), at(ctx, by_itself(), 1))
+    tick(ctx, 60)
+    assert deck.sent == [] and len(kept(ctx)) == 1
+    deck.goes_on(at(ctx, said_pi("The mail is read.")))
+    tick(ctx, 10)
+    assert deck.sent == [RESUME]
+
+
 def test_auto_approves_answer_is_followed_as_his_is(tmp_path):
     yes = [{"title": "Approve"}, {"title": "Decline"}]
     ctx, deck, item = asked(tmp_path, [*ASKED[:-1], assistant(ask_user("call_1", question=QUESTION, options=yes))],

@@ -13,8 +13,9 @@ import pytest
 
 from agent_inbox.cli import main
 from agent_inbox.devfleet import fake_cli, fleet, wardenfleet, wardenpanes
+from agent_inbox.executors import goalresume
 from agent_inbox.launch import development_env
-from agent_inbox.readers.wardenheld import CONFIRM_CALL, WardenAsked, reply_to
+from agent_inbox.readers.wardenheld import CONFIRM_CALL, WardenAsked
 from agent_inbox.shape.piask import native_id
 from agent_inbox.shape.wardendialog import is_dialog
 from agent_inbox.shape.wardenhold import is_hold
@@ -154,5 +155,5 @@ def test_the_stand_in_types_a_holds_answer_into_the_pane_of_the_second_server(fl
     status, _ = answer(ctx, item, "1")
     assert status == 202 and (receipt(ctx)["state"], receipt(ctx)["code"]) == ("recorded", None), receipt(ctx)
     sent = item["options"][0]["description"].removeprefix("Sends: ")
-    assert reply_to(entries(cfg), asked.call_id) == sent
+    assert goalresume.taken([json.dumps(one) for one in entries(cfg)], None, sent) is True
     assert entries(cfg)[-1]["message"]["content"][0]["text"] == wardenpanes.RAN_REPLY

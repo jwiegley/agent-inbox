@@ -15,13 +15,13 @@ import pytest
 
 from agent_inbox.cli import main
 from agent_inbox.devfleet import fleet, wardenfleet, wardenpanes
-from agent_inbox.executors import conductor, native, nativewarden, wardenbox
+from agent_inbox.executors import conductor, goalresume, native, nativewarden, wardenbox
 from agent_inbox.executors.wardenbox import Box
 from agent_inbox.launch import development_env
 from agent_inbox.readers import pinative
 from agent_inbox.readers.catalog import parse_session
 from agent_inbox.readers.pinative import PiNative, judge
-from agent_inbox.readers.wardenheld import CONFIRM_CALL, WardenAsked, WardenHeld, reply_to
+from agent_inbox.readers.wardenheld import CONFIRM_CALL, WardenAsked, WardenHeld
 from agent_inbox.shape import wardenhold
 from agent_inbox.shape.piask import native_id
 from agent_inbox.shape.wardendialog import is_dialog
@@ -208,7 +208,7 @@ def test_a_hold_with_no_dialog_is_read_from_the_record_alone_and_answered_by_wha
                    env={**os.environ, **development_env(cfg)}, check=True, timeout=10)
     keys(cfg, "Enter")
     until_sync(lambda: reading(cfg).state == "none")
-    assert reply_to(entries(cfg), read.asked.call_id) == no
+    assert goalresume.taken([json.dumps(one) for one in entries(cfg)], None, no) is True
     assert entries(cfg)[-1]["message"]["content"][0]["text"] == wardenpanes.LEFT_REPLY and len(results(cfg)) == 1
     with pytest.raises(fleet.FleetError, match="takes no --two"):
         wardenfleet.hold(cfg, steer=True, two=True)
@@ -362,7 +362,7 @@ def test_the_development_gateway_answers_a_hold_by_one_message_that_agent_decks_
     status, _ = answer(ctx, item, choice)
     assert status == 202 and (receipt(ctx)["state"], receipt(ctx)["code"]) == ("recorded", None), receipt(ctx)
     sent = item["options"][int(choice) - 1]["description"].removeprefix("Sends: ")
-    assert reply_to(entries(cfg), asked.call_id) == sent
+    assert goalresume.taken([json.dumps(one) for one in entries(cfg)], None, sent) is True
     assert entries(cfg)[-1]["message"]["content"][0]["text"] == said
     assert (len(results(cfg)) == 2 and results(cfg)[-1][0] is False) is ran
     assert get_item(ctx.db, item["id"])["state"] == "answered"

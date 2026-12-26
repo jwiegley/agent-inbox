@@ -7,7 +7,7 @@ import pytest
 
 from agent_inbox import suggested
 from agent_inbox.clock import zoned_seconds
-from agent_inbox.executors import suggestedsend
+from agent_inbox.executors import goalresume, suggestedsend
 from agent_inbox.readers import claudenative, codexnative
 from agent_inbox.suggested import LINE, REPLY_CALL, REPLY_MOST, RESUME, TAIL, Suggested, replies
 from tests import codexrecords
@@ -259,9 +259,12 @@ def goal_event(status="active"):
             "details": {"goalId": "g1", "status": status}}
 
 
-def test_a_pi_goal_that_goes_on_by_itself_after_the_message_asks_nobody():
+def test_a_pi_goal_that_goes_on_by_itself_after_the_message_leaves_the_request_standing():
+    """CC-274, John's J281; but one for the goal's going on is done with that."""
     asking = said_pi(VENDOR_HASH)
-    assert pi.judged(pi.header(), asking, goal_event()).state == "none"
+    at_work = pi.judged(pi.header(), asking, goal_event())
+    assert at_work.state == "none" and at_work.standing.replies == (VENDOR_REPLY,)
+    assert pi.judged(pi.header(), said_pi("Please reply `/goal-resume`."), goal_event()).standing is None
     assert pi.judged(pi.header(), goal_event(), pi.user("Go on."), asking).state == "pending"  # one before it
     assert pi.judged(pi.header(), asking, goal_event("paused")).state == "pending"
 
@@ -285,7 +288,7 @@ def test_a_request_beside_the_goals_own_call_that_ended_the_turn_is_read(status)
     assert reading.asked == Suggested(REPLY_CALL + asking["id"], zoned_seconds(pi.AT), VENDOR_HASH, (VENDOR_REPLY,),
                                       "pi")
     lines = pi.lines(pi.header(), asking, result, pi.user(VENDOR_REPLY))
-    assert suggestedsend.followed(lines, "pi", asking["id"]) == VENDOR_REPLY  # its call's result is none of his
+    assert goalresume.taken(lines, None, VENDOR_REPLY) is True  # its call's result is none of his
 
 
 def test_the_system_prompt_that_pi_writes_again_before_the_reply_is_no_message_that_followed():
@@ -293,11 +296,10 @@ def test_the_system_prompt_that_pi_writes_again_before_the_reply_is_no_message_t
     # prompt has changed since the last request: in 211 of the turns that began by a message, in a week of hera's records
     asking = said_pi(VENDOR_HASH)
     again = pi.entry({"role": "system", "sections": [{"id": "s1", "text": "The date."}], "timestamp": 1796419011940})
-    lines = pi.lines(pi.header(), asking, again, pi.user(VENDOR_REPLY))
-    assert suggestedsend.followed(lines, "pi", asking["id"]) == VENDOR_REPLY
-    assert suggestedsend.followed(lines[:3], "pi", asking["id"]) is None  # the reply may still come
-    own = pi.lines(pi.header(), asking, again, said_pi("I go on."), pi.user(VENDOR_REPLY))
-    assert suggestedsend.followed(own, "pi", asking["id"]) == ""  # the agent went on by itself
+    before, reply = {**pi.user("Go on."), "id": "u0000001"}, pi.user(VENDOR_REPLY)
+    lines = pi.lines(pi.header(), before, asking, again, reply)
+    assert goalresume.taken(lines, "u0000001", VENDOR_REPLY) is True
+    assert goalresume.taken(lines[:4], "u0000001", VENDOR_REPLY) is None  # the reply may still come
 
 
 def test_a_goal_call_that_left_the_goal_active_or_had_another_beside_it_ends_no_turn():

@@ -65,8 +65,8 @@ that the answer's own key has since left (`_review_forms`, `_form_waits`). The r
 the one form that the screen then calls for.
 
 **What withdraws it** (rule 13). A reading that shows the item's call pending no more, `none`, or `pending` with
-another call, closes it `Answered at the terminal`: the call's result is in the file, an answer or a cancel, or the
-session has gone on. A reading of `unknown`, and none, close nothing. An item that left so comes back when a later
+another call, and the item's no request that stands still (`Reading.standing`; CC-274), closes it
+`Answered at the terminal`: the call's result is in the file, an answer or a cancel, or the session has gone on. A reading of `unknown`, and none, close nothing. An item that left so comes back when a later
 read shows the same call pending again, which only a read that was wrong can be followed by (`_BACK_FROM`). A
 session that is gone takes its item by rule 9,
 and gives it back while the call still stands (`Withdrawal._held_open`, which reads `held` here). Rules 10 to 12
@@ -512,9 +512,9 @@ class NativeAsks:
         """Whether this tick's reading of the session shows a message whose poll he acted on, or is not to see yet
         (`_suggestion`, ACTED and LATER):
         its chat stays out of the stream while that message is the session's newest
-        (`currency.Currency._under_question`)."""
+        (`currency.Currency._under_question`), and not where a later one of the agent's says something else."""
         reading, _ = self._native.get(session_id, (None, 0.0))
-        return reading is not None and reading.state == "pending" \
+        return reading is not None and reading.state == "pending" and not reading.stood \
             and self._suggestion(session_id, reading) in (ACTED, LATER)
 
     def _review_forms(self, session_id: str, item: dict) -> list[dict]:
@@ -557,8 +557,8 @@ class NativeAsks:
         session's chat holds the same question whatever brought its newest message there
         (`currency.Currency._under_question`)."""
         reading, _ = self._native.get(session_id, (None, 0.0))
-        if reading is None or reading.state != "pending":
-            return False
+        if reading is None or reading.state != "pending" or reading.stood:
+            return False  # (nor where the session's newest words are not the question's; CC-274)
         return (isinstance(reading.asked, WardenHeld)
                 or self._suggestion(session_id, reading) in (ACTED, LATER, STANDS))
 
@@ -767,8 +767,9 @@ class NativeAsks:
         """Rule 13: each call's item that is `open` in the stream, or whose answer is kept for another try or
         was not delivered (`delivering`, `undelivered`; C8.21), closed `Answered at the terminal`, with the pane as
         its winner, once this tick's reading of its session shows its call pending no more, or `Session moved on`, with
-        none, for a call that pi-warden held where the record shows that nobody answered; closed `superseded`
-        while its call is pending and a router card is the row of its session's box (`_card_is_row`); and closed
+        none, for what is answered by a message of the user's where the record shows that nobody answered; closed
+        `superseded` while its call is pending and a router card is the row of its session's box (`_card_is_row`), or
+        another box of the session's own stands before the request that it is (`Reading.standing`); and closed
         `Session ended`, whatever
         the reading, once its session was seen halted (`_note_halted`). A reading of `unknown`, and none, say
         nothing else. Each item is judged in a guard of its own."""
@@ -791,7 +792,13 @@ class NativeAsks:
                 if reading is None or reading.state == "unknown":
                     continue
                 if reading.state != "pending" or native_id(session_id, reading.asked.call_id) != item["id"]:
-                    if is_hold(item) and reading.went_on_from(parse_ts(item["since"])):  # nobody answered it (CC-256)
+                    if reading.standing is not None \
+                            and native_id(session_id, reading.standing.call_id) == item["id"]:
+                        if reading.state == "pending":  # a box of the session's own stands before it
+                            self._close(item, "resolved_elsewhere", "superseded", snap.now, None)
+                        continue  # a turn that began by itself runs, and answers nothing (CC-274)
+                    if (is_hold(item) or is_suggested(item)) and reading.went_on_from(parse_ts(item["since"])):
+                        # nobody answered it (CC-256)
                         self._close(item, "resolved_elsewhere", "moved_on", snap.now, None)
                         continue
                     self._close(item, "resolved_elsewhere", "answered_in_pane", snap.now,

@@ -56,13 +56,14 @@ def test_he_goes_on_at_the_terminal_before_a_look_sees_the_rest_and_the_flag_goe
     assert T + g <= max(one for one in froms if one is not None) < T + g + 60     # from his line's own time
 
 
-def test_a_goal_that_goes_on_by_itself_clears_the_flag_by_its_next_turn(tmp_path):
+@pytest.mark.parametrize("kind", [goalstate.EVENT, "agent-mail"])  # and a mail's notice begins one too (CC-274)
+def test_a_goal_that_goes_on_by_itself_clears_the_flag_by_its_next_turn(tmp_path, kind):
     # pi-goal-x: each turn ends and its continuation event begins the next in the same second
     rec, t = [(-50, P.user())], -50
     for n in range(20):
         t += 100
         rec += [(t - 40, P.assistant()), (t, P.assistant(stop="stop")),
-                (t + .3, {"type": "custom_message", "id": f"e{n}", "parentId": None, "customType": goalstate.EVENT,
+                (t + .3, {"type": "custom_message", "id": f"e{n}", "parentId": None, "customType": kind,
                           "content": "go on", "display": False})]
     rec.append((t + 50, P.assistant(P.ask("q"))))
     ctx, q, froms = play(tmp_path, "pi", [(x, at(e, T + x)) for x, e in rec], [(-50, t + 50)], 0, t + 52, t + 100)
