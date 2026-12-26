@@ -671,6 +671,9 @@ test("aRowHeraTakesOverHisTapLeavesWhenHeScrollsTheList", async ({ fresh }, info
 // on the question he reads.
 test("aQuestionThatChangesLeavesItsRowAsItWasAndItsNewFormAtTheEnd", async ({ fresh }) => {
   test.setTimeout(240_000);
+  // No question of dev-positron's stands: its row loses its text as the page is hidden, which brings the change (the case below is of that).
+  later("dev-positron", "Never mind.", { unposted: true });
+  scan();
   const { page } = await pairIn(fresh, uniqueName("still"));
   await openStream(page);
   const asked = await aPollThatChanges(page);
@@ -925,6 +928,8 @@ test("aRowOfWhatWasAtTheListsEndLeavesByItselfAndNothingUnderAPointerMoves", asy
 test("aTailTakenAtTheFootDoesNotMoveTheRestingControl", async ({ fresh }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a finger does not rest on a control between touches");
   test.setTimeout(240_000);
+  // dev-permission's row would stand between dev-menu's and the tail.
+  await answerDialogInThePane();
   openForm("dev-menu");
   const { page } = await pairIn(fresh, uniqueName("still-foot"));
   // Leave room above the trailing poll for the preceding control, including in the full file's longer fleet.
