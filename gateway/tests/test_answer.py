@@ -14,15 +14,12 @@ from agent_inbox.engine import Engine
 from agent_inbox.shape.cards import join_claude, shape_card
 from agent_inbox.shape.steward import shape_steward_question
 from tests.fakes import FakeSources
-from tests.helpers import cards_have_an_owner  # noqa: F401  (this file's card has an owner of the test's)
-from tests.helpers import run, client_for, signed, make_ctx, enrol, fake_runner, real_launcher, router_row, kept_as
+from tests.helpers import ARES, ASKED, run, client_for, signed, make_ctx, enrol, fake_runner, poll, real_launcher, router_row, kept_as
+from tests.test_conductor_route import IDENTITY, answering
 
 FIX = Path(__file__).parent / "fixtures"
-pytestmark = pytest.mark.usefixtures("cards_have_an_owner")
 NOW = 1794090010
 D1 = "3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a"
-RECORDED = {"router": {"handled": True, "status": "recorded", "reason": None, "row_status": "recorded",
-                       "winner": None, "replayed": False, "enter_sent": True, "response": ""}}
 
 def setup(tmp_path, **changes):
     ctx = make_ctx(tmp_path, with_fixture_fleet=True)
@@ -30,8 +27,15 @@ def setup(tmp_path, **changes):
     item.update(seq=0, rev=0, display_digest="", tag="", **changes)
     put_item(ctx.db, item, float(NOW), ctx.tag_key)
     ctx.calls = []
-    ctx.run = fake_runner(RECORDED, ctx.calls)
+    ctx.run = fake_runner({}, ctx.calls)
     return ctx, enrol(ctx), enrol(ctx, sig=4)
+
+def setup_asked(tmp_path, **changes):
+    """`setup` with D1's question as its session's own declaration (`helpers.poll`), which the gateway's own executor
+    answers, agent-deck's calls answered and kept in `ctx.calls`; and that item."""
+    ctx, d, ipad = setup(tmp_path)
+    ctx.run = answering(ctx.calls, identity={**IDENTITY, "session": ARES})
+    return ctx, d, ipad, poll(ctx, ASKED, **changes)
 
 def body(**kw):
     b = {"answer_id": "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", "choice": "1", "condition": None, "display_digest": D1,
@@ -41,23 +45,27 @@ def body(**kw):
 def post(c, d, scalar=1, **kw):
     return signed(c, "POST", "/v1/items/qna:2b3b5c56de32/answer", body=body(**kw), keyid=d + ".sig", scalar=scalar, created=NOW)
 
+def post_asked(c, d, item, scalar=1, **kw):
+    return post_to(c, d, item["id"], scalar=scalar, **{"display_digest": item["display_digest"], **kw})
+
 def routed(ctx):
-    return [c for c in ctx.calls if c[0][-1] == "router"]
+    """The lines that agent-deck was given to type."""
+    return [stdin for argv, stdin in ctx.calls if "send" in argv]
 
 def test_accept_hold_then_owner(tmp_path):
-    ctx, d, _ = setup(tmp_path)
+    ctx, d, _, item = setup_asked(tmp_path)
     async def go():
         async with client_for(build_app(ctx)) as c:
-            r = await post(c, d)
+            r = await post_asked(c, d, item)
             got = await r.json()
             assert (r.status, got["op"], got["replayed"], got["receipt"]["state"]) == (202, "answer", False, "held")
-            assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "held"
-            again = await (await post(c, d)).json()
+            assert stored(ctx, ASKED)["state"] == "held"
+            again = await (await post_asked(c, d, item)).json()
             assert again["replayed"] is True and again["hold_id"] == got["hold_id"]
-            r = await post(c, d, choice="2")
+            r = await post_asked(c, d, item, choice="2")
             assert (r.status, (await r.json())["error"]["code"]) == (422, "idempotency_mismatch")
             await ctx.holds.tick(NOW + 4)
-            assert len(routed(ctx)) == 1 and get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "answered"
+            assert routed(ctx) == ["File (2) only"] and stored(ctx, ASKED)["state"] == "answered"
     run(go())
 
 @pytest.mark.parametrize("kw,status,code", [
@@ -139,17 +147,17 @@ def test_hold_dropped_when_router_row_leaves_pending(tmp_path):
     run(go())
 
 def test_second_device_inside_hold_gets_409_with_winner(tmp_path):
-    ctx, d, ipad = setup(tmp_path)
+    ctx, d, ipad, item = setup_asked(tmp_path)
     async def go():
         async with client_for(build_app(ctx)) as c:
-            assert (await post(c, d)).status == 202
-            r = await post(c, ipad, scalar=4, answer_id="1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", choice="2")
+            assert (await post_asked(c, d, item)).status == 202
+            r = await post_asked(c, ipad, item, scalar=4, answer_id="1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", choice="2")
             got = await r.json()
             assert (r.status, got["error"]["code"], got["winner"]["by"], got["winner"]["device_id"]) == (409, "already_answered", "app", d)
             assert got["error"]["reason"] == "Already answered on iPhone: 1."
             assert set(got["winner"]) == {"by", "device_id", "via", "choice", "at"} and got["winner"]["at"] == "2026-11-07T22:20:05.123Z"
             await ctx.holds.tick(NOW + 4)
-            assert len(routed(ctx)) == 1
+            assert routed(ctx) == ["File (2) only"]
     run(go())
 
 @pytest.mark.parametrize("host", ["clio", "hera"])
@@ -220,7 +228,6 @@ from agent_inbox.api import writes
 from agent_inbox.api.writes import binding_sha256
 from agent_inbox.clock import ts
 from agent_inbox.lifecycle import close, mark_read
-from agent_inbox.readers.run import RunResult
 
 ITEM = "qna:2b3b5c56de32"
 ANSWER_ID = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"
@@ -388,51 +395,52 @@ def test_an_answer_id_is_bound_for_its_own_device_only(tmp_path):
 # The applier.
 
 def test_the_item_is_sending_with_its_receipt_before_its_owner_is_called_and_answered_after(tmp_path):
-    ctx, d, _ = setup(tmp_path)
+    ctx, d, _, item = setup_asked(tmp_path)
     seen = []
-    async def runner(argv, *, stdin=None, timeout, env=None):
-        item, (row,) = stored(ctx), answers(ctx)
-        seen.append((item["state"], item["answer"]["receipt"]["text"], item["answer"]["hold_id"], row["state"],
-                     json.loads(stdin)))
-        return RunResult(0, RECORDED["router"], 1, "0" * 64, False)
+    typed = ctx.run
+    async def runner(argv, *, stdin=None, **kw):
+        if "send" in argv:
+            held, (row,) = stored(ctx, ASKED), answers(ctx)
+            seen.append((held["state"], held["answer"]["receipt"]["text"], held["answer"]["hold_id"], row["state"],
+                         stdin))
+        return await typed(argv, stdin=stdin, **kw)
     ctx.run = runner
     async def go():
         async with client_for(build_app(ctx)) as c:
-            assert (await post(c, d)).status == 202
+            assert (await post_asked(c, d, item)).status == 202
             await ctx.holds.tick(NOW + 4)
     run(go())
-    ((state, text, hold_id, row_state, payload),) = seen
-    assert (state, text, hold_id, row_state) == ("sending", "Sending 1", None, "sending")
-    assert (payload["message"], payload["expected_label"]) == (f"app:{d}:screen:{ANSWER_ID}", "File (2) only")
-    assert payload["signature"]["keyid"] == d + ".sig" and payload["signature"]["signature"].startswith("inbox=:")
-    item = stored(ctx)
+    assert seen == [("sending", "Sending 1", None, "sending", "File (2) only")]
+    item = stored(ctx, ASKED)
     assert (item["state"], item["reason"]["text"], item["answer"]["receipt"]["text"]) == (
         "answered", "Answered 1 · 5 s", "✓ Recorded")
     assert json.loads(answers(ctx)[0]["receipt"])["state"] == "recorded"
 
 def test_an_answer_from_the_outbox_is_sending_with_the_time_it_was_given(tmp_path):
-    ctx, d, _ = setup(tmp_path)
+    ctx, d, _, item = setup_asked(tmp_path)
     texts = []
-    async def runner(argv, *, stdin=None, timeout, env=None):
-        texts.append(stored(ctx)["answer"]["receipt"]["text"])
-        return RunResult(0, RECORDED["router"], 1, "0" * 64, False)
+    typed = ctx.run
+    async def runner(argv, **kw):
+        if "send" in argv:
+            texts.append(stored(ctx, ASKED)["answer"]["receipt"]["text"])
+        return await typed(argv, **kw)
     ctx.run = runner
     async def go():
         async with client_for(build_app(ctx)) as c:
-            assert (await post(c, d, outbox=True)).status == 202
+            assert (await post_asked(c, d, item, outbox=True)).status == 202
             await ctx.holds.tick(NOW + 4)
     run(go())
     assert texts == ["Sending 1, given 14:20 offline"]  # 22:20:05Z in hera's zone
 
 def test_a_hold_of_0_is_carried_without_waiting_for_the_loop(tmp_path):
-    ctx, d, _ = setup(tmp_path)
+    ctx, d, _, item = setup_asked(tmp_path)
     async def go():
         async with client_for(build_app(ctx)) as c:
-            got = await (await post(c, d, hold_ms=0)).json()
+            got = await (await post_asked(c, d, item, hold_ms=0)).json()
             assert (got["due_at"], got["receipt"]["state"]) == (ts(NOW), "held")
-            await until(lambda: stored(ctx)["state"] == "answered")
+            await until(lambda: stored(ctx, ASKED)["state"] == "answered")
     run(go())
-    assert len(routed(ctx)) == 1
+    assert routed(ctx) == ["File (2) only"]
 
 def test_an_item_that_left_its_hold_before_it_fell_due_is_sent_nothing(tmp_path):
     ctx, d, _ = setup(tmp_path)
@@ -771,16 +779,16 @@ def test_a_condition_too_long_is_refused_naming_its_limit_of_300(tmp_path):
 # U+2029 splits is on more than one line.
 
 def test_an_answer_whose_target_is_paused_when_its_hold_falls_due_is_sent_nothing_with_the_paused_line(tmp_path):
-    ctx, d, _ = setup(tmp_path)
+    ctx, d, _, item = setup_asked(tmp_path)
     async def go():
         async with client_for(build_app(ctx)) as c:
-            assert (await post(c, d)).status == 202
-            for _ in range(3):  # the router refuses three other answers to the session meanwhile (§13.9)
+            assert (await post_asked(c, d, item)).status == 202
+            for _ in range(3):  # three other answers to the session are refused meanwhile (§13.9)
                 ctx.switches.note_refusal("0a1b2c3d-1794000000", NOW)
             await ctx.holds.tick(NOW + 4)
     run(go())
     # Sent nothing, and kept as his answer until the pause ends (C8.21; J90): never back to be answered again
-    item = stored(ctx)
+    item = stored(ctx, ASKED)
     kept = json.loads(answers(ctx)[0]["receipt"])
     assert routed(ctx) == [] and item["answer"]["receipt"] == kept
     assert (item["state"], item["stream"], item["reason"]) == kept_as(kept, "target_paused")

@@ -14,9 +14,8 @@ secret and on the address by the fake's two files: `ha-secret` holds the test se
 and the notifier posts to the path of the address in `ha-webhook-url`.
 
 Each test asserts what stands on the phone, read from the fake's record (`fakeha.standing`), and what the store
-holds. Time is the context's clock; the card's owner is the tests' stand-in (`helpers.card_owner`) and the direct
-route's agent-deck `answering`'s, so nothing is typed anywhere. A test here that fails names a defect in the module that
-owns the code it runs."""
+holds. Time is the context's clock; the agent-deck that an answer or a reply is typed by is `answering`'s, so nothing is
+typed anywhere. A test here that fails names a defect in the module that owns the code it runs."""
 import functools
 import json
 import tomllib
@@ -40,11 +39,10 @@ from agent_inbox.notify.webhook import NotAccepted
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.store import get_item, notification, put_item, txn
 from agent_inbox.vocab import ANSWER_IN_PANE
-from tests.helpers import cards_have_an_owner  # noqa: F401  (this file's card has an owner of the test's)
-from tests.helpers import (ARES, CTX_NOW, NIX, blocking_chat, client_for, fake_runner, ha_ctx, poll, router_row, run,
+from tests.helpers import (ARES, ASKED, CTX_NOW, NIX, blocking_chat, client_for, ha_ctx, poll, router_row, run,
                            until)
 from tests.test_conductor_route import IDENTITY, answering
-from tests.test_ha_dispatch import DISCORD, RECORDED, RISKY, YES_NO, rewritten
+from tests.test_ha_dispatch import DISCORD, RISKY, YES_NO, launcher, rewritten
 from tests.test_ha_intake import ha_answers
 from tests.test_steward_answers import sends
 
@@ -54,7 +52,6 @@ RATE_LIMIT = "Rate limit exceeded sending notification to Dev iPhone"  # the com
 REPLY = "Take the second."  # what John types under a card's Reply button
 REFUSED = "Not sent: hera refused the answer"  # the answer automation's own line for a refusal before H5 (C7.3)
 UNKNOWN = "0" * 16  # a tag of C0.5's form that no item has
-pytestmark = pytest.mark.usefixtures("cards_have_an_owner")
 
 
 @dataclass
@@ -160,14 +157,6 @@ def answers_rows(ctx: Context) -> list[tuple[str, str, str]]:
     return [tuple(row) for row in ctx.db.execute("SELECT device_id, op, state FROM answers ORDER BY rowid")]
 
 
-def launcher(ctx: Context) -> list:
-    """Make the context's runner `fake_runner`, answering the card's owner (`helpers.card_owner`) `recorded`: the list
-    of its calls, each `(argv, stdin)`."""
-    launched: list = []
-    ctx.run = fake_runner({"router": RECORDED}, launched)
-    return launched
-
-
 async def accepted(ctx: Context, tapped, timeout: float = 60) -> str:
     """`tapped`, what a tap returned, as an accepted one: 202, `status` `accepted`, `notified` false and no line of
     the automation's. Its `answer_id`, once the task that the acceptance made has ended, waited for `timeout`
@@ -182,7 +171,7 @@ async def accepted(ctx: Context, tapped, timeout: float = 60) -> str:
 def test_a_routine_answer_end_to_end(tmp_path):
     ctx, _ = ha_ctx(tmp_path)
     launched = launcher(ctx)
-    item = poll(ctx)
+    item = poll(ctx, ASKED)
     tag = item["tag"]
 
     async def go():
@@ -201,8 +190,7 @@ def test_a_routine_answer_end_to_end(tmp_path):
             assert ctx.notifier.health(ctx.clock.now())["sent_today"] == 1  # the one body counts against the day's 500
             return answer_id
     answer_id = run(go())
-    (call,) = launched                                                      # its owner, called once,
-    assert json.loads(call[1])["message"] == f"app:ha:iphone:{answer_id}"     # with the notification's own reply
+    assert launched == ["File (2) only"]                                    # typed once
     done = get_item(ctx.db, item["id"])
     assert (done["state"], done["stream"], done["reason"]["text"]) == ("answered", None, "Answered 1 from the iPhone")
     assert (done["answer"]["answer_id"], done["answer"]["by"], done["answer"]["device_id"], done["answer"]["via"],
@@ -220,7 +208,7 @@ def test_a_routine_answer_from_the_watch_end_to_end(tmp_path):
     # fake prints for gateway.toml (`toml_lines`), the package's `source_device_id` and the intake's `via`.
     ctx, _ = ha_ctx(tmp_path, watch_id="")                                  # no Watch is told apart,
     launched = launcher(ctx)
-    item = poll(ctx)
+    item = poll(ctx, ASKED)
     tag = item["tag"]
 
     async def go():
@@ -237,10 +225,9 @@ def test_a_routine_answer_from_the_watch_end_to_end(tmp_path):
             assert j.posted == [fakeha.ANSWER_PATH] and j.reports == []
             return answer_id
     answer_id = run(go())
-    (call,) = launched
-    assert json.loads(call[1])["message"] == f"app:ha:watch:{answer_id}"    # the reply names the Watch,
+    assert launched == ["File (2) only"]
     done = get_item(ctx.db, item["id"])
-    assert (done["state"], done["reason"]["text"]) == ("answered", "Answered 1 from the Watch")   # as the reason does
+    assert (done["state"], done["reason"]["text"]) == ("answered", "Answered 1 from the Watch")   # the reason names the Watch,
     assert (done["answer"]["answer_id"], done["answer"]["by"], done["answer"]["via"]) == (answer_id, "ha", "watch")
     assert [(record["verdict"], record["answer_id"], record["via"]) for record in ha_answers(ctx)] == [
         ("accepted", answer_id, "watch")]                                   # and the audit's `via`
@@ -250,7 +237,7 @@ def test_a_routine_answer_from_the_watch_end_to_end(tmp_path):
 def test_a_risky_answers_two_steps_and_its_auth(tmp_path):
     ctx, _ = ha_ctx(tmp_path)
     launched = launcher(ctx)
-    item = poll(ctx, risk=RISKY, **YES_NO)
+    item = poll(ctx, ASKED, risk=RISKY, **YES_NO)
     tag = item["tag"]
 
     async def go():
@@ -275,9 +262,7 @@ def test_a_risky_answers_two_steps_and_its_auth(tmp_path):
             assert j.posted == [fakeha.ANSWER_PATH] and j.reports == []
             return answer_id
     answer_id = run(go())
-    (call,) = launched                                                      # its owner called once
-    sent = json.loads(call[1])
-    assert (sent["text"], sent["expected_label"], sent["message"]) == ("1", "Yes", f"app:ha:iphone:{answer_id}")
+    assert launched == ["Yes"]                                              # typed once
     done = get_item(ctx.db, item["id"])
     assert (done["state"], done["reason"]["text"]) == ("answered", "Answered 1 from the iPhone")
     assert answers_rows(ctx) == [("ha", "answer", "recorded")]
@@ -471,7 +456,7 @@ REFUSED_WORDS = {"secret": "secret", "host": "host", "user": "user", "no_user": 
 def test_each_refusal_end_to_end(tmp_path, how, status, code, line):
     ctx, _ = ha_ctx(tmp_path)
     launched = launcher(ctx)
-    item = poll(ctx, **({"risk": RISKY, **YES_NO} if how == "unlock" else {}))
+    item = poll(ctx, *(() if how == "answered" else (ASKED,)), **({"risk": RISKY, **YES_NO} if how == "unlock" else {}))
     tag = item["tag"]
     under = UNKNOWN if how == "unknown_tag" else tag                        # the tag that the tap names
     from_h5 = how in POSTED_AFTER                                           # refused at the nonce or after it
@@ -537,7 +522,7 @@ def test_each_refusal_end_to_end(tmp_path, how, status, code, line):
         assert launched == [] and answers_rows(ctx) == []
         assert [record["verdict"] for record in ha_answers(ctx)] == ([] if how == "secret" else [code])
     elif how == "replay":                                                   # the first delivery said all there was
-        assert phone == {} and len(launched) == 1 and stored["state"] == "answered"
+        assert phone == {} and launched == ["File (2) only"] and stored["state"] == "answered"
         assert answers_rows(ctx) == [("ha", "answer", "recorded")]
         assert [record["verdict"] for record in ha_answers(ctx)] == ["accepted", "nonce_used"]
     else:
@@ -570,7 +555,7 @@ def test_a_late_tap_of_an_old_card_while_a_fresh_one_stands(tmp_path):
     # it stands (`action`), since `stale` would find the fresh card's button, the newest that carries the name.
     ctx, _ = ha_ctx(tmp_path)
     launched = launcher(ctx)
-    item = poll(ctx)
+    item = poll(ctx, ASKED)
     tag = item["tag"]
 
     async def go():
@@ -602,8 +587,7 @@ def test_a_late_tap_of_an_old_card_while_a_fresh_one_stands(tmp_path):
             assert fakeha.standing(j.cfg) == {} and len(bodies(j.cfg)) == 4 and j.reports == []
             return answer_id
     answer_id = run(go())
-    (call,) = launched
-    assert json.loads(call[1])["message"] == f"app:ha:iphone:{answer_id}"
+    assert launched == ["File (2) only"]
     assert get_item(ctx.db, item["id"])["state"] == "answered"
     assert [(record["verdict"], record["answer_id"]) for record in ha_answers(ctx)] == [
         ("nonce_invalid", None), ("accepted", answer_id)]

@@ -21,7 +21,6 @@ from agent_inbox.shape.cards import pending_calls
 from agent_inbox.store import get_item, put_item
 from agent_inbox.withdrawal import WATCH_READS, WATCH_S, pane_winner
 from tests.fakes import FakeSources
-from tests.helpers import cards_have_an_owner  # noqa: F401  (a fixture that tests here name)
 from tests.helpers import (client_for, enrol, fake_runner, ha_ctx, ha_due, ha_step, make_ctx, make_router_db, router_row, run,
                            signed, events)
 
@@ -346,7 +345,6 @@ def test_a_held_and_a_refused_card_in_its_run_are_watched(tmp_path, case):
     item = get_item(ctx.db, CARD)
     assert (item["state"], item["reason"]["code"], question_calls(sources)) == ("resolved_elsewhere", "answered_in_pane", 1)
 
-@pytest.mark.usefixtures("cards_have_an_owner")
 def test_a_hold_on_the_card_is_dropped_with_the_panes_line(tmp_path):
     ctx, engine, sources = watch(tmp_path, substate="interactive-menu", fleet=True)
     ctx.holds.attach(engine)

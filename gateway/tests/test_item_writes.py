@@ -4,7 +4,6 @@ from agent_inbox.api.app import build_app
 from agent_inbox.model import blank_item
 from agent_inbox.store import put_item, get_item
 from agent_inbox.cli import main
-from tests.helpers import cards_have_an_owner  # noqa: F401  (a fixture that tests here name)
 from tests.helpers import REQUIRED_KEYS, run, client_for, signed, make_ctx, enrol, records
 
 NOW = 1794090010
@@ -1499,25 +1498,24 @@ def test_an_id_whose_row_of_answers_was_pruned_is_spent(tmp_path):
     assert run(go()) == ((422, "idempotency_mismatch"), (422, "idempotency_mismatch"), True, "open")
 
 
-@pytest.mark.usefixtures("cards_have_an_owner")
 def test_an_id_refused_then_accepted_and_pruned_is_spent(tmp_path):
     # Task 50's parked corner (W7's Task 61): the id's FIRST record is a refusal that keeps the request's own hash, the
     # request was then accepted and applied, and its row of `answers` has gone as prune deletes it. The first record
     # alone would let the same request go on and be applied a second time; the record of its acceptance spends the id.
-    ctx, d, _ = answers_rig.setup(tmp_path)
-    for _ in range(3):  # the router's third refusal pauses answers to the session, until 20 s from now
+    ctx, d, _, item = answers_rig.setup_asked(tmp_path)
+    for _ in range(3):  # the third refusal pauses answers to the session, until 20 s from now
         ctx.switches.note_refusal(PAUSED_SESSION, NOW - 580)
     async def go():
         async with client_for(build_app(ctx)) as c:
-            assert await refusal(await answers_rig.post(c, d, answer_id=BOUND_ID, hold_ms=0)) == (503, "target_paused")
+            assert await refusal(await answers_rig.post_asked(c, d, item, answer_id=BOUND_ID, hold_ms=0)) == (503, "target_paused")
             ctx.clock.advance(30)  # the pause lifted
-            assert (await answers_rig.post(c, d, answer_id=BOUND_ID, hold_ms=0)).status == 202  # John's own, again
+            assert (await answers_rig.post_asked(c, d, item, answer_id=BOUND_ID, hold_ms=0)).status == 202  # John's own, again
             await ctx.holds.tick(NOW + 30)
             sent = len(answers_rig.routed(ctx))
             with txn(ctx.db):
                 ctx.db.execute("DELETE FROM answers")
             placed = held_and_bound(ctx)[0]
-            same = await refusal(await answers_rig.post(c, d, answer_id=BOUND_ID, hold_ms=0))
+            same = await refusal(await answers_rig.post_asked(c, d, item, answer_id=BOUND_ID, hold_ms=0))
             await ctx.holds.tick(NOW + 31)
             return sent, same, held_and_bound(ctx) == (placed, []), len(answers_rig.routed(ctx))
     assert run(go()) == (1, (422, "idempotency_mismatch"), True, 1)

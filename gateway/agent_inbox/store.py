@@ -742,14 +742,6 @@ def events_after(db: sqlite3.Connection, after: int, limit: int) -> list[dict]:
             for row in rows]
 
 
-def written_at(db: sqlite3.Connection, item: dict) -> float | None:
-    """When `item` took its stored form: the time of its latest event, whose seq it carries, which compaction keeps
-    while the item is open (C2.5); None when the log does not hold it. A card's entry into `sending`, from which
-    withdrawal's rule 1 and the router executor's settle at startup count R1's 90 s (§4.7, P-F3)."""
-    events = events_after(db, item["seq"] - 1, 1)
-    return parse_ts(events[0]["at"]) if events and events[0]["seq"] == item["seq"] else None
-
-
 def compact(db: sqlite3.Connection, now: float) -> int:
     """C2.5: delete the events older than 30 days, except, for each item in none of the closed states, its latest
     `item` event, the one that carries its snapshot. The highest seq deleted goes into `meta.compacted_through`,

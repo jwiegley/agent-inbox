@@ -9,23 +9,21 @@ import pytest
 from agent_inbox import limits
 from agent_inbox.api.app import build_app
 from agent_inbox.limits import AddressLimiter
-from tests.helpers import cards_have_an_owner, client_for, run  # noqa: F401  (a fixture of this file's)
-from tests.test_answer import NOW, card, post_to, records, routed, setup
+from tests.helpers import client_for, run
+from tests.test_answer import NOW, card, post_asked, post_to, records, routed, setup, setup_asked
 
 RISKS = {"risky": {"level": "risky", "rule": "vocab:delete", "context_word": None},
          "protected": {"level": "protected", "rule": "vocab:push", "context_word": None}}
 ITEM = "qna:000000000001"
 
 
-@pytest.mark.usefixtures("cards_have_an_owner")
 @pytest.mark.parametrize("level", ["risky", "protected"])
 def test_an_answer_sent_again_under_its_id_is_taken_once_and_counts_against_no_rate(tmp_path, level):
-    ctx, device, _ = setup(tmp_path)
-    digest = card(ctx, 1, risk=RISKS[level])
+    ctx, device, _, item = setup_asked(tmp_path, risk=RISKS[level])
 
     async def go():
         async with client_for(build_app(ctx)) as client:
-            send = lambda: post_to(client, device, ITEM, display_digest=digest)   # the same id, the same given_at
+            send = lambda: post_asked(client, device, item)   # the same id, the same given_at
             first = await (await send()).json()
             typed, risky = ctx.switches._typed[device]._level, ctx.switches._risky.get(device)
             assert typed == (limits.TYPED_BURST - 1) * limits.MS_PER_MINUTE

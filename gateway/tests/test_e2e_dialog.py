@@ -10,7 +10,7 @@ import os
 import subprocess
 import time
 import uuid
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -24,12 +24,10 @@ from agent_inbox.devfleet import fleet, talkback
 from agent_inbox.devfleet.panes import IDLE
 from agent_inbox.devfleet.talkback import scripted_reply
 from agent_inbox.launch import development_env
-from agent_inbox.routercopy import current
 from agent_inbox.server import build_context
 from agent_inbox.shape.pages import MISSED_MENU_AFTER_S
-from agent_inbox.store import get_item, get_messages, open_store
-from tests.helpers import (client_for, dialog_config, enrol, nothing_posted, open_ids, run, settled, signed, until,
-                           until_sync)
+from agent_inbox.store import get_item, get_messages
+from tests.helpers import client_for, dialog_config, enrol, nothing_posted, open_ids, run, settled, signed, until
 from tests.test_e2e import begun
 
 pytestmark = pytest.mark.hera

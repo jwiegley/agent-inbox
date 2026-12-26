@@ -40,7 +40,6 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from yarl import URL
 
 from agent_inbox import copycaps, routercopy
-from agent_inbox.api import writes
 from agent_inbox.api.writes import binding_sha256
 from agent_inbox.clock import Clock, FakeClock, parse_ts, ts
 from agent_inbox.config import Config, HaConfig, load_config, new_vapid_key_text, parse_webhook, vapid_key_of
@@ -53,7 +52,7 @@ from agent_inbox.gitrepo import run_git
 from agent_inbox.holds import Holds
 from agent_inbox.ids import new_token, new_uuid
 from agent_inbox.launch import LAUNCHER, data_dir
-from agent_inbox.lifecycle import close, stream_of
+from agent_inbox.lifecycle import stream_of
 from agent_inbox.limits import AddressLimiter, Switches
 from agent_inbox.model import blank_item, blank_message
 from agent_inbox.notify import push
@@ -67,17 +66,16 @@ from agent_inbox.readers.routerstore import read_row
 from agent_inbox.readers.run import RunResult, TextResult, run_json
 from agent_inbox.readers.scanstate import StateView
 from agent_inbox.readers.transcripts import LAUNCHER_FAILED, Transcripts
-from agent_inbox.receipts import (HA_DEVICE, holds_answer, line_receipt, new_receipt, record_receipt,
-                                  with_receipt)
+from agent_inbox.receipts import HA_DEVICE, new_receipt
 from agent_inbox.routercopy import COPY_FILES, COPY_KEY, STORES, CopyInfo, approve, current
 from agent_inbox.server import build_context
 from agent_inbox.shape.chats import shape_session_chat
 from agent_inbox.sigs import content_digest, signature_base
-from agent_inbox.sources import LiveSources, Snapshot
+from agent_inbox.sources import LiveSources, Output, Snapshot
 from agent_inbox.store import (get_item, meta_get, meta_set, open_items, open_ro, open_store, put_item,
                                put_message, txn)
 from launcher import STAND_IN_SETTINGS
-from tests.fakes import FIXTURES
+from tests.fakes import FIXTURES, FakeSources
 
 
 def run(coro):
@@ -367,44 +365,6 @@ def scripted_polls(monkeypatch: pytest.MonkeyPatch) -> None:
         except (KeyError, AssertionError):
             return await made(ctx, row)
     monkeypatch.setattr(conductor, "_own_poll", poll)
-
-
-async def card_owner(ctx: Context, item: dict, answer: dict) -> None:
-    """A stand-in for an owner of `qna:` items (`cards_have_an_owner`): the answer handed to `ctx.run` as the program
-    `router`, one JSON object on its stdin, and by the `status` that it answers with the item closed `answered`, its
-    receipt `recorded`, for `recorded`, else back in its run, `refused`, `Not sent`."""
-    label = next(option["label"] for option in item["options"] if option["key"] == answer["choice"])
-    done = await ctx.run([sys.executable, str(LAUNCHER), "router"], stdin=json.dumps({
-        "question_id": item["native"]["router_id"], "text": answer["choice"], "expected_label": label,
-        "message": f"app:{answer['device_id']}:{answer['path']}:{answer['answer_id']}",
-        "signature": answer["signature"]}), timeout=90.0)
-    now, took = ctx.clock.now(), isinstance(done.data, dict) and done.data.get("status") == "recorded"
-    receipt = line_receipt("recorded", None, now, ctx.cfg.tz) if took else line_receipt("refused", "not_sent", now,
-                                                                                       ctx.cfg.tz)
-    device_id, answer_id = answer["device_id"], answer["answer_id"]
-    with txn(ctx.db):
-        stored = get_item(ctx.db, item["id"])
-        if stored["state"] == "sending" and holds_answer(stored, device_id, answer_id):
-            given = {"key": answer["choice"]}
-            if took and device_id == HA_DEVICE:
-                stored = close(stored, "answered", "answered", now, ctx.cfg.tz, variant=1, **given,
-                               via={"iphone": "iPhone", "watch": "Watch"}[answer["path"]])
-            elif took:
-                stored = close(stored, "answered", "answered", now, ctx.cfg.tz, **given,
-                               secs=max(0, round(now - parse_ts(answer["given_at"]))))
-            else:
-                stored = close(stored, "refused", "refused", now, ctx.cfg.tz)
-            put_item(ctx.db, with_receipt(stored, device_id, answer_id, receipt), now, ctx.tag_key)
-        record_receipt(ctx.db, device_id, answer_id, receipt)
-    ctx.bus.notify()
-
-
-@pytest.fixture
-def cards_have_an_owner(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`qna:` items given an owner of the test's (`card_owner`) for the tests of what every answer goes through, its
-    checks, its hold, its replay and its outcome's line, which take one as any item that a tap answers. The gateway's
-    own code answers no card since CC-271, and shapes none that a tap answers."""
-    monkeypatch.setitem(writes._EXECUTORS, "qna", card_owner)
 
 
 def fake_text_runner(replies: dict[str, str | TextResult], calls: list) -> Callable[..., Awaitable[TextResult]]:
@@ -840,13 +800,27 @@ def contract_blocks(section: str) -> list[str]:
     return _JSON_BLOCK.findall(contract_section(section))
 
 
+ASKED = "ask:2b3b5c56-de32-4a7b-8c9d-0e1f2a3b4c5d"  # a question that D1's asker declared (`poll`)
+
+
 def poll(ctx: Context, item_id: str = "qna:2b3b5c56de32", **fields: object) -> dict:
     """C1.7's first example, D1's item, stored in `ctx`'s store under `item_id` with `fields` over it, and returned as
     stored: a blocking, routine poll with option 1 recommended. Its `stream` is the one its state gives it
     (`lifecycle.stream_of`), and the store fills its `seq`, `rev`, `display_digest` and `tag`, the last from the
-    context's tag key."""
+    context's tag key. Under an `ask:` id it is a question that its session declared, as an acceptance leaves one
+    (C8.12): with its declaration standing, and `ctx.sources` reading the response that asked as the session's last,
+    so that the gateway's own executor types the answer (`executors.declared`) by the runner that the test gives."""
     item = {**json.loads(contract_blocks("1.7")[0]), "id": item_id, **fields}
     item["stream"] = stream_of(item)
+    if item_id.startswith("ask:"):
+        now, session_id = ctx.clock.now(), item["asker"]["session_id"]
+        with txn(ctx.db):
+            ctx.db.execute("INSERT INTO declarations (id, session_id, at, verdict, item_id, judged_at, record, response) "
+                           "VALUES (?, ?, ?, 'item', ?, ?, '{}', ?)", (
+                               item_id.removeprefix("ask:"), session_id, now - 2, item_id, now,
+                               json.dumps({"content_version": "v1", "timestamp": now - 1, "content_sha256": "0" * 64})))
+        ctx.sources = FakeSources(now=now)
+        ctx.sources.outputs[session_id] = Output("unchanged", None, "v1", None)
     return put_item(ctx.db, item, ctx.clock.now(), ctx.tag_key)
 
 
