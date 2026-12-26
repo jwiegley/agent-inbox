@@ -928,12 +928,16 @@ test("aRowOfWhatWasAtTheListsEndLeavesByItselfAndNothingUnderAPointerMoves", asy
 test("aTailTakenAtTheFootDoesNotMoveTheRestingControl", async ({ fresh }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a finger does not rest on a control between touches");
   test.setTimeout(240_000);
-  // dev-permission's row would stand between dev-menu's and the tail.
-  await answerDialogInThePane();
+  // dev-menu's question is the older of the fleet's two, so that its row is the one over the tail and dev-permission's stands above it.
   openForm("dev-menu");
+  await answerDialogInThePane();
+  openForm("dev-permission");
   const { page } = await pairIn(fresh, uniqueName("still-foot"));
   // Leave room above the trailing poll for the preceding control, including in the full file's longer fleet.
   await page.setViewportSize({ width: 390, height: 500 });
+  await openStream(page);
+  for (const title of ["dev-menu", "dev-permission"]) await expect(question(page, title)).toBeVisible({ timeout: ROW_WAIT_MS });
+  await openListAnew(page);
   await atTheList(page);
   const chat = chatRow(page, "dev-prose");
   if (await chat.count() > 0) {
