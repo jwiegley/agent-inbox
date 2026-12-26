@@ -44,7 +44,7 @@ import { expect, pairIn, test } from "./fixtures";
 import { readEnv } from "./support/env";
 import { codexPatch, endCodex, endOwnCall, openForm, ownCall } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
-import { dump, LIST_SETTLE_MS, member, openByLink, openListAnew, openStream, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf, SETTLE_MS, waitedOut } from "./support/page";
+import { dump, LIST_SETTLE_MS, member, openByLink, openListAnew, openStream, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf, SETTLE_MS, waitedOut } from "./support/page";
 import { AT_THE_TERMINAL, COMMAND, COMMAND_ASK, commandAsked, notShown, PATCH_ASK, PATCH_FILES, PATCH_NO, PATCH_YES, patchAsked, patchLines } from "./support/patch";
 import { movedOver, onlyItsAge, watchPanel, watchRows } from "./support/still";
 
@@ -381,9 +381,11 @@ test("aPatchOf400LinesOfTheFleetsCodexSessionIsReadWholeAndHisYesIsDelivered", a
   const phone = info.project.name.endsWith("-phone");
   const lines = fleetPatch(LINES_MOST);
   openForm(MENU);
+  openForm("dev-permission");
   const page = await atTheStream(fresh, CODEX);
   try {
-    await expect(page.getByTestId("row").first()).toBeVisible({ timeout: ROW_WAIT_MS });
+    // What the fleet asks stands in the list before anything is watched: hera reads each call by herself, some seconds after the fleet is up.
+    for (const title of [MENU, "dev-permission"]) await expect(question(page, title)).toBeVisible({ timeout: ROW_WAIT_MS });
     await waitedOut(page, LIST_SETTLE_MS);
     const endRows = await watchRows(page);
     expect(codexPatch(LINES_MOST), "the characters of the fleet's patch of 400 lines").toBe(lines.join("\n").length);
