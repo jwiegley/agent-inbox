@@ -632,12 +632,16 @@ export function sectionOf(found: Locator): Promise<string | null> {
 // shown: a case that needs the sorted list, as one whose rows must stand in
 // an order it knows, loads the page as he does when he comes to it. What a
 // test put on the page's window is gone with the page it was put on.
+// A row that came between the load and the look, as a chat that comes back
+// with its session's reply to an earlier answer, is sorted in by a second load.
 export async function openListAnew(page: Page): Promise<void> {
-  await paced(page);
-  await page.goto("/stream");
-  await live(page);
-  await expect(page.getByTestId("stream")).toBeVisible();
-  await expect(page.getByTestId("section-new")).toHaveCount(0);
+  await expect(async () => {
+    await paced(page);
+    await page.goto("/stream");
+    await live(page);
+    await expect(page.getByTestId("stream")).toBeVisible();
+    await expect(page.getByTestId("section-new")).toHaveCount(0);
+  }).toPass({ timeout: ROW_WAIT_MS });
 }
 
 // The mouse leaves the list, for a point of the page that is over nothing of it: over the list's head where the page

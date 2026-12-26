@@ -998,16 +998,21 @@ test("theSessionsHeraCannotReadStandLastUnderTheirTitlesAndMoveNoButton", async 
     giveFleet = go;
   });
   try {
+    // Every sync from here on carries the counts of the first: a chat that comes back with its reply meanwhile, that of
+    // an earlier case's answer say, is not this block's doing.
+    let counts: unknown = null;
+    endList = await alter(page, SYNCS, (answer) => {
+      const sync = objectOf(answer);
+      counts ??= sync["counts"];
+      return { ...sync, counts, health: { ...objectOf(sync["health"]), unread_sessions: listed(sync["server_time"]) } };
+    });
+    await syncedAnew();
     const without = await standsAtRest(page, BUTTONS), countedWithout = await counted();
     expect(Object.keys(without.boxes), "Review router is one of Health's buttons, of " + JSON.stringify(without.boxes)).toContain("review-open");
     await expect(block).toHaveCount(0);
     expect(fleetAsked(), "the reads of the fleet by a Health that names no session").toBe(0);
 
     // One that the fleet does not list, with no record: the block comes, the screen is a view of the fleet, and the snapshot is read.
-    endList = await alter(page, SYNCS, (answer) => {
-      const sync = objectOf(answer);
-      return { ...sync, health: { ...objectOf(sync["health"]), unread_sessions: listed(sync["server_time"]) } };
-    });
     listed = (at) => [{ session_id: UNLISTED, host: "hera", cause: "no_record", since: at }];
     await syncedAnew();
     await expect(block).toHaveCount(1, { timeout: LIVE_WAIT_MS });
