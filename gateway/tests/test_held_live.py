@@ -28,6 +28,7 @@ from agent_inbox.executors import pibox
 from agent_inbox.readers import piheld, pinative
 from agent_inbox.readers.piheld import HeldRecords
 from agent_inbox.readers.pinative import PiNative, Reading
+from agent_inbox.readers import run as run_module
 from agent_inbox.readers.run import run_text
 from agent_inbox.shape.piask import native_id
 from agent_inbox.store import get_item
@@ -239,9 +240,7 @@ def test_a_real_pis_box_whose_record_is_outside_pis_directory_becomes_an_item_an
                  "receipt": receipt(gateway.ctx)["state"], "came": answered_in(pane.record(), first),
                  "audit": [one["status"] for one in records(gateway.ctx)], "log": gateway.held_lines(caplog)})
     assert gateway.held_lines(caplog) == ["elsewhere"]
-    ran = [json.loads(one.getMessage()) for one in caplog.records if one.name == "agent_inbox"]
-    ran = [os.path.basename(one["argv0"]) for one in ran if one["event"].startswith("run.")]
-    assert ran and set(ran) == {"tmux"} and len(ran) == 4            # the executor's two looks and two keys alone
+    assert dict(run_module._ran) == {"tmux": 4}                      # the executor's two looks and two keys alone
 
     # 2. The same session, with an old copy of its record in Pi's directory, which reads `none`: the reader of the
     # directory alone would see no question, and its item would never be made.

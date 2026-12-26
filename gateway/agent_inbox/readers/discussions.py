@@ -202,12 +202,3 @@ def read_discussions(path: Path) -> tuple[list[Discussion], list[Turn]]:
                             bool(receipts.get(f"surface:{record[0]}")))
                 for record in records], turns
     return read_ro(path, read)
-
-
-def find_turn(path: Path, event: str) -> Turn | None:
-    """The turn whose event is `event`, or None when the store holds none. C8.4 settles a submit whose outcome is
-    unknown by it, so a store that cannot be read raises rather than answer None."""
-    def read(db: sqlite3.Connection) -> Turn | None:
-        record = db.execute(_turns(db) + " WHERE t.event = ?", (event,)).fetchone()
-        return None if record is None else _turn(record)
-    return read_ro(path, read)

@@ -1,26 +1,20 @@
 // The runbook's dialog run, its rows that concern items (the native app's
 // runbook (tag native-final): "Phase 2A's dialog run", rows 2 to 6, 12 and
-// 13), against the fixture fleet, in both engines: a Reply on the menu's card, sent and undone; Chat
-// about this; the permission dialog's Yes, and its No, then chat; the same
-// paths with hera unreachable; the keys; a protected poll, which a digit
-// arms and only Return sends; and Return, which confirms the armed answer
-// and no other, wherever the focus is. web/README.md, "The W2 runbook rows",
+// 13), against the fixture fleet, in both engines: a Reply on dev-menu's
+// question, sent and undone; the permission dialog's Yes, and that it offers
+// no Chat; the same with hera unreachable; the keys; a protected poll, which
+// a digit arms and only Return sends; and Return, which confirms the armed
+// answer and no other, wherever the focus is. Row 4, Chat about this, and row
+// 6's No, then chat went with the router's route (CC-272): each question here
+// is its session's own call, which hera answers in the pane itself.
+// web/README.md, "The W2 runbook rows",
 // names the row each test stands for. And two cases of the reviews' list
 // (web/README.md, "The cases the reviews' fixes owe, by number"), which the
 // parity pass's Task 31 built: Escape, which lets an armed answer go before
 // it goes back (case 9); and, from 700, the list's filter left open beside
 // the item while a Reply is opened by the keyboard, whose send key and first
 // Escape are then the item's sheet's (case 13). And, by its Task 33, case 28:
-// a Reply that hera holds moves the pass on and is logged as answered, once;
-// and a No, then chat that hera holds pushes the chat over its item and
-// leaves the one record, the item under the chat opened no second time.
-//
-// No, then chat is the router copy's to take (C8.9's `no_then_chat`): the
-// copy of abe264a takes it, and the director's corrected line, 01a6eb0, does
-// not. Each case of it reads the copy's capability first and holds either
-// way: with it, the sheet, the strip and the pane's reply; without it, what
-// the app shows in its place, the dialog's Chat disabled under hera's reason
-// and no sheet (web/README.md, "The two router copies").
+// a Reply that hera holds moves the pass on and is logged as answered, once.
 //
 // The run has one fleet, which the four projects use one after another, and
 // a question that one test answered stays answered. So each test asks for
@@ -28,12 +22,11 @@
 // settled: undone inside its hold, or applied and seen in the pane.
 import type { Locator, Page } from "@playwright/test";
 import { expect, pairIn, test } from "./fixtures";
-import { carriesNoThenChat } from "./support/chat";
 import { readEnv } from "./support/env";
-import { declare, fleetFile, MENU_OPEN, openForm, paneHolds, paneText, scan, typedIn, typedOnce } from "./support/fleet";
+import { answerDialogInThePane, declare, DIALOG_OPEN, fleetFile, MENU_OPEN, openForm, paneHolds, paneText, scan, typedIn, typedOnce, YES } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
-  chatNeedsThePane, dump, goOffline, goOnline, HAND_MS, HOLD_S, itemWrites, member, open, openItem, openStream, question, RECORDED_WAIT_MS,
+  noEscapes, dump, goOffline, goOnline, HAND_MS, HOLD_S, itemWrites, member, open, openItem, openStream, question, RECORDED_WAIT_MS,
   ROW_WAIT_MS, takeCutLines, takeSelectReports, watch, WRITE_WAIT_MS,
 } from "./support/page";
 
@@ -41,8 +34,6 @@ import {
 const AFTER_UNDO_MS = 6_000;
 // How long a protected poll stays armed before the test looks for a request that must not have gone.
 const ARMED_FOR_MS = 3_000;
-// What dev-permission's pane shows while its dialog is open.
-const DIALOG_OPEN = "Do you want to proceed?";
 // A test that pairs a device of its own, waits for two questions, and answers and undoes three times on it.
 const OWN_DEVICE_MS = 240_000;
 // How long a test looks for a request that must not have gone.
@@ -54,7 +45,6 @@ const TWO_WIDTHS_MS = 240_000;
 
 // The Reply of rows 2 and 3, and the text of row 6's No, then chat.
 const REPLY = "Strict, with the audit log on";
-const INSTEAD = "Run only the fast tests.";
 
 // What the page's time log holds of the item `id` (S6.12; src/core/store/timing.ts), read from everything the page
 // keeps: each record's outcome, option key and path, oldest opened first.
@@ -109,19 +99,6 @@ test("row3ReplyUndoneInsideItsHold", async ({ page }) => {
   expect(paneText("dev-menu")).toBe(before);
 });
 
-test("row4ChatAboutThis", async ({ page }) => {
-  openForm("dev-menu");
-  await openStream(page);
-  await openItem(page, "dev-menu");
-  await page.getByTestId("escape-chat").click();
-  await expect(page.getByTestId("strip-line")).toHaveText("Chat \u00B7 dev-menu");
-  await expect(page.getByTestId("strip-undo")).toBeVisible();
-  // The session's chat opens on the chat's own screen, an item of its own, once hera has taken the held Chat.
-  await expect(page.getByTestId("chat")).toHaveAttribute("data-item", /^chat:[0-9a-f]{8}-\d+$/, { timeout: WRITE_WAIT_MS });
-  // After the hold the menu takes its own Chat about this, and the session asks what to clarify.
-  await paneHolds("dev-menu", "What would you like to clarify about the policy?");
-});
-
 test("row5ThePermissionDialogsYes", async ({ page }) => {
   openForm("dev-permission");
   await openStream(page);
@@ -131,38 +108,25 @@ test("row5ThePermissionDialogsYes", async ({ page }) => {
   await expect(options).toHaveCount(2);
   await expect(options.filter({ hasText: "don't ask again" })).toHaveCount(0);
   await options.and(page.locator('[data-key="1"]')).click();
-  await expect(line).toHaveText("Answered Yes \u00B7 dev-permission");
+  await expect(line).toHaveText("Answered " + YES + " \u00B7 dev-permission");
   await expect(line).toHaveText("\u2713 Recorded", { timeout: RECORDED_WAIT_MS });
   await paneHolds("dev-permission", "The fixture tests pass.");
   expect(fleetFile("ALWAYS-ALLOW-CHOSEN"), "the dialog's always-allow row was never chosen").toBe(false);
 });
 
-test("row6NoThenChat", async ({ page, profile }) => {
+test("row6ThePermissionDialogOffersNoChat", async ({ page, profile }) => {
   openForm("dev-permission");
   const seen = watch(profile.context);
   await openStream(page);
-  const carried = await carriesNoThenChat(page);
   await openItem(page, "dev-permission");
-  if (!carried) {
-    // The copy takes no No, then chat: hera disables the dialog's Chat, and the screen draws none (5b163848, John's
-    // word of 2026-12-03: a control he cannot use is not drawn; it stood there disabled under hera's reason until
-    // then, and a press of it did nothing). No sheet is open and nothing is written; the dialog stands in its pane,
-    // with its two answers on the screen.
-    await chatNeedsThePane(page);
-    await page.waitForTimeout(HAND_MS);
-    await expect(page.getByTestId("sheet")).toHaveCount(0);
-    await expect(page.getByTestId("option")).toHaveCount(2);
-    expect(itemWrites(seen)).toEqual([]);
-    expect(paneText("dev-permission")).toContain(DIALOG_OPEN);
-    expect(fleetFile("ALWAYS-ALLOW-CHOSEN"), "the dialog's always-allow row was never chosen").toBe(false);
-    return;
-  }
-  await page.getByTestId("escape-chat").click();
-  await expect(page.getByTestId("sheet-prompt")).toHaveText("What should the agent do instead?");
-  await page.getByTestId("sheet-text").fill(INSTEAD);
-  await page.getByTestId("sheet-send").click();
-  await expect(page.getByTestId("strip-line")).toHaveText("No, then chat \u00B7 dev-permission");
-  await paneHolds("dev-permission", "Understood: " + INSTEAD);
+  // The dialog has no row for his words, and a control he cannot use is not drawn (5b163848, John's word of
+  // 2026-12-03). No sheet is open and nothing is written; the dialog stands in its pane, its two answers on the screen.
+  await noEscapes(page);
+  await page.waitForTimeout(HAND_MS);
+  await expect(page.getByTestId("sheet")).toHaveCount(0);
+  await expect(page.getByTestId("option")).toHaveCount(2);
+  expect(itemWrites(seen)).toEqual([]);
+  expect(paneText("dev-permission")).toContain(DIALOG_OPEN);
   expect(fleetFile("ALWAYS-ALLOW-CHOSEN"), "the dialog's always-allow row was never chosen").toBe(false);
 });
 
@@ -170,7 +134,6 @@ test("row12TheSamePathsWithHeraUnreachable", async ({ page, guard }, info) => {
   openForm("dev-menu");
   openForm("dev-permission");
   await openStream(page);
-  const carried = await carriesNoThenChat(page);
   const menu = question(page, "dev-menu"), permission = question(page, "dev-permission");
   await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
   await expect(permission).toBeVisible({ timeout: ROW_WAIT_MS });
@@ -187,23 +150,13 @@ test("row12TheSamePathsWithHeraUnreachable", async ({ page, guard }, info) => {
   await page.getByTestId("sheet-cancel").click();
   await expect(sheet).toHaveCount(0);
 
-  // A No, then chat: the same. Where the copy takes none, the dialog's Chat is disabled offline as it is with hera
-  // in reach, under the reason hera gave, and there is no sheet to keep a text in.
+  // The permission dialog offers no Chat offline either, and there is no sheet to keep a text in.
   if (info.project.name.endsWith("-phone")) await page.getByTestId("item-back").click();
   await open(page, permission);
-  if (carried) {
-    await page.getByTestId("escape-chat").click();
-    await field.fill(INSTEAD);
-    await page.getByTestId("sheet-send").click();
-    await expect(line).toHaveText("Not sent \u00B7 Send", { timeout: WRITE_WAIT_MS });
-    await expect(field).toHaveValue(INSTEAD);
-    await page.getByTestId("sheet-cancel").click();
-  } else {
-    await chatNeedsThePane(page);
-  }
+  await noEscapes(page);
   await expect(sheet).toHaveCount(0);
 
-  // Neither waits in the outbox: the stream offers no review, and the store holds no entry.
+  // The Reply does not wait in the outbox: the stream offers no review, and the store holds no entry.
   if (info.project.name.endsWith("-phone")) await page.getByTestId("item-back").click();
   await expect(menu).toBeVisible();
   await expect(page.getByTestId("review-row")).toHaveCount(0);
@@ -219,7 +172,6 @@ test("row13TheKeys", async ({ page, profile }, info) => {
   openForm("dev-permission");
   const seen = watch(profile.context);
   await openStream(page, HOLD_S);
-  const carried = await carriesNoThenChat(page);
   const sheet = page.getByTestId("sheet"), field = page.getByTestId("sheet-text"), line = page.getByTestId("strip-line"), item = page.getByTestId("item");
 
   // R opens the Reply sheet, and Escape closes it with the text kept.
@@ -246,47 +198,37 @@ test("row13TheKeys", async ({ page, profile }, info) => {
   await expect(page.getByTestId("strip-undo")).toHaveCount(0, { timeout: WRITE_WAIT_MS });
   await expect(item).toHaveAttribute("data-item", menu);
 
-  // On the permission dialog Y arms the affirming option, and nothing is sent; Return answers, by the keyboard's path.
+  // On the permission dialog a digit arms its option, and nothing is sent; Return answers, by the keyboard's path.
   const risky = await openItem(page, "dev-permission");
   await page.waitForTimeout(HAND_MS);
-  await page.keyboard.press("y");
+  await page.keyboard.press("1");
   await expect(page.getByTestId("option").and(page.locator('[data-key="1"]'))).toHaveAttribute("data-armed", "true");
   await expect(page.getByTestId("bar-confirm")).toBeVisible();
   expect(seen.bodies("POST", "/answer")).toEqual([]);
   await page.keyboard.press("Enter");
-  await expect(line).toHaveText("Answered Yes \u00B7 dev-permission");
+  await expect(line).toHaveText("Answered " + YES + " \u00B7 dev-permission");
   await expect.poll(() => seen.bodies("POST", "/answer").map((body) => [member(body, "choice"), member(body, "path")])).toEqual([["1", "keyboard"]]);
   await page.getByTestId("strip-undo").click();
   await expect(item).toHaveAttribute("data-item", risky, { timeout: WRITE_WAIT_MS });
-  // C opens what the bar's Chat opens: here the sheet of a No, then chat. Where the copy takes none, the bar's Chat
-  // is disabled and C opens nothing: the screen is awaited by its first option, which takes a press again once the
-  // undone answer has left it.
-  if (carried) {
-    await expect(page.getByTestId("escape-chat")).toBeEnabled({ timeout: WRITE_WAIT_MS });
-    await page.waitForTimeout(HAND_MS);
-    await page.keyboard.press("c");
-    await expect(sheet).toHaveAttribute("data-sheet", "no-then-chat");
-    await expect(page.getByTestId("sheet-prompt")).toHaveText("What should the agent do instead?");
-    await page.keyboard.press("Escape");
-  } else {
-    await expect(page.getByTestId("option").and(page.locator('[data-key="1"]'))).toBeEnabled({ timeout: WRITE_WAIT_MS });
-    await chatNeedsThePane(page);
-    await page.waitForTimeout(HAND_MS);
-    await page.keyboard.press("c");
-    await page.waitForTimeout(HAND_MS);
-    await expect(item).toHaveAttribute("data-item", risky);
-    expect(seen.bodies("POST", "/chat")).toEqual([]);
-  }
+  // C opens what the bar's Chat opens, and here there is none: the screen is awaited by its first option, which takes
+  // a press again once the undone answer has left it.
+  await expect(page.getByTestId("option").and(page.locator('[data-key="1"]'))).toBeEnabled({ timeout: WRITE_WAIT_MS });
+  await noEscapes(page);
+  await page.waitForTimeout(HAND_MS);
+  await page.keyboard.press("c");
+  await page.waitForTimeout(HAND_MS);
+  await expect(item).toHaveAttribute("data-item", risky);
+  expect(seen.bodies("POST", "/chat")).toEqual([]);
   await expect(sheet).toHaveCount(0);
   expect(seen.bodies("POST", "/answer")).toHaveLength(1);
   // The sheet's send key sent the Reply once, and nothing else was written.
   expect(seen.bodies("POST", "/reply")).toHaveLength(1);
 });
 
-// Case 9 of the reviews' list (S6.7; the design, section 8), on dev-permission's dialog: Y arms the affirming option
+// Case 9 of the reviews' list (S6.7; the design, section 8), on dev-permission's dialog: a digit arms its option
 // and sends nothing; Escape lets the armed answer go, with no request, and the item stays on screen; and only a
 // second Escape goes back to the stream. The dialog stands in its pane as it stood.
-test("yArmsAndEscapeDisarmsWithNoRequestAndASecondEscapeGoesBack", async ({ page, profile }, info) => {
+test("aDigitArmsAndEscapeDisarmsWithNoRequestAndASecondEscapeGoesBack", async ({ page, profile }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a keyboard");
   openForm("dev-permission");
   const seen = watch(profile.context);
@@ -294,7 +236,7 @@ test("yArmsAndEscapeDisarmsWithNoRequestAndASecondEscapeGoesBack", async ({ page
   const item = page.getByTestId("item"), confirm = page.getByTestId("bar-confirm");
   const id = await openItem(page, "dev-permission");
   await page.waitForTimeout(HAND_MS);
-  await page.keyboard.press("y");
+  await page.keyboard.press("1");
   await expect(page.getByTestId("option").and(page.locator('[data-key="1"]'))).toHaveAttribute("data-armed", "true");
   await expect(confirm).toBeVisible();
 
@@ -306,7 +248,7 @@ test("yArmsAndEscapeDisarmsWithNoRequestAndASecondEscapeGoesBack", async ({ page
   await page.waitForTimeout(NOTHING_SENT_MS);
   await expect(item).toHaveAttribute("data-item", id);
   await expect(item).toHaveAttribute("data-bar", "options");
-  expect(itemWrites(seen), "Y and the Escape that let its answer go wrote nothing").toEqual([]);
+  expect(itemWrites(seen), "the digit and the Escape that let its answer go wrote nothing").toEqual([]);
 
   // Escape again: the stream.
   await page.keyboard.press("Escape");
@@ -470,24 +412,24 @@ test("returnConfirmsTheArmedAnswerWhereverTheFocusIs", async ({ fresh }, info) =
   await expect.poll(answers).toEqual([["A", "keyboard"], ["B", "keyboard"]]);
   await undo(asked, "B");
 
-  // On the permission dialog the focus is moved by Tab from the refusing option's button onto the affirming one's,
-  // and N arms the refusing option: Return sends the armed one, by the keyboard's path, and does not press the
-  // button that has the focus.
+  // On the permission dialog the focus is moved by Shift-Tab from the second option's button onto the first one's, and
+  // the digit 2 arms the second: Return sends the armed one, by the keyboard's path, and does not press the button
+  // that has the focus.
   await page.waitForTimeout(HAND_MS);
   await page.keyboard.press("Escape");
   await expect(item).toHaveCount(0);
   await open(page, permission);
   await page.waitForTimeout(HAND_MS);
-  await option("3").focus();
-  await page.keyboard.press("Tab");
+  await option("2").focus();
+  await page.keyboard.press("Shift+Tab");
   await expect(option("1")).toBeFocused();
-  await page.keyboard.press("n");
-  await expect(option("3")).toHaveAttribute("data-armed", "true");
+  await page.keyboard.press("2");
+  await expect(option("2")).toHaveAttribute("data-armed", "true");
   await expect(option("1")).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(line).toHaveText("Answered No \u00B7 dev-permission");
-  await expect.poll(answers).toEqual([["A", "keyboard"], ["B", "keyboard"], ["3", "keyboard"]]);
-  await undo(risky, "3");
+  await expect(line, "the strip, which cuts a long label").toHaveText(/^Answered No, and tell Codex .*\u2026 \u00B7 dev-permission$/);
+  await expect.poll(answers).toEqual([["A", "keyboard"], ["B", "keyboard"], ["2", "keyboard"]]);
+  await undo(risky, "2");
 
   // Nothing of the three undone answers reaches a pane: the dialog stands, and the poll's session was typed nothing.
   await page.waitForTimeout(AFTER_UNDO_MS);
@@ -506,6 +448,7 @@ test("returnConfirmsTheArmedAnswerWhereverTheFocusIs", async ({ fresh }, info) =
 
 test("aDigitOnAProtectedPollSendsNothingUntilReturn", async ({ page, profile, guard, browserName }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a keyboard");
+  await answerDialogInThePane();
   const typed = typedIn("dev-prose");
   const declared = declare("dev-prose", ["--ask", "Push the fixture branch now?", "--option", "A|Push now", "--option", "B|Hold", "--protected", "--blocking"]);
   scan();
@@ -517,12 +460,13 @@ test("aDigitOnAProtectedPollSendsNothingUntilReturn", async ({ page, profile, gu
   await expect(asked).toBeVisible({ timeout: ROW_WAIT_MS });
   await expect(asked.getByTestId("row-title")).toHaveText("dev-prose");
   // The pass walks the stream under its filter: here the polls that are risky or protected, of which the fleet has
-  // this one. So J, which sets it aside, starts the pass again on it (J223): it is the one row left.
+  // this one once dev-permission's dialog is answered. So J, which sets it aside, starts the pass again on it (J223):
+  // it is the one row left.
   await page.getByTestId("filter-open").click();
   await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
   await page.getByTestId("filter-risky").check();
   await page.getByTestId("filter-done").click();
-  await expect(page.getByTestId("row")).toHaveCount(1);
+  await expect(page.getByTestId("row")).toHaveCount(1, { timeout: ROW_WAIT_MS });
   const id = await open(page, asked);
   await expect(page.getByTestId("panel-question")).toHaveText("Push the fixture branch now?");
   await page.waitForTimeout(HAND_MS);
@@ -565,12 +509,15 @@ test("aDigitOnAProtectedPollSendsNothingUntilReturn", async ({ page, profile, gu
 // the item on screen again is an opening that nothing has closed.
 test("aHeldReplyGoesOnAndIsLoggedAnswered", async ({ fresh }) => {
   test.setTimeout(OWN_DEVICE_MS);
+  // Two questions, so that the pass has another item to go on to.
   openForm("dev-menu");
+  openForm("dev-permission");
   const before = paneText("dev-menu");
   expect(before).toContain(MENU_OPEN);
   const seen = watch(fresh);
   const { page } = await pairIn(fresh, uniqueName("held"));
   await openStream(page, HOLD_S);
+  await expect(question(page, "dev-permission")).toBeVisible({ timeout: ROW_WAIT_MS });
   const id = await openItem(page, "dev-menu");
   const item = page.getByTestId("item"), sheet = page.getByTestId("sheet"), undo = page.getByTestId("strip-undo");
   expect(await logged(page, id), "an item on screen has no record yet").toEqual([]);
@@ -598,49 +545,4 @@ test("aHeldReplyGoesOnAndIsLoggedAnswered", async ({ fresh }) => {
   expect(itemWrites(seen).map((path) => path.split("/").at(-1)), "the writes to any item").toEqual(["reply"]);
   await page.waitForTimeout(AFTER_UNDO_MS);
   expect(paneText("dev-menu")).toBe(before);
-});
-
-// Case 28, its No, then chat (S6.9, S6.12; `sheetEnded` and `#closeAnswered` of src/core/item/screenModel.ts). A
-// No, then chat that hera holds is an answer too, and its chat is pushed over the item, which stays beneath it:
-// the log closes the item as answered once, and the item under the chat is opened no second time. The copy's
-// capability is read first (C8.9's `no_then_chat`), and the case holds either way. With it: the text is sent from
-// its sheet, the chat's own screen stands in front, the log holds the one record of the dialog's question, and the
-// session's pane takes the text. Without it, what the app shows in its place: the dialog's Chat disabled under
-// hera's reason, no sheet, no chat, nothing written, no record of an item that is still on screen, and the dialog
-// in its pane as it stood.
-test("aHeldNoThenChatPushesTheChatAndLeavesOneAnsweredRecord", async ({ fresh }) => {
-  test.setTimeout(OWN_DEVICE_MS);
-  openForm("dev-permission");
-  const seen = watch(fresh);
-  const { page } = await pairIn(fresh, uniqueName("nochat"));
-  await openStream(page);
-  const carried = await carriesNoThenChat(page);
-  const id = await openItem(page, "dev-permission");
-  const sheet = page.getByTestId("sheet"), chat = page.getByTestId("chat");
-  if (!carried) {
-    // No Chat is drawn where hera disables it (5b163848), so there is none to press.
-    await chatNeedsThePane(page);
-    await page.waitForTimeout(HAND_MS);
-    await expect(sheet).toHaveCount(0);
-    await expect(chat).toHaveCount(0);
-    await expect(page.getByTestId("item")).toHaveAttribute("data-item", id);
-    expect(itemWrites(seen)).toEqual([]);
-    expect(await logged(page, id), "an item that is still on screen, unanswered, has no record").toEqual([]);
-    expect(paneText("dev-permission")).toContain(DIALOG_OPEN);
-    expect(fleetFile("ALWAYS-ALLOW-CHOSEN"), "the dialog's always-allow row was never chosen").toBe(false);
-    return;
-  }
-  await page.getByTestId("escape-chat").click();
-  await expect(page.getByTestId("sheet-prompt")).toHaveText("What should the agent do instead?");
-  await page.getByTestId("sheet-text").fill(INSTEAD);
-  await page.getByTestId("sheet-send").click();
-  await expect(page.getByTestId("strip-line")).toHaveText("No, then chat \u00B7 dev-permission");
-  // hera holds it, and the session's chat is pushed over the item, on the chat's own screen.
-  await expect(chat).toHaveAttribute("data-item", /^chat:[0-9a-f]{8}-\d+$/, { timeout: WRITE_WAIT_MS });
-  await expect(sheet).toHaveCount(0);
-  await expect.poll(() => logged(page, id), "what the time log holds of the dialog's question").toEqual([{ outcome: "answered", key: null, path: null }]);
-  expect(itemWrites(seen).map((path) => path.split("/").at(-1)), "the writes to any item").toEqual(["chat"]);
-  await paneHolds("dev-permission", "Understood: " + INSTEAD);
-  expect(await logged(page, id), "the record is the one still, once the hold has been applied").toEqual([{ outcome: "answered", key: null, path: null }]);
-  expect(fleetFile("ALWAYS-ALLOW-CHOSEN"), "the dialog's always-allow row was never chosen").toBe(false);
 });

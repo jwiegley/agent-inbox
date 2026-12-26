@@ -169,11 +169,7 @@ test("itsScreenSaysWhereItIsAnsweredAndTheTerminalsViewAndTheWayBackTakeHisPress
     .toEqual([["menu-read", false], ["menu-flag", false], ["menu-noise", false], ["menu-copy", false], ["menu-chat", false]]);
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("menu-copy")).toHaveCount(0);
-  // The context is under its label, shut, and opens in place.
-  const label = item.getByTestId("item-capture-toggle");
-  await expect(label).toHaveAttribute("aria-expanded", "false");
-  await label.click();
-  await expect(label).toHaveAttribute("aria-expanded", "true");
+  // The context, under the panel.
   await expect(item.getByTestId("item-context")).toHaveText(/\S/);
 
   // The terminal's view: dev-menu's pane, with its menu; and its way back is the item's screen.

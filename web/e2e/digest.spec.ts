@@ -35,7 +35,7 @@ import { expect, LIVE_WAIT_MS, pairIn, takeLines, test } from "./fixtures";
 import { SYNCS } from "./support/appPage";
 import { CONFLICT_LINE, digestOf, HEX64, objectOf, withItem, ZEROS } from "./support/digest";
 import { readEnv } from "./support/env";
-import { declare, MENU_OPEN, openForm, paneText, scan } from "./support/fleet";
+import { declare, MENU_OPEN, openForm, paneText, scan, STRICT, typedIn } from "./support/fleet";
 import { resetBreaker, uniqueName } from "./support/gateway";
 import {
   alter, backToTheStream, itemWrites, LIST_SETTLE_MS, member, open, openItem, openStream, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowButton, rowOf, setVisibility, swipe,
@@ -47,12 +47,12 @@ import type { Watched } from "./support/page";
 const EARLIER = "dev-menu (earlier)";
 // How long the bar has to say that the item changed, once hera has refused an answer to it.
 const CHANGED_WAIT_MS = 10_000;
-// Every read of one of the router's cards, whole: the path ends with the item's id, so no write to the item is named.
-const CARD_READS = "**/v1/items/qna:*";
+// Every read of a question that a session asks by its own call, whole: the path ends with the item's id, so no write to the item is named.
+const CARD_READS = "**/v1/items/page:*";
 // A test that pairs a device of its own, waits for the fleet's question and has answers refused in turn.
 const ROWS_TEST_MS = 240_000;
-// What a full swipe on dev-menu's row names before the finger lifts: its recommended option.
-const SWIPED = "1 \u00B7 Strict \u2605";
+// What a full swipe on the declared question's row names before the finger lifts: its recommended option.
+const SWIPED = "A \u00B7 Keep \u2605";
 
 // The header's first line for a poll that `title` asks on hera, as far as its host.
 function headerOf(title: string): RegExp {
@@ -163,7 +163,7 @@ test("aTapOnAVersionHeraNoLongerHoldsIsRefusedAndTheBarThenReadsChanged", async 
   expect(answersTo(seen, id)[0]?.digest, "the digest of the version shown").toBe(shown);
   expect(shown, "the digest of hera's own item").not.toBe(heras);
   // The strip says that it was not sent, of the answer and of the session as the version shown named it, with hera's line (John's word of 2026-12-05).
-  await expect(page.getByTestId("strip-line")).toHaveText("Not sent \u00B7 Strict \u00B7 " + EARLIER + " \u00B7 Item changed: look again.");
+  await expect(page.getByTestId("strip-line")).toHaveText("Not sent \u00B7 " + STRICT + " \u00B7 " + EARLIER + " \u00B7 Item changed: look again.");
   // Since J104 the screen went on at the press, and hera's refusal brings nothing back: the strip says why, the
   // item is a row of the list again, and the screen is not taken back to it. In one column the list is one step
   // back from the item the pass went on to; where the pass ended at his press the list is in front already.
@@ -226,13 +226,14 @@ test("theDigestIsNeverTheServedValueSentBack", async ({ page, profile, guard }) 
 test("aRowsButtonKeyAndSwipeCarryTheDigestOfTheRowAsDrawn", async ({ fresh, guard }, info) => {
   test.setTimeout(ROWS_TEST_MS);
   const phone = info.project.name.endsWith("-phone");
-  openForm("dev-menu");
+  // A full swipe commits the recommended option, and a session's own call marks none: dev-prose declares a question that does.
+  const id = "ask:" + declare("dev-prose", ["--ask", "Keep the row as it is drawn?", "--option", "A|Keep", "--option", "B|Let go", "--recommended", "A", "--blocking"]);
+  scan();
+  const typed = typedIn("dev-prose");
   const seen = watch(fresh);
   const { page } = await pairIn(fresh, uniqueName("drawn"));
   await openStream(page);
-  const asked = question(page, "dev-menu");
-  await expect(asked).toBeVisible({ timeout: ROW_WAIT_MS });
-  const id = (await asked.getAttribute("data-item")) ?? "";
+  await expect(rowOf(page, id)).toBeVisible({ timeout: ROW_WAIT_MS });
   const row = rowOf(page, id), title = row.getByTestId("row-title"), path = "/v1/items/" + id + "/answer";
   // hera's own item, as it serves it whole to the item's screen, which is then left.
   await open(page, row);
@@ -268,7 +269,7 @@ test("aRowsButtonKeyAndSwipeCarryTheDigestOfTheRowAsDrawn", async ({ fresh, guar
     // hera counts the refusal toward its breaker, and the run's third within 10 minutes trips it: it is reset before the next write.
     resetBreaker();
     expect(seen.bodies("POST", path), "the answers of the row, each with the digest of the row as drawn")
-      .toEqual(ways.map((one) => expect.objectContaining({ choice: "1", path: one, display_digest: shown })));
+      .toEqual(ways.map((one) => expect.objectContaining({ choice: "A", path: one, display_digest: shown })));
     // The refused row is back in the list, as it read.
     await expect(title).toHaveText(EARLIER);
   };
@@ -291,12 +292,12 @@ test("aRowsButtonKeyAndSwipeCarryTheDigestOfTheRowAsDrawn", async ({ fresh, guar
     // The row's own button, under a pointer that has moved over the row since it came back to its place.
     await waitedOut(page, LIST_SETTLE_MS);
     await row.hover();
-    await rowButton(row, "answer:1").click();
+    await rowButton(row, "answer:A").click();
     await refusedBy("screen");
   }
   await end();
   expect(itemWrites(seen), "one write for each way, and no other").toEqual(ways.map(() => path));
-  expect(paneText("dev-menu"), "nothing of a refused answer reached the pane, whose menu stands").toContain(MENU_OPEN);
+  expect(typedIn("dev-prose"), "nothing of a refused answer reached the pane").toEqual(typed);
   // hera's 409s are the test's own doing, and so is the page's line for the item that the test altered, once for each sync that brought it.
   await expect.poll(() => guard.console.filter((line) => line === CONFLICT_LINE), "the browser's line for each of hera's 409s").toHaveLength(ways.length);
   expect(takeLines(guard, CONFLICT_LINE)).toBe(ways.length);

@@ -13,7 +13,7 @@ from agent_inbox.clock import ts
 from agent_inbox.currency import GONE_AFTER_S, QUESTION_QUIET_S, UNDER_QUESTION, asks, judged_for_asking
 from agent_inbox.engine import Engine
 from agent_inbox.lifecycle import close, counts, reopen
-from agent_inbox.model import option, snapshot
+from agent_inbox.model import snapshot
 from agent_inbox.notify import policy
 from agent_inbox.piasks import is_native
 from agent_inbox.readers.catalog import HostState, parse_session
@@ -232,16 +232,15 @@ SEVERAL = dataclasses.replace(ASKED, multiple=True)  # a call that the inbox doe
 
 
 def kept():
-    """A reading of a call that is kept for the terminal, which a card that can be answered is the row before."""
+    """A reading of a call that is kept for the terminal."""
     return pending(SEVERAL)
 
 
 def rowed(ctx, item_id="qna:00000000aaaa", **more):
-    """The director's card of the session's box, one that a tap answers: the row before a call's item that none
-    does (`piasks._card_is_row`)."""
-    made = card(ctx, item_id, **more)
-    answerable = {**made, "options": [option("1", "Yes"), option("2", "No")]}
-    return put_item(ctx.db, answerable, ctx.clock.now(), ctx.tag_key)
+    """The director's card of the session's box whose answer, of a gateway before CC-271, is still unsettled: the row
+    before a call's item (`piasks._card_is_row`)."""
+    unsettled = close(card(ctx, item_id, **more), "uncertain", "uncertain", ctx.clock.now(), ctx.cfg.tz)
+    return put_item(ctx.db, unsettled, ctx.clock.now(), ctx.tag_key)
 
 
 def close_card(ctx, at, item_id="qna:00000000aaaa"):
@@ -530,7 +529,7 @@ def test_a_calls_item_that_the_inbox_answers_takes_the_row_from_a_card_that_stoo
 def test_a_card_that_arrives_after_a_calls_item_that_the_inbox_answers_gives_way_at_once(tmp_path):
     ctx, engine = engine_of(tmp_path)
     tick(ctx, engine, T0, pending())
-    rowed(ctx)                                                       # even a card that a tap could answer
+    card(ctx)
     tick(ctx, engine, T0 + 5, pending())
     assert state_of(ctx) == ("open", "blocking", None)
     assert state_of(ctx, "qna:00000000aaaa") == ("resolved_elsewhere", None, "superseded")
@@ -573,15 +572,15 @@ def test_a_card_that_the_router_raises_while_the_calls_item_stands_is_never_in_t
         opened = [event["data"]["state"] for event in events_after(ctx3.db, mark, 500)
                   if event["type"] == "item" and event["data"]["id"] == "qna:00000000cccc"]
         assert opened and opened[0] == first, at
-    # A card of a call that the inbox does not answer is registered as any card: it may be the row.
+    # And so for a card of a call that the inbox does not answer: no tap answers a card either (CC-271).
     other = RouterRow(**router_row(id="00000000dddd", location="local/pi-work", snapshot=box,
                                    identity={"session": SID, "tool": "pi"}, created=T0 + 20))
     ctx2, engine2 = engine_of(tmp_path / "two")
     tick(ctx2, engine2, T0, kept())
     tick(ctx2, engine2, T0 + 5, kept(), router_rows=[other])
     card_now = get_item(ctx2.db, "qna:00000000dddd")
-    assert card_now["state"] == "open" and card_now["options"][0]["enabled"] is True
-    assert state_of(ctx2)[2] == "superseded"                         # and the call's item gives way to it
+    assert (card_now["state"], card_now["reason"]["code"]) == ("resolved_elsewhere", "superseded")
+    assert state_of(ctx2) == ("open", "blocking", None)
 
 
 def test_a_card_gives_way_while_johns_answer_to_the_calls_item_is_on_its_way(tmp_path):
@@ -617,17 +616,6 @@ def test_where_neither_can_be_answered_the_calls_item_is_the_row_since_it_says_w
     assert state_of(ctx) == ("open", "blocking", None) and get_item(ctx.db, ID)["marks"]["needs_pane"] == (
         "Several choices: answer at the terminal")
     assert state_of(ctx, "qna:00000000aaaa")[2] == "superseded"
-
-
-def test_a_card_that_is_the_row_and_that_a_tap_answers_keeps_it_though_the_call_becomes_one_the_inbox_answers(tmp_path):
-    ctx, engine = engine_of(tmp_path)
-    rowed(ctx)
-    tick(ctx, engine, T0, kept())
-    assert state_of(ctx) is None                                     # the card is the row
-    # The same call, read as one that a choice answers: the card was shown first and a tap answers it, so it keeps
-    # the row, and no second row takes its place (J91). Until 2026-12-01 the call's item took it at once.
-    tick(ctx, engine, T0 + 5, pending(), read_at=T0 + 1)
-    assert state_of(ctx) is None and state_of(ctx, "qna:00000000aaaa") == ("open", "blocking", None)
 
 
 def test_the_chat_stays_out_while_the_row_passes_from_the_card_to_the_calls_item(tmp_path):

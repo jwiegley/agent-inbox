@@ -84,14 +84,17 @@ item or on a chat. While hera's last listing failed nothing of it is judged, and
 - **What ends a declaration with nothing closed.** Its item gone from the store; an `ask:` item that its own answer
   or other evidence closed; and one left `uncertain`, whose label may have been typed: nothing more is read of the
   session for it, and it stays until John marks it read. An item `sending` or `awaiting_confirmation` is its
-  answer's: it is never closed here, and its declaration stands meanwhile.
-- **John's own words** (`johns_words`): the newest of his messages in the session's chat that were sent, by the app
-  or from a notification; a newer one of his that was not, or that came another way, hides none of them. Sent
-  after the question's `since`, it closes each `ask:` item of the session that is `open`, or `held` under a hold
-  still pending, as `answered`, `answered_text`, at the send's time, with his message as C3.1's winner, which the
-  row keeps (`end`, `winner_of`); the hold is dropped in the close's own transaction, by the engine's listeners,
-  with that winner's line. An item `refused` or marked read is left to the session's own evidence. Made after the
-  acceptance, it ends what was declared on the chat, which stays where it is, `derived` again.
+  answer's: it is never closed here, and its declaration stands meanwhile. So it does while an answer that could not
+  be delivered is kept for it, `delivering` or `undelivered` (C8.21): the next try, or John's act on the notice, needs
+  the declaration, and the evidence below closes such an item as an open one, whose answer is then let go
+  (`redelivery`).
+- **John's own words** (`johns_words`): the newest of his messages in the session's chat that were sent, by the app or
+  from a notification; a newer one of his that was not, or that came another way, hides none of them. Sent after the
+  question's `since`, it closes each `ask:` item of the session that is `open`, `held` under a hold still pending, or
+  keeps an answer not delivered, as `answered`, `answered_text`, at the send's time, with his message as C3.1's winner,
+  which the row keeps (`end`, `winner_of`); the hold is dropped in the close's own transaction, by the engine's
+  listeners, with that winner's line. An item `refused` or marked read is left to the session's own evidence. Made
+  after the acceptance, it ends what was declared on the chat, which stays where it is, `derived` again.
 - **A chat's decoration ends** too when the agent's next message has joined it, its newest being no longer the
   declared one, nor the page that came first, nor one that the chat held already, nor the declared response itself
   reaching the chat again as the reply to a send in flight or as a discussion's turn (`_said_more`, `_come_again`),
@@ -109,12 +112,12 @@ item or on a chat. While hera's last listing failed nothing of it is judged, and
   `resolved_in_session`, and a declared chat `resolved_elsewhere`, `answered_in_pane`, undecorated.
 - **The session asked again**: at an acceptance, as an `ask:` item or on the chat, every other `ask:` item of the
   session leaves `resolved_elsewhere`, `superseded` (`Declared._supersede_asks`), after the cap was judged.
-- **Which items the closes apply to**: one that is `open`, `held`, or `refused` in its run, as rule 7's do
-  (`_closable`). A `marked_read` item's declaration stands and is read on, so that Mark read ends nothing, and the
-  item goes on taking its question's page and superseding its prose yes/no card meanwhile (`_waits`); where
-  the session's evidence would close an open item, a `marked_read` one stays so and its declaration ends, which
-  spends its return (rule 8) and makes a later answer from the history taken. No winner is known for any close but
-  John's own words.
+- **Which items the closes apply to**: one that is `open`, `held`, or `refused` in its run, as rule 7's do, or that
+  keeps an answer not delivered (`_closable`). A `marked_read` item's declaration stands and is read on, so that Mark
+  read ends nothing, and the item goes on taking its question's page and superseding its prose yes/no card meanwhile
+  (`_waits`); where the session's evidence would close an open item, a `marked_read` one stays so and its declaration
+  ends, which spends its return (rule 8) and makes a later answer from the history taken. No winner is known for any
+  close but John's own words.
 
 Nothing a declaration says is logged: `declare.dropped` carries the record's id, the reason, one of DROP_REASONS, and
 for `malformed` the field, one of `readers.declarations.FAILURES`, never a name or a value that the record chose; and
@@ -158,6 +161,7 @@ QUESTION_PACE_S = 10.0  # one `question` read of a session in this long, for its
 _PROSE_KEY = "prose:"  # the source key of a prose question's page in its chat, before the page's key (`prose_message`)
 _MENU, _PROSE_YESNO = "menu", "prose-yesno"  # the card sources (C1.3): what decides a record, what one wait supersedes
 _SUPERSEDED = ("open", "held")  # the states a prose yes/no card is closed from, with `refused` in its run, as rule 7's
+_KEPT = ("delivering", "undelivered")  # the states of an item while its answer, not delivered, is kept (C8.21)
 _ANSWERS = ("sending", "awaiting_confirmation")  # the states of an item that is its answer's: never closed here
 # C2.2's delivery states of a message of John's that was sent, each with its `sent_at`: on its way to a reply, replied
 # to, and sent with no reply matched. One held uncertain may not have landed, and proves nothing.
@@ -505,8 +509,9 @@ async def stands(ctx: Context, sources: Sources, row: sqlite3.Row, session: Sess
 
 def _closable(item: dict) -> bool:
     """Whether `item` is in a state that the evidence of this module closes it from, as rule 7 closes a card (C1.8):
-    `open`, `held`, or `refused` in its run."""
-    return item["state"] in _SUPERSEDED or (item["state"] == "refused" and item["stream"] is not None)
+    `open`, `held`, or `refused` in its run; or with an answer kept that was not delivered (`_KEPT`; C8.21), which no
+    try has in hand while the item is in either state."""
+    return item["state"] in (*_SUPERSEDED, *_KEPT) or (item["state"] == "refused" and item["stream"] is not None)
 
 
 def _hold_pending(db: sqlite3.Connection, item_id: str) -> bool:
@@ -916,11 +921,11 @@ class Declared:
 
     def _supersede_asks(self, session_id: str, accepted: str | None, now: float) -> None:
         """In an acceptance's transaction, once its cap is judged: the session `session_id` asked again, so every
-        `ask:` item of it but `accepted`, the one that this acceptance made, None for one on the chat, leaves
-        (C8.12, "The session asked again"). One that is `open`, `held`, or `refused` in its run (`_closable`)
-        closes `resolved_elsewhere`, `superseded`, with no winner, and its declaration ends; one marked read stays
-        so, and its declaration ends, so that it returns no more. Any other is left as it is: one whose answer is
-        on its way is its answer's, and the tick's evidence ends the rest."""
+        `ask:` item of it but `accepted`, the one that this acceptance made, None for one on the chat, leaves (C8.12,
+        "The session asked again"). One that is `open`, `held`, `refused` in its run, or keeps an answer not delivered
+        (`_closable`) closes `resolved_elsewhere`, `superseded`, with no winner, and its declaration ends; one marked
+        read stays so, and its declaration ends, so that it returns no more. Any other is left as it is: one whose
+        answer is being sent is its answer's, and the tick's evidence ends the rest."""
         db = self.ctx.db
         for item in _session_items(db, "ask:", session_id):
             if item["id"] == accepted or not (_closable(item) or item["state"] == "marked_read"):
@@ -961,9 +966,10 @@ class Declared:
           nothing is closed;
         - the item is `sending` or `awaiting_confirmation`, its answer's: nothing, and the declaration stands;
         - an `open` item is first served its own escapes again (`_ask_escapes`), which closes nothing;
-        - John's own words (`johns_words`), for an item `open`, or `held` under a hold still pending
-          (`_hold_pending`): closed `answered`, `answered_text`, at the send's time, with his message as the winner,
-          which the ending keeps; the listeners drop the hold as the close tells them, in the same transaction;
+        - John's own words (`johns_words`), for an item `open`, `held` under a hold still pending
+          (`_hold_pending`), or that keeps an answer not delivered (`_KEPT`): closed `answered`, `answered_text`,
+          at the send's time, with his message as the winner, which the ending keeps; the listeners drop the
+          hold as the close tells them, in the same transaction;
         - the session ended, hera's listing lacking it or holding it `stopped`: `session_ended` (`_ask_leaves`);
         - the session moved on (`stands`, paced by the engine's `_question_at`), with no send of the gateway's to
           it in flight (`withdrawal.send_in_flight`): `resolved_in_session`. The read is awaited, so the item and
@@ -978,7 +984,7 @@ class Declared:
             return None
         if item["state"] == "open":
             item = self._ask_escapes(item, now)
-        if item["state"] == "open" or (item["state"] == "held" and _hold_pending(db, item["id"])):
+        if item["state"] in ("open", *_KEPT) or (item["state"] == "held" and _hold_pending(db, item["id"])):
             winner = johns_words(db, row)
             if winner is not None:
                 with txn(db):

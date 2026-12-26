@@ -32,7 +32,7 @@ import { fixture } from "../test/support/node";
 import { expect, LIVE_WAIT_MS, paced, pairIn, takeLines, test } from "./fixtures";
 import { digestOf, objectOf, withItem } from "./support/digest";
 import { readEnv } from "./support/env";
-import { MENU_OPEN, openForm, paneKeys, paneText, scan } from "./support/fleet";
+import { answerDialogInThePane, MENU_OPEN, openForm, paneKeys, paneText } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
   ACT_WAIT_MS, actionsOf, alter, answersOf, backToTheStream, HAND_MS, itemWrites, join, keysOf, leaveTheList, member, middleOf, open, openItem, openStream, option, optionsStandInert, question,
@@ -58,9 +58,8 @@ const NEEDS_PANE = "Labels differ: answer at the terminal.";
 // For how long before now the host of the unreachable items has been out of reach.
 const DOWN_FOR_MS = 3_600_000;
 
-// What dev-menu's pane asks, and what dev-permission's pane shows while its dialog is open.
+// What dev-menu's pane asks.
 const MENU_QUESTION = "Which policy should be used for this evaluation?";
-const DIALOG_OPEN = "Do you want to proceed?";
 // The test of an item resolved while it is read waits for hera to find the pane answered.
 const PANE_TEST_MS = 240_000;
 
@@ -135,13 +134,6 @@ test("a direct answer needs his choice again when risk changes under the same op
   expect(itemWrites(seen)).toEqual([]);
   if (browserName === "chromium") expect(takeLines(guard, "Failed to load resource: net::ERR_CONNECTION_RESET")).toBe(1);
 });
-
-// dev-permission's dialog answered, in its pane, where it still stands; and the pass that takes its card away.
-async function answerDialogInThePane(): Promise<void> {
-  if (paneText("dev-permission").includes(DIALOG_OPEN)) paneKeys("dev-permission", ["Enter"]);
-  await expect.poll(() => paneText("dev-permission"), "dev-permission's pane has left its dialog").not.toContain(DIALOG_OPEN);
-  scan();
-}
 
 test.beforeEach(() => {
   test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
@@ -1302,7 +1294,6 @@ test("aQuestionMarkedReadLeavesAndTheChevronRoundThePassLeavesNoPaneClear", asyn
     // the item's screen, neither of which a chat's screen draws.
     await page.getByTestId("filter-open").click();
     await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
-    await page.locator('[data-testid="filter-kind"][data-kind="yesno"]').check();
     await page.getByTestId("filter-done").click();
     await expect(page.getByTestId("filter-bar")).toBeVisible();
 

@@ -115,9 +115,8 @@ const PROSE = "dev-prose", OPS = "conductor-dev-ops";
 // What John writes to each: row 8's message as the native run sent it, and row 13's.
 const ROW8_TEXT = "Append speed matters more here.";
 const ROW13_TEXT = "Hold the fixture pins as they are.";
-// hera's line for a send that it held with nothing sent (C11.4; vocab.py's row `held_unsent`), and the client's word beside it.
-const HELD_UNSENT = "Held: nothing sent";
-const SEND_AGAIN = "Send again";
+// hera's line for a send whose outcome is not known (C11.4; vocab.py's row `held_uncertain`).
+const HELD_UNCERTAIN = "Held: input may have landed; check the session";
 // A case that pairs a device, opens the Fleet and waits for a reply.
 const CHAT_TEST_MS = 240_000;
 
@@ -562,14 +561,14 @@ test("aMessageToASessionAndItsReplyShowInItsChat", async ({ fresh }) => {
 });
 
 // Row 13's clause, a message to a conductor that the fleet only lists (the parity pass's Task 39). The native run's
-// row read a held message: the fleet's stand-in for agent-deck refuses a session with no pane, and hera holds the
-// message with nothing sent. On a device of the test's own, under no hold: conductor-dev-ops's chat, opened as row
+// row read a held message: the fleet's stand-in for agent-deck refuses a session with no pane, in words that do
+// not say that nothing was typed, and hera holds the message as one that may have landed (C8.6; CC-271). On a device of the test's own, under no hold: conductor-dev-ops's chat, opened as row
 // 13 opens it; a message, which hera takes. Since J210 the message says `park` and the pane goes on from the chat
 // once hera took it (src/core/chat/goOn.ts, `repliesPark`). The Inbox lists no row of a conductor's chat
 // (src/core/stream/model.ts, J131), so the chat is reached again as it was reached, by the Fleet: there the
-// message has come to offer Send again. The page is then loaded again, so that it reads the chat's messages from
+// message has come to its line. The page is then loaded again, so that it reads the chat's messages from
 // hera, and the line that hera served for that message is the one the page draws, letter for letter, which is
-// hera's line for a send that it held with nothing sent. The chat is left out of the stream: the held message
+// hera's line for such a send. The chat is left out of the stream: the held message
 // brought it in, and Done for now takes it out again, so that no later spec finds a row more in its stream.
 test("aMessageToAConductorWithNoPaneIsHeldAndSaysSo", async ({ fresh }) => {
   test.setTimeout(CHAT_TEST_MS);
@@ -580,10 +579,10 @@ test("aMessageToAConductorWithNoPaneIsHeldAndSaysSo", async ({ fresh }) => {
   await expect.poll(() => answered(seen), { message: "hera took the message", timeout: WRITE_WAIT_MS }).toEqual([202]);
   expect(member(seen.bodies("POST", "/messages")[0], "park"), "the message parks its chat").toBe(true);
   await expect(listedChat(page, session), "the pane went on from the chat once hera took the message").toHaveCount(0);
-  // The chat again, by the Fleet: the message that hera held offers Send again.
+  // The chat again, by the Fleet: the message that hera held.
   await chatFromTheFleet(page, OPS);
   const drawn = message(page, id).getByTestId("delivery-line"), again = message(page, id).getByTestId("send-again");
-  await expect(again, "the held message offers Send again").toHaveText(SEND_AGAIN, { timeout: RECORDED_WAIT_MS });
+  await expect(drawn, "hera's line for a send whose outcome is not known").toHaveText(HELD_UNCERTAIN, { timeout: RECORDED_WAIT_MS });
 
   // Loaded again on the chat, the page reads its messages from hera: what hera served for this one, and what the page draws.
   const before = seen.responses("GET", "/messages").length;
@@ -593,8 +592,8 @@ test("aMessageToAConductorWithNoPaneIsHeldAndSaysSo", async ({ fresh }) => {
   await expect.poll(() => servedLine(seen, id, before), { message: "hera served a line for the message", timeout: WRITE_WAIT_MS }).not.toBeNull();
   const served = servedLine(seen, id, before);
   await expect.poll(() => drawn.textContent(), "the page draws the line that hera served, letter for letter").toBe(served);
-  expect(served, "hera's line for a send that it held with nothing sent").toBe(HELD_UNSENT);
-  await expect(again).toHaveText(SEND_AGAIN);
+  expect(served, "hera's line for a send whose outcome is not known").toBe(HELD_UNCERTAIN);
+  await expect(again, "which is never offered again: it may have landed").toHaveCount(0);
   expect([seen.bodies("POST", "/messages").length, seen.bodies("POST", "/resend").length], "one message was posted, and none sent again").toEqual([1, 0]);
 
   // The chat out of the stream again. The bottom offers Next after a send until the composer changes (S7.2): it is

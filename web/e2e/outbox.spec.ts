@@ -30,7 +30,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, LIVE_WAIT_MS, paced, pairIn, test } from "./fixtures";
 import { readEnv } from "./support/env";
-import { declare, MENU_OPEN, openForm, paneHolds, paneText, scan, STRICT_TAKEN, times, typedIn, typedOnce } from "./support/fleet";
+import { declare, DIALOG_OPEN, MENU_OPEN, openForm, paneHolds, paneText, scan, STRICT_TAKEN, times, typedIn, typedOnce } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
   answeredLongAgo, answerPath, answersOf, answerWaits, arrived, backToTheStream, goOffline, goOnline, letPass, LIST_SETTLE_MS, loseAnswerOnce, member, middleOf, open, openItem, openStream, option, outbox,
@@ -49,8 +49,6 @@ const NOT_SENT_ANSWER = /^Answer 1, given \d\d:\d\d offline$/;
 
 // What dev-menu's pane says once its menu has taken option 2.
 const PERMISSIVE_TAKEN = "Using Permissive for the evaluation.";
-// What dev-permission's pane shows while its dialog is open.
-const DIALOG_OPEN = "Do you want to proceed?";
 // The protected poll that a test declares for dev-prose, and the label of its option B, which the session is typed.
 const PROTECTED_ASK = "Start the fixture deploy now?";
 const LEAVE = "Leave it";

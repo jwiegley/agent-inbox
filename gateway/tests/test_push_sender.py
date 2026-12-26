@@ -19,7 +19,6 @@ from agent_inbox.api.reads import current_counts
 from agent_inbox.clock import ts
 from agent_inbox.devfleet import fakepush
 from agent_inbox.executors import native
-from agent_inbox.executors.router import send_router_answer
 from agent_inbox.health import Notices
 from agent_inbox.lifecycle import close, inbox_badge, reopen, stream_of
 from agent_inbox.model import blank_item, summary_tag, tag_of
@@ -28,16 +27,13 @@ from agent_inbox.notify.compose import encode
 from agent_inbox.notify.pushcall import Answer
 from agent_inbox.pairing import revoke_device
 from agent_inbox.readers.catalog import HostState
-from agent_inbox.receipts import new_receipt
-from agent_inbox.readers.routerstore import RouterRow
-from agent_inbox.readers.run import RunResult
+from agent_inbox.receipts import line_receipt, new_receipt, with_receipt
 from agent_inbox.store import get_item, meta_get, notification, open_items, put_item, set_notified, txn
 from agent_inbox.vocab import NOTIFICATION, RECEIPTS, REPLACEMENTS
+from tests.fakes import FIXTURES
 from tests.helpers import (CTX_NOW, blocking_chat, contract_blocks, enrol_web, ha_answer_row, ha_due, ha_step, poll,
-                           push_ctx, pushes, router_row, run)
+                           push_ctx, pushes, run)
 from tests.test_policy import answer_refused, leave
-from tests.test_router_executor import (ANSWER, APP, ITEM, SENDING, answered, answers_row, engine_over, expired,
-                                        in_its_run, r1, recording)
 
 D1 = json.loads(contract_blocks("1.7")[0])
 NOTHING = "0" * 22
@@ -1104,41 +1100,46 @@ def test_a_line_whose_item_closed_again_and_well_before_its_attempt_is_dropped_u
 
 
 # CC-232's second round, after the review of 3066d561..93964d4c: a close whose reason went well may yet have left his
-# own answer unsent, refused or uncertain at that moment, by the dialog's timer or by a row that went elsewhere. Such a
-# close failed (`policy.left_unsent`), and its line is the receipt's text. Each way below ends in one.
-def timer_denied(ctx):
-    """His answer on its way, which R1 says the dialog's timer denied before its Enter (`executors.router._EXPIRED`):
-    Not sent, and the item closed with its question. A development context's launcher runs nothing while the fixture
-    fleet's tmux directory is missing (`launch.call_launcher`); it is made here, and the recording runner stands in for
-    the launcher, so that nothing is run at all."""
+# own answer unsent, refused or uncertain at that moment. Such a
+# close failed (`policy.left_unsent`), and its line is the receipt's text.
+ITEM = "qna:2b3b5c56de32"
+ANSWER = {"answer_id": "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", "choice": "1", "device_id": "7c1e2b9a40d3",
+          "path": "screen"}
+
+
+def answered(ctx):
+    """d1 `sending` with the app's answer ANSWER, and the answer's row of `answers`, as the answer call and its applier
+    leave them."""
+    sending = {"state": "sending", "code": None, "text": "Sending 1", "at": ts(CTX_NOW)}
+    item = json.loads((FIXTURES / "item_d1.json").read_text())
+    item.update(seq=0, rev=0, display_digest="", tag="", state="sending", stream=None, answer={
+        "answer_id": ANSWER["answer_id"], "by": "app", "device_id": ANSWER["device_id"], "via": None, "path": "screen",
+        "choice": "1", "condition": None, "text": None, "given_at": ts(CTX_NOW), "hold_id": None, "due_at": None,
+        "receipt": sending, "decision": None})
+    put_item(ctx.db, item, CTX_NOW, ctx.tag_key)
+    ctx.db.execute("INSERT INTO answers VALUES (?, ?, 'answer', ?, ?, NULL, 'sending', ?, '{}', NULL, ?)",
+                   (ANSWER["device_id"], ANSWER["answer_id"], ITEM, "0" * 64, json.dumps(sending), CTX_NOW))
+
+
+def left(ctx, state, code=None):
+    """His answer on its way, and the item closed with its question before it was recorded, the answer's receipt of that
+    moment `state`, as the withdrawal's close writes both (`Withdrawal._close`)."""
     answered(ctx)
-    ctx.cfg.tmux_tmpdir.mkdir(parents=True, exist_ok=True)
-    ctx.run = recording([expired()], [])
-    run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    now = ctx.clock.now()
+    receipt = line_receipt(state, code, now, ctx.cfg.tz)
+    item = close(get_item(ctx.db, ITEM), "resolved_elsewhere", "question_gone", now, ctx.cfg.tz)
+    with txn(ctx.db):
+        put_item(ctx.db, with_receipt(item, ANSWER["device_id"], ANSWER["answer_id"], receipt), now, ctx.tag_key)
 
 
-def row_expired(ctx):
-    """His answer uncertain and back in its run, whose row the engine then reads `expired` (`Withdrawal`'s rule 1): Not
-    sent, and the item closed with its question."""
-    in_its_run(ctx, "uncertain", {**SENDING, "state": "uncertain", "text": "Uncertain: check the session"})
-    run(engine_over(ctx, [router_row(status="expired", reply=APP)], ctx.clock.now()).tick())
-
-
-def row_elsewhere(ctx):
-    """His answer on its way, whose row its reply claimed and which then went `resolved_elsewhere` (`Withdrawal`'s rule
-    1): uncertain, and the item closed with its question."""
-    answered(ctx)
-    run(engine_over(ctx, [router_row(status="resolved_elsewhere", reply=APP)], ctx.clock.now()).tick())
-
-
-@pytest.mark.parametrize("unsent, line", [(timer_denied, "Not sent"), (row_expired, "Not sent"),
-                                          (row_elsewhere, "Uncertain: check the session")],
-                         ids=["the dialog's timer", "its row expired", "its row went elsewhere"])
+@pytest.mark.parametrize("unsent, line", [(("refused", "changed"), RECEIPTS[("refused", "changed")]),
+                                          (("uncertain",), "Uncertain: check the session")],
+                         ids=["refused", "uncertain"])
 def test_a_close_that_left_his_own_answer_unsent_is_sent_the_receipts_line(tmp_path, unsent, line):
     ctx, posts, (mac,) = push_ctx(tmp_path)
     poll(ctx)
     ha_due(ctx)
-    unsent(ctx)
+    left(ctx, *unsent)
     item = get_item(ctx.db, ITEM)
     assert (item["state"], item["stream"], item["reason"]["code"]) == ("resolved_elsewhere", None, "question_gone")
     assert item["answer"]["receipt"]["text"] == line and item["answer"]["receipt"]["at"] == item["reason"]["at"]
@@ -1162,9 +1163,11 @@ def test_an_older_refusal_of_his_answer_leaves_a_later_close_that_went_well_sile
     poll(ctx)
     ha_due(ctx)
     answered(ctx)
-    ctx.cfg.tmux_tmpdir.mkdir(parents=True, exist_ok=True)   # as `timer_denied` makes it
-    ctx.run = recording([r1("refused", "changed")], [])
-    run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    now = ctx.clock.now()
+    receipt = line_receipt("refused", "changed", now, ctx.cfg.tz)
+    item = close(get_item(ctx.db, ITEM), "refused", "refused", now, ctx.cfg.tz, line=receipt["text"])
+    with txn(ctx.db):
+        put_item(ctx.db, with_receipt(item, ANSWER["device_id"], ANSWER["answer_id"], receipt), now, ctx.tag_key)
     refused = get_item(ctx.db, ITEM)
     assert (refused["state"], refused["stream"], refused["answer"]["receipt"]["state"]) == (
         "refused", "blocking", "refused")
@@ -1225,70 +1228,6 @@ def test_stale_never_names_an_item_out_of_the_stream_that_is_no_close(tmp_path):
     assert stored["stream"] is None and not policy.closed(stored)
     assert ctx.db.execute("SELECT closed_at FROM push_cards").fetchone()["closed_at"] == CTX_NOW + 1
     assert sender._stale(mac, "0" * 16) == []
-
-
-# CC-232's third round, after the scoped re-review of 93964d4c..6ae64cad. Two writes settle one answer when the
-# engine's rule 1 reads the row while R1 is still at work: rule 1 closes the item with its question and settles his
-# answer unsent in that close, and R1's own outcome lands a moment later (`executors.router._write`). The close's
-# receipt stands on the item, by which the close is said, once; the answer's row of `answers` takes R1's.
-@pytest.mark.parametrize("row, reply, line", [
-    ("expired", expired(), "Not sent"),                                              # R1's own `expired`, 50 ms on
-    ("resolved_elsewhere", RunResult(None, None, 0, "0" * 64, True), "Uncertain: check the session")],
-    ids=["its row expired", "its row went elsewhere"])
-def test_rule_1s_close_during_r1s_call_keeps_its_own_receipt_and_is_said_once(tmp_path, row, reply, line):
-    ctx, posts, (mac,) = push_ctx(tmp_path)
-    poll(ctx)
-    ha_due(ctx)
-    answered(ctx)
-    ctx.cfg.tmux_tmpdir.mkdir(parents=True, exist_ok=True)   # as `timer_denied` makes it
-    rows = [router_row(status=row, reply=APP)]
-    ctx.read_row = lambda qid: RouterRow(**rows[0])
-
-    async def runner(argv, *, stdin=None, timeout, env=None):
-        # R1 at work when the row changes: the engine's tick reads it and closes the item, and R1 returns 50 ms on
-        await engine_over(ctx, rows, ctx.clock.now()).tick()
-        ctx.clock.t += 0.05
-        return reply if isinstance(reply, RunResult) else RunResult(0, reply, 1, "0" * 64, False)
-    ctx.run = runner
-    run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
-    landed = ts(ctx.clock.now())                                                         # R1's outcome, 50 ms on
-    item = get_item(ctx.db, ITEM)
-    assert (item["stream"], item["reason"]["code"], item["answer"]["receipt"]["text"]) == (None, "question_gone", line)
-    ha_step(ctx, 1); ha_step(ctx, 30)
-    said = [(payload["kind"], payload["body"]) for _, payload in pushes(ctx)[1:]]
-    assert said == [("replacement", line)] and posts == []                               # once
-    assert item["answer"]["receipt"]["at"] == item["reason"]["at"] != landed == answers_row(ctx)["at"]
-    poll(ctx, item_id="qna:aaaaaaaaaaaa")
-    ha_due(ctx)
-    assert pushes(ctx)[-1][1]["stale"] == []                                             # and its line stands
-
-
-def test_r1s_record_after_rule_1s_uncertain_close_reaches_the_item_and_the_close_is_said_by_nothing(tmp_path):
-    # CC-232's fourth round: the row went elsewhere under his answer's own reply while R1 was at work, and rule 1 closed
-    # the item, the answer uncertain; then R1 recorded it. `recorded` goes forward over that `uncertain`, on the item as
-    # on the answer's row: the answer went through, no line says the close, and the next push names its card.
-    ctx, posts, (mac,) = push_ctx(tmp_path)
-    poll(ctx)
-    ha_due(ctx)
-    answered(ctx)
-    ctx.cfg.tmux_tmpdir.mkdir(parents=True, exist_ok=True)   # as `timer_denied` makes it
-    rows = [router_row(status="resolved_elsewhere", reply=APP)]
-
-    async def runner(argv, *, stdin=None, timeout, env=None):
-        await engine_over(ctx, rows, ctx.clock.now()).tick()
-        assert get_item(ctx.db, ITEM)["answer"]["receipt"]["state"] == "uncertain"   # rule 1's close
-        ctx.clock.t += 0.05
-        return RunResult(0, r1("recorded"), 1, "0" * 64, False)
-    ctx.run = runner
-    run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
-    item = get_item(ctx.db, ITEM)
-    ha_step(ctx, 1); ha_step(ctx, 30)
-    assert len(pushes(ctx)) == 1 and posts == []                                         # no line
-    assert (item["reason"]["code"], item["answer"]["receipt"]["state"], answers_row(ctx)["state"]) == (
-        "question_gone", "recorded", "recorded")
-    poll(ctx, item_id="qna:aaaaaaaaaaaa")
-    ha_due(ctx)
-    assert pushes(ctx)[-1][1]["stale"] == [item["tag"]]                                  # and its card taken away
 
 
 # The Confirm of a task list's whole review (C8.29; `executors.native`) ends three ways that close its item with his

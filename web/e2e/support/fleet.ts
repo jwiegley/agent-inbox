@@ -13,7 +13,7 @@
 // set to queue what it is sent, dev-menu's form and its menu of seven opened
 // and settled back to its own menu, and a commit made for the router review.
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { expect } from "@playwright/test";
 import { readEnv } from "./env";
@@ -49,6 +49,11 @@ const PANE_LINES = 40;
 
 // What dev-menu's pane shows while its menu is open: the menu's last line.
 export const MENU_OPEN = "Enter to select";
+// What dev-permission's pane shows while its dialog is open: the title under which Codex asks whether a command may run.
+export const DIALOG_OPEN = "Would you like to run the following command?";
+// The labels of dev-menu's first option and of dev-permission's two, as their items show them.
+export const STRICT = "Strict (Recommended)";
+export const YES = "Yes, proceed", NO = "No, and tell Codex what to do differently";
 // What dev-menu's pane says once its menu has taken option 1.
 export const STRICT_TAKEN = "Using Strict (Recommended) for the evaluation.";
 // The id of the steward's question, which the fleet asks once.
@@ -63,9 +68,9 @@ export function fleet(args: string[]): Done {
   return inbox(["dev-fleet", ...args]);
 }
 
-// A fresh question of dev-approve's, the fleet's one session whose own call
-// the development gateway reads itself and makes the call's own item of,
-// with no router's card (gateway/README.md, "In development"): Approve or
+// A fresh question of dev-approve's, a session whose own call the
+// development gateway reads itself and makes the call's own item of
+// (gateway/README.md, "In development"): Approve or
 // Reject, of a plain question, or with `protected` of one that the risk
 // vocabulary classes protected. The session is no part of the fleet that
 // `up` starts: it is there from this call until `endOwnCall`. The gateway
@@ -226,13 +231,36 @@ export function scan(): void {
   if (done.status !== 0) throw new Error("dev-fleet scan failed: " + done.stderr.trimEnd());
 }
 
-// A fresh menu on dev-menu, or a fresh dialog on dev-permission, with `esc`
-// the dialog whose No row takes no text; then a pass, so that it is paged.
+// How long hera takes at the most to hear that a question was answered in its pane: her round of the sessions' records, every 10 s, and her tick, every 5 s; and a second.
+const HEARD_MS = 16_000;
+
+// Once `title`, dev-menu or dev-permission, stands at its prompt, hera has
+// heard of the answer before its next question is asked: the question
+// answered would else be a row beside the next one, or in its place, until
+// she had. The answer is as old as the session's live state (the gateway's
+// devfleet/talkback.py).
+function heard(title: string): void {
+  const text = paneText(title);
+  if (text.includes(MENU_OPEN) || text.includes(DIALOG_OPEN)) return;
+  if (title === "dev-menu" && declaredAtADialog) {
+    declaredAtADialog = false;
+    later(title, "Never mind.", { unposted: true });
+  }
+  const id = session(title).split("_").at(-1) ?? "", live = join(readEnv().fleetDir, "live");
+  const said = existsSync(live) ? readdirSync(live).find((name) => name.startsWith(id)) : undefined;
+  const left = said === undefined ? 0 : HEARD_MS - (Date.now() - statSync(join(live, said)).mtimeMs);
+  if (left > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, left);
+}
+
+// A fresh menu on dev-menu, or a fresh dialog on dev-permission, each a call
+// of the session's own that the development gateway reads itself, within
+// about 10 s and a tick; then a pass, for what the prose sessions ask.
 // The fleet refuses while the session's form is still open: that is no
 // failure, since the form a test asked for is then there. Any other refusal
 // is thrown.
-export function openForm(title: "dev-menu" | "dev-permission", options: { esc?: boolean } = {}): void {
-  const done = fleet(["menu", title, ...(options.esc === true ? ["--esc"] : [])]);
+export function openForm(title: "dev-menu" | "dev-permission"): void {
+  heard(title);
+  const done = fleet(["menu", title]);
   const stillOpen = title + " has a call still open: answer it first";
   if (done.status !== 0 && done.stderr.trimEnd() !== stillOpen)
     throw new Error("dev-fleet menu " + title + " failed; it printed:\n" + said(done));
@@ -247,6 +275,7 @@ export function openForm(title: "dev-menu" | "dev-permission", options: { esc?: 
 // refusal is thrown with what it printed: the form that the test asked for
 // is not the one that stands.
 export function menuOf(kind: "form" | "seven"): void {
+  heard("dev-menu");
   const done = fleet(["menu", "dev-menu", "--" + kind]);
   if (done.status !== 0) throw new Error("dev-fleet menu dev-menu --" + kind + " failed; it printed:\n" + said(done));
   scan();
@@ -267,6 +296,7 @@ const SETTLE_WAIT_MS = 1_000;
 export function settleMenu(): void {
   let refused = "";
   for (let tries = 0; tries < SETTLE_TRIES; tries += 1) {
+    heard("dev-menu");
     const done = fleet(["menu", "dev-menu"]);
     if (done.status === 0) {
       scan();
@@ -517,6 +547,39 @@ export async function answerMenuInThePane(): Promise<void> {
   if (paneText("dev-menu").includes(MENU_OPEN)) paneKeys("dev-menu", ["Enter"]);
   await expect.poll(() => paneText("dev-menu"), "dev-menu's pane has left its menu").not.toContain(MENU_OPEN);
   scan();
+}
+
+// A question declared for dev-menu, its own menu answered: hera pins it over
+// the composer of the session's chat, as she pins no question of a call of
+// the session's own, whose chat takes no message and has no composer until
+// the call is over (CC-170). Its options are A, Keep, and B, Let go. The
+// session stands at a dialog that hera reads no call of, so that agent-deck
+// refuses what is sent to it, `menu_open`, and types nothing, until
+// `atItsPrompt`; the question's answer is taken there alone. Given back: the
+// question's id. One declared before it leaves, since the session has said
+// more, and is a row for as long as hera has not heard of it (`asksAlone`);
+// and the last one leaves so before the session's next menu (`heard`).
+let declaredAtADialog = false;
+export async function declareAtADialog(): Promise<string> {
+  await answerMenuInThePane();
+  declaredAtADialog = true;
+  const id = "ask:" + declare("dev-menu", ["--ask", "Keep the fixture policy as it is?", "--option", "A|Keep", "--option", "B|Let go", "--blocking"]);
+  standsAt("interactive-menu");
+  scan();
+  return id;
+}
+export function atItsPrompt(): void {
+  standsAt("idle-at-empty-prompt");
+}
+function standsAt(substate: string): void {
+  const done = fleet(["set", "dev-menu", "substate=" + substate]);
+  if (done.status !== 0) throw new Error("dev-fleet set dev-menu substate=" + substate + " failed: " + done.stderr.trimEnd());
+}
+
+// dev-permission's dialog answered, Yes, in its pane, where it still stands: the gateway reads it over at its next round, some 10 s on at the most.
+export async function answerDialogInThePane(): Promise<void> {
+  if (paneText("dev-permission").includes(DIALOG_OPEN)) paneKeys("dev-permission", ["Enter"]);
+  await expect.poll(() => paneText("dev-permission"), "dev-permission's pane has left its dialog").not.toContain(DIALOG_OPEN);
 }
 
 // The fleet's two sessions that take prose, by their titles: each draws a composer under its last response, and

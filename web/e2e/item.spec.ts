@@ -40,14 +40,14 @@
 import type { Page, Route } from "@playwright/test";
 import { fixture } from "../test/support/node";
 import { expect, LIVE_WAIT_MS, NOT_FOUND_LINE, paced, pairIn, takeLines, test } from "./fixtures";
-import { carriesNoThenChat } from "./support/chat";
 import { CONFLICT_LINE, digestOf, objectOf, withItem, ZEROS } from "./support/digest";
+import { declaredPoll } from "./support/appPage";
 import { readEnv } from "./support/env";
-import { declare, fleet, openForm, paneHolds, paneText, scan, STEWARD_QUESTION, typedIn, typedOnce } from "./support/fleet";
+import { answerDialogInThePane, declare, fleet, later, NO, openForm, paneHolds, paneText, scan, STEWARD_QUESTION, STRICT, typedIn, typedOnce, YES } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
 import {
-  ACT_WAIT_MS, alter, AT_ONCE_MS, backToTheStream, chatNeedsThePane, dump, FRAMES_MS, goOffline, goOnline, HAND_MS, HOLD_S, itemWrites, join, letPass, listedIds, live, longStream,
-  member, middleOf, nextOf, noticeSaid, ofOpenItems, onlyPolls, onlyQuestions, open, openByLink, openItem, openListAnew, openStream, option, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf, saidBy, SECOND_WORD_MS, SETTLE_MS, setVisibility,
+  ACT_WAIT_MS, alter, AT_ONCE_MS, backToTheStream, noEscapes, dump, FRAMES_MS, goOffline, goOnline, HAND_MS, HOLD_S, itemWrites, join, letPass, listedIds, live, longStream,
+  member, middleOf, nextOf, noticeSaid, ofOpenItems, onlyQuestions, open, openByLink, openItem, openListAnew, openStream, option, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf, saidBy, SECOND_WORD_MS, SETTLE_MS, setVisibility,
   standInClipboard,
   stopClock, takeCutLines, takeSelectReports, timeTheAdvance, watch, WRITE_WAIT_MS,
 } from "./support/page";
@@ -220,8 +220,8 @@ test("aChatThatIsTheRowTheScreenComesToShowsOnItsOwnScreenAtOnce", async ({ fres
   // The list: its questions, and then its chats.
   const rows = (await listedIds(page)).filter((one) => one !== "");
   const firstChat = rows.findIndex((one) => one.startsWith("chat:")), questions = rows.slice(0, firstChat < 0 ? 0 : firstChat), talk = rows[firstChat] ?? "";
-  expect([questions.length >= 2, questions.every((one) => !one.startsWith("page:")), talk.startsWith("chat:")],
-    "two questions and more, and a chat under the questions: " + rows.join(" ")).toEqual([true, true, true]);
+  expect([questions.length >= 2, talk.startsWith("chat:")],
+    "two questions and more, and a chat under the questions: " + rows.join(" ")).toEqual([true, true]);
   // The top question, and the down chevron from each question to the one under it.
   await open(page, rowOf(page, String(questions[0])));
   for (const under of questions.slice(1)) {
@@ -277,7 +277,6 @@ test("theItemScreenReadsAsTheDesignDrawsIt", async ({ page }, info) => {
   openForm("dev-menu");
   openForm("dev-permission");
   await openStream(page);
-  const carried = await carriesNoThenChat(page);
   const options = page.getByTestId("option");
 
   await openItem(page, "dev-menu");
@@ -285,13 +284,13 @@ test("theItemScreenReadsAsTheDesignDrawsIt", async ({ page }, info) => {
   await expect(page.getByTestId("item-status")).toHaveText(/^Waiting at a menu for/);
   await expect(page.getByTestId("panel-question")).toHaveText("Which policy should be used for this evaluation?");
   await expect(page.getByTestId("panel-default")).toHaveText("No deadline. The session waits.");
-  await expect(options.first()).toHaveAttribute("data-recommended", "true");
+  await expect(options.first().locator(".item-option-label")).toHaveText(STRICT);
   // The order of the screen (John's words of 2026-12-03; J121: "I want the buttons to be at the very top with the description and clarification below", and
   // J124: "I want the order to be: Title, Metadata, Buttons, Description"): right under the bar the question and then the header's lines, in a part of their
   // own; under it the panel with the answers; and under the panel what scrolls. The answers come after the title and before the description in the
-  // document too, whose order Tab follows. The description is the capture's label, which is drawn once the item has been read whole, a moment after
+  // document too, whose order Tab follows. The description is what the menu's one question is under, which is drawn once the item has been read whole, a moment after
   // its options in a WebKit: it is awaited, where the order was read at once and found no description there.
-  await expect(page.getByTestId("item-capture-toggle")).toBeVisible();
+  await expect(page.getByTestId("item-context")).toBeVisible();
   const order = await page.getByTestId("item").evaluate((root) => {
     const boxOf = (found: Element | null): DOMRect => {
       if (found === null) throw new Error("the item's screen lacks a part");
@@ -299,40 +298,26 @@ test("theItemScreenReadsAsTheDesignDrawsIt", async ({ page }, info) => {
     };
     const bar = boxOf(root.querySelector(":scope > .bar")), top = boxOf(root.querySelector(":scope > .item-top")), panel = boxOf(root.querySelector(":scope > .panel"));
     const scroller = root.querySelector(":scope > .item-scroll"), asked = root.querySelector('[data-testid="panel-question"]'), head = root.querySelector('[data-testid="item-header"]');
-    const first = root.querySelector('[data-testid="option"]'), capture = root.querySelector('[data-testid="item-capture-toggle"]');
+    const first = root.querySelector('[data-testid="option"]'), context = root.querySelector('[data-testid="item-context"]');
     const follows = (a: Element | null, b: Element | null): boolean => a !== null && b !== null && (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
     return {
       theTitleUnderTheBar: Math.abs(top.top - bar.bottom) <= 1, theQuestionOverTheHeader: boxOf(asked).bottom <= boxOf(head).top + 1 && boxOf(head).bottom <= top.bottom + 1,
       thePanelUnderTheTitle: Math.abs(panel.top - top.bottom) <= 1, whatScrollsUnderThePanel: Math.abs(boxOf(scroller).top - panel.bottom) <= 1,
-      theDescriptionInWhatScrolls: capture !== null && scroller !== null && scroller.contains(capture) && boxOf(capture).top >= panel.bottom,
-      inTheDocument: follows(asked, head) && follows(head, first) && follows(first, capture),
+      theDescriptionInWhatScrolls: context !== null && scroller !== null && scroller.contains(context) && boxOf(context).top >= panel.bottom,
+      inTheDocument: follows(asked, head) && follows(head, first) && follows(first, context),
     };
   });
   expect(order).toEqual({ theTitleUnderTheBar: true, theQuestionOverTheHeader: true, thePanelUnderTheTitle: true, whatScrollsUnderThePanel: true, theDescriptionInWhatScrolls: true, inTheDocument: true });
-  // The menu's context is a terminal's raw capture: it stands under the panel, shut, and opens in place at its label (the owner's ruling of 2026-11-30).
-  await expect(page.getByTestId("item-context")).toHaveCount(0);
-  await expect(page.getByTestId("item-capture-toggle")).toHaveAttribute("aria-expanded", "false");
-  await page.getByTestId("item-capture-toggle").click();
-  await expect(page.getByTestId("item-context")).toHaveAttribute("data-format", "pane");
-  await page.getByTestId("item-capture-toggle").click();
-  await expect(page.getByTestId("item-context")).toHaveCount(0);
   await expect(page.getByTestId("item-position")).toHaveText(/^\d+ of \d+$/);
 
   // Under 700 CSS pixels the item's screen is the one pane, and the list is behind it.
   if (info.project.name.endsWith("-phone")) await page.getByTestId("item-back").click();
   await openItem(page, "dev-permission");
-  await expect(page.getByTestId("item-header")).toHaveText(/^YES\/NO ! \u00B7 dev-permission \u00B7 hera \u00B7 /);
+  await expect(page.getByTestId("item-header")).toHaveText(/^POLL ! \u00B7 dev-permission \u00B7 hera \u00B7 /);
   await expect(page.getByTestId("panel-command")).toContainText("pytest -q gateway/tests");
-  // The refusing option stands first, and Chat is No, then chat; where the router copy takes none (C8.9's
-  // `no_then_chat`), Chat is titled by itself and disabled under hera's reason.
-  await expect(options.first()).toHaveAttribute("data-key", "3");
-  await expect(options.first().locator(".item-option-label")).toHaveText("No");
-  if (carried) {
-    await expect(page.getByTestId("escape-chat")).toHaveText("Chat (No, then chat)");
-    await expect(page.getByTestId("escape-chat")).toBeEnabled();
-  } else {
-    await chatNeedsThePane(page);
-  }
+  // Its two answers, the dialog's standing permission none of them; and no Reply and no Chat, which the dialog has no row for.
+  await expect(options.locator(".item-option-label")).toHaveText([YES, NO]);
+  await noEscapes(page);
 });
 
 test("aNoticeIsReadAndThePassGoesOn", async ({ page, guard, browserName }, info) => {
@@ -536,7 +521,7 @@ test("anItemsMenuIsShutByAHiddenPageAndByAPaneAndADigitThenAnswers", async ({ fr
     await expect(option(page, key)).toBeEnabled({ timeout: WRITE_WAIT_MS });
     await page.waitForTimeout(HAND_MS);
     await page.keyboard.press(key);
-    await expect(page.getByTestId("strip-line")).toHaveText("Answered " + (key === "1" ? "Strict" : "Permissive") + " \u00B7 dev-menu");
+    await expect(page.getByTestId("strip-line")).toHaveText("Answered " + (key === "1" ? STRICT : "Permissive") + " \u00B7 dev-menu");
     await expect.poll(answers).toEqual(sent.map((one) => [one, "keyboard"]));
     await expect.poll(() => seen.responses("POST", "/answer").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual(sent.map(() => 202));
     await undo.click();
@@ -593,7 +578,6 @@ test("anItemJustDrawnTakesNoTapUntilItsWaitIsOver", async ({ fresh, guard, brows
   // it moves on to from the one is the other.
   await page.getByTestId("filter-open").click();
   await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
-  await page.locator('[data-testid="filter-kind"][data-kind="yesno"]').check();
   await page.getByTestId("filter-risky").check();
   await page.getByTestId("filter-done").click();
   await expect(rows).toHaveCount(2);
@@ -785,6 +769,8 @@ test("aKeyAtOnceAfterTheScreenChangedAnswersNothing", async ({ fresh, guard, bro
   test.setTimeout(WAIT_TEST_MS);
   // The clock is the test's own from before the first page of the profile.
   await fresh.clock.install();
+  // dev-permission's dialog is answered, so that the filtered list holds the test's three polls alone.
+  await answerDialogInThePane();
   openForm("dev-menu");
   const seen = watch(fresh);
   const { page } = await pairIn(fresh, uniqueName("keys"));
@@ -799,15 +785,16 @@ test("aKeyAtOnceAfterTheScreenChangedAnswersNothing", async ({ fresh, guard, bro
   const item = page.getByTestId("item"), menu = question(page, "dev-menu"), joined = rowOf(page, JOINED_POLL), poll = rowOf(page, asked);
   await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
   await expect(poll).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(question(page, "dev-permission"), "the dialog answered in the pane has left the list").toHaveCount(0, { timeout: ROW_WAIT_MS });
   await expect(joined).toBeVisible();
   const id = (await menu.getAttribute("data-item")) ?? "";
   const write = (of: string): string => "/v1/items/" + of + "/answer";
-  // The pass walks the stream under its filter, here its polls that are not risky: the declared one, dev-menu's and
+  // The pass walks the stream under its filter, here its polls: the declared one, dev-menu's and
   // the joined one.
   await page.getByTestId("filter-open").click();
   await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
   await page.getByTestId("filter-done").click();
-  await expect(page.getByTestId("row")).toHaveCount(3);
+  await expect(page.getByTestId("row")).toHaveCount(3, { timeout: ROW_WAIT_MS });
   // The declared poll's item, read whole, is served with a digest that is not its own: it comes as a change of the item on screen.
   const differs = "C5.1: display digest differs: " + asked;
   const end = await alter(page, ASK_READS, (answer) => (member(member(answer, "item"), "id") === asked ? withItem(answer, { display_digest: ZEROS }) : answer));
@@ -896,7 +883,7 @@ test("theStripsUndoBringsTheItemBackWhileTheFilterIsOpen", async ({ page, profil
   const answeredUnderTheFilter = async (count: number): Promise<string> => {
     await expect(option(page, "1")).toBeEnabled({ timeout: WRITE_WAIT_MS });
     await option(page, "1").click();
-    await expect(line).toHaveText("Answered Strict \u00B7 dev-menu");
+    await expect(line).toHaveText("Answered " + STRICT + " \u00B7 dev-menu");
     // The screen goes on from the item at the tap (J104).
     await expect(page.locator('[data-testid="item"][data-item="' + id + '"]'), "the pass has moved on").toHaveCount(0);
     await expect.poll(() => answers().map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual(Array.from({ length: count }, () => 202));
@@ -946,26 +933,26 @@ test("theStripsUndoBringsTheItemBackWhileTheFilterIsOpen", async ({ page, profil
 // the notice over the top of the panel; since J95 it stands in the foot band, under the panel, whose room is there
 // always, and the freshness line kept a row of one height, over which a line that wrapped lay. Since J116 (John's
 // ruling of 2026-12-02) an item's page has no such row: the line is its dot and one word in the bar's end, a
-// control of one size whatever the line says, and its words are its name. In a window 479 px tall, dev-menu's question open: Chat about this is refused by
+// control of one size whatever the line says, and its words are its name. In a window 479 px tall, a declared question open: Chat about this is refused by
 // the test in hera's own form, whose line the page shows as its passing notice for 2 s; and the page's syncs are
 // given a health that says the scanner silent and the notifications down, by which the freshness line gains two
 // segments, in its name, and its control stands as it stood. Every option is read before, while and after each line stands.
 test("noLineMovesAnOptionAsItComesAndGoes", async ({ page, profile, guard }, info) => {
   test.skip(!info.project.name.endsWith("-phone"), "the phone projects: one pane, in which the lines stand over the item");
-  openForm("dev-menu");
+  const id = declaredPoll("Which line may move an option?");
   const seen = watch(profile.context);
   const size = page.viewportSize();
   if (size === null) throw new Error("the window has no size");
   await page.setViewportSize({ width: size.width, height: SHORT_WINDOW_PX });
   await openStream(page);
-  const id = await openItem(page, "dev-menu");
+  await open(page, rowOf(page, id));
   const item = page.getByTestId("item"), notice = page.getByTestId("stream-line"), chat = page.getByTestId("escape-chat");
   await expect(item).toHaveAttribute("data-context-behind", "true");
   // Chat is brought into the panel's view before anything is read, so that the press on it scrolls nothing.
   await chat.scrollIntoViewIfNeeded();
   await expect(chat).toBeEnabled();
   const before = await standsAtRest(page, OPTIONS, PANEL);
-  expect(Object.keys(before.boxes).length, "the options of dev-menu's question, of " + JSON.stringify(before)).toBeGreaterThan(1);
+  expect(Object.keys(before.boxes).length, "the options of the question, of " + JSON.stringify(before)).toBeGreaterThan(1);
   expect(outsideTheWindow(before), "the options that reach outside the window").toEqual([]);
   expect([before.notice, before.noticeHeight], "no notice stands yet").toEqual(["", 0]);
 
@@ -1015,6 +1002,9 @@ test("noLineMovesAnOptionAsItComesAndGoes", async ({ page, profile, guard }, inf
   // Nothing was written to any item but the Chat that the test refused, and the browser wrote its one line for that refusal.
   expect(itemWrites(seen), "the writes to items").toEqual(["/v1/items/" + id + "/chat"]);
   expect(takeLines(guard, UNPROCESSABLE_LINE), "the browser's line for the staged refusal").toBe(1);
+  // The session goes on without an answer, so that the question stands for no test after this.
+  later("dev-prose", "Never mind.", { unposted: true });
+  scan();
 });
 
 // The one poll that `longStream(page, 0, 1)` joins to a page's syncs (e2e/support/page.ts).
@@ -1040,6 +1030,7 @@ async function loggedDepths(page: Page, id: string): Promise<{ outcome: unknown;
 // a device of the test's own: until J125 (John's word of 2026-12-03) it was the steward's question, which is no row
 // now, and dev-menu's was then the list's one poll, at whose answer the pass ended.
 test("aRefusedAnswerHeWentOnFromLeavesTheItemHeIsOnAndItsSheetAsTheyAre", async ({ fresh, guard, browserName }, info) => {
+  await answerDialogInThePane();
   openForm("dev-menu");
   const before = paneText("dev-menu");
   const seen = watch(fresh);
@@ -1050,7 +1041,9 @@ test("aRefusedAnswerHeWentOnFromLeavesTheItemHeIsOnAndItsSheetAsTheyAre", async 
   await openStream(page);
   const item = page.getByTestId("item"), sheet = page.getByTestId("sheet"), dialogs = page.locator(OPEN_DIALOGS), reply = page.getByTestId("escape-reply");
   await expect(question(page, "dev-menu")).toBeVisible({ timeout: ROW_WAIT_MS });
-  await onlyPolls(page);
+  await onlyQuestions(page);
+  // The dialog answered in its pane, and what the case before this one asked, leave as hera reads each: these two are the list's polls.
+  await expect.poll(async () => (await listedIds(page)).filter((one) => one !== "").length, { message: "the polls of the list", timeout: ROW_WAIT_MS }).toBe(2);
   const first = await openItem(page, "dev-menu");
   const write = "/v1/items/" + first + "/answer";
 
@@ -1080,7 +1073,7 @@ test("aRefusedAnswerHeWentOnFromLeavesTheItemHeIsOnAndItsSheetAsTheyAre", async 
     // hera's refusal, late: the strip says it, and the screen is where he is, under the sheet he opened.
     letGo();
     // It says that the answer was not sent, which answer of which session's, and hera's line as it stands (John's word of 2026-12-05).
-    await expect(page.getByTestId("strip-line")).toHaveText("Not sent \u00B7 Strict \u00B7 dev-menu \u00B7 " + CHANGED_LINE, { timeout: WRITE_WAIT_MS });
+    await expect(page.getByTestId("strip-line")).toHaveText("Not sent \u00B7 " + STRICT + " \u00B7 dev-menu \u00B7 " + CHANGED_LINE, { timeout: WRITE_WAIT_MS });
     await page.waitForTimeout(HAND_MS);
     await expect(item, "the refusal brought the screen back to nothing").toHaveAttribute("data-item", second);
     await expect(sheet, "the sheet he opened stands").toHaveAttribute("data-sheet", /^(?:reply|condition)$/);
@@ -1198,7 +1191,9 @@ test("theCoverShutsEveryDialogAndNoneReopens", async ({ fresh }, info) => {
 test("aColdItemGoesBackToTheStreamInItsOwnEntry", async ({ fresh, guard, browserName }, info) => {
   const keyboard = !info.project.name.endsWith("-phone");
   test.setTimeout(WAIT_TEST_MS);
+  // Two questions, so that the pass has another item to move to.
   openForm("dev-menu");
+  openForm("dev-permission");
   const seen = watch(fresh);
   const { page } = await pairIn(fresh, uniqueName("cold"));
   await openStream(page);
@@ -1212,6 +1207,8 @@ test("aColdItemGoesBackToTheStreamInItsOwnEntry", async ({ fresh, guard, browser
     await expect(shown).toHaveCount(0);
     await expect(stream).toBeVisible();
   };
+
+  await expect(question(page, "dev-permission")).toBeVisible({ timeout: ROW_WAIT_MS });
 
   // From its row: one new entry, which names the item, and the browser's Back leaves it.
   const atTheList = await entries();
@@ -1281,7 +1278,7 @@ test("aColdItemGoesBackToTheStreamInItsOwnEntry", async ({ fresh, guard, browser
     // pane over four rows) the down chevron on the last row ended the pass and left the pane clear. Now the pass starts again
     // there and goes on down the list: once round, the screen shows the item the walk began at, and Escape is the way back as from any item.
     were = await cold();
-    await onlyPolls(page);
+    await onlyQuestions(page);
     const polls = (await listedIds(page)).filter((one) => one !== "");
     expect(polls, "the list, held to its polls, has the item opened cold").toContain(id);
     for (const _ of polls) {
@@ -1335,7 +1332,7 @@ test("aNewItemsDepthStartsAtItsOwn", async ({ fresh, guard, browserName }) => {
   const item = page.getByTestId("item"), context = page.getByTestId("item-context"), scroller = page.locator(".item-scroll"), menu = question(page, "dev-menu");
   await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
   await expect(rowOf(page, String(other.id))).toBeVisible({ timeout: ROW_WAIT_MS });
-  await onlyPolls(page);
+  await onlyQuestions(page);
   first = (await menu.getAttribute("data-item")) ?? "";
   try {
     // The long context, scrolled to its end.
@@ -1489,7 +1486,7 @@ test("aPressInADocumentsFirstMomentsWaitsForThePageAndGoesThrough", async ({ fre
   const answers = (): string[] => itemWrites(seen).filter((path) => path.endsWith("/answer"));
   const stripLines = (): Promise<string[]> => page.evaluate((name) => [...(Reflect.get(window, name) as string[])], STRIP_LINES);
   // The strip's line of the answer while its press waits for the page's arrival.
-  const WAITING = "Waiting for hera \u00B7 Yes \u00B7 dev-permission";
+  const WAITING = "Waiting for hera \u00B7 " + YES + " \u00B7 dev-permission";
   expect(answers(), "nothing was answered before the load").toEqual([]);
 
   // The next document keeps its strip's lines, and its syncs are answered only once `give` is called.
@@ -1519,13 +1516,13 @@ test("aPressInADocumentsFirstMomentsWaitsForThePageAndGoesThrough", async ({ fre
 
     // The sync is in: the answer goes, as any answer, and is recorded.
     give();
-    await expect(strip).toHaveText("Answered Yes \u00B7 dev-permission", { timeout: LIVE_WAIT_MS });
+    await expect(strip).toHaveText("Answered " + YES + " \u00B7 dev-permission", { timeout: LIVE_WAIT_MS });
     await expect(page.getByTestId("strip-undo")).toBeVisible();
     await expect(line).toHaveAttribute("data-state", "live", { timeout: LIVE_WAIT_MS });
     await expect(strip).toHaveText("\u2713 Recorded", { timeout: RECORDED_WAIT_MS });
     await paneHolds("dev-permission", "The fixture tests pass.");
     expect(answers(), "the one answer, to the item pressed").toEqual(["/v1/items/" + id + "/answer"]);
-    expect(await stripLines(), "every line the strip drew, from the document's start").toEqual([WAITING, "Answered Yes \u00B7 dev-permission", "\u2713 Recorded"]);
+    expect(await stripLines(), "every line the strip drew, from the document's start").toEqual([WAITING, "Answered " + YES + " \u00B7 dev-permission", "\u2713 Recorded"]);
   } finally {
     give();
     await page.unroute("**/v1/sync*", kept);

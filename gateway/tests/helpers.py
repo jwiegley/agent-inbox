@@ -71,11 +71,11 @@ from agent_inbox.routercopy import COPY_FILES, COPY_KEY, STORES, CopyInfo, appro
 from agent_inbox.server import build_context
 from agent_inbox.shape.chats import shape_session_chat
 from agent_inbox.sigs import content_digest, signature_base
-from agent_inbox.sources import LiveSources, Snapshot
+from agent_inbox.sources import LiveSources, Output, Snapshot
 from agent_inbox.store import (get_item, meta_get, meta_set, open_items, open_ro, open_store, put_item,
                                put_message, txn)
 from launcher import STAND_IN_SETTINGS
-from tests.fakes import FIXTURES
+from tests.fakes import FIXTURES, FakeSources
 
 
 def run(coro):
@@ -356,6 +356,8 @@ def scripted_polls(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every poll of the file that imports this answered by its runner's script (`scripted_poll`), but for a send whose
     reply is read from a real record of the test's, and one whose runner scripts no poll: those polls are made."""
     made = conductor._own_poll
+    for kept in (conductor._POLL_FAILED, conductor._LATE_POLLED):  # kept by the process, by ids that other files use too
+        kept.clear()
 
     async def poll(ctx: Context, row: sqlite3.Row) -> dict:
         if conductor._AFTER in json.loads(row["baseline"])["state"]:
@@ -800,13 +802,27 @@ def contract_blocks(section: str) -> list[str]:
     return _JSON_BLOCK.findall(contract_section(section))
 
 
+ASKED = "ask:2b3b5c56-de32-4a7b-8c9d-0e1f2a3b4c5d"  # a question that D1's asker declared (`poll`)
+
+
 def poll(ctx: Context, item_id: str = "qna:2b3b5c56de32", **fields: object) -> dict:
     """C1.7's first example, D1's item, stored in `ctx`'s store under `item_id` with `fields` over it, and returned as
     stored: a blocking, routine poll with option 1 recommended. Its `stream` is the one its state gives it
     (`lifecycle.stream_of`), and the store fills its `seq`, `rev`, `display_digest` and `tag`, the last from the
-    context's tag key."""
+    context's tag key. Under an `ask:` id it is a question that its session declared, as an acceptance leaves one
+    (C8.12): with its declaration standing, and `ctx.sources` reading the response that asked as the session's last,
+    so that the gateway's own executor types the answer (`executors.declared`) by the runner that the test gives."""
     item = {**json.loads(contract_blocks("1.7")[0]), "id": item_id, **fields}
     item["stream"] = stream_of(item)
+    if item_id.startswith("ask:"):
+        now, session_id = ctx.clock.now(), item["asker"]["session_id"]
+        with txn(ctx.db):
+            ctx.db.execute("INSERT INTO declarations (id, session_id, at, verdict, item_id, judged_at, record, response) "
+                           "VALUES (?, ?, ?, 'item', ?, ?, '{}', ?)", (
+                               item_id.removeprefix("ask:"), session_id, now - 2, item_id, now,
+                               json.dumps({"content_version": "v1", "timestamp": now - 1, "content_sha256": "0" * 64})))
+        ctx.sources = FakeSources(now=now)
+        ctx.sources.outputs[session_id] = Output("unchanged", None, "v1", None)
     return put_item(ctx.db, item, ctx.clock.now(), ctx.tag_key)
 
 

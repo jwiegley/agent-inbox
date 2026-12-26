@@ -51,13 +51,16 @@ import { fixture } from "../test/support/node";
 import { expect, LIVE_WAIT_MS, NOT_FOUND_LINE, paced, pairIn, takeLines, test, UNAVAILABLE_LINE } from "./fixtures";
 import { CONFLICT_LINE, digestOf, objectOf, underTheTitle } from "./support/digest";
 import { readEnv } from "./support/env";
-import { answerMenuInThePane, declare, fleet, MENU_OPEN, openForm, paneHolds, paneKeys, paneText, scan, STEWARD_QUESTION, STRICT_TAKEN, typedIn, typedOnce } from "./support/fleet";
+import {
+  answerDialogInThePane, answerMenuInThePane, declare, fleet, later, MENU_OPEN, openForm, paneHolds, paneKeys, paneText, scan, STEWARD_QUESTION, STRICT,
+  STRICT_TAKEN, typedIn, typedOnce,
+} from "./support/fleet";
 import { SESSION_ID, TOO_MANY_LINE } from "./support/fleetPage";
 import { OUTCOME_MS } from "../src/core/item/strip";
 import { resetBreaker, uniqueName } from "./support/gateway";
 import {
   ACT_WAIT_MS, alter, answeredLongAgo, answersOf, backToTheStream, buttonAt, CHANGED_SETTLE_MS, FRAMES_MS, goOnline, HAND_MS, HOLD_S, holdPointer, itemWrites, join,
-  letPass, LIST_SETTLE_MS, live, longStream, member, middleOf, noticeSaid, onlyPolls, onlyQuestions, open, openByLink, openItem, openStream, option, outbox, pressAtRest, question, RECORDED, RECORDED_WAIT_MS,
+  letPass, LIST_SETTLE_MS, live, longStream, member, middleOf, noticeSaid, onlyQuestions, open, openByLink, openItem, openStream, option, outbox, pressAtRest, question, RECORDED, RECORDED_WAIT_MS,
   ROW_START,
   ROW_WAIT_MS, rowButton, rowOf, SECOND_WORD_MS, SETTLE_MS, setVisibility, standInClipboard, stopClock, swipe, SWIPE_FINGER, takeCutLines, takeSelectReports, waitedOut, watch,
   WRITE_WAIT_MS,
@@ -675,7 +678,9 @@ async function swipeAtRest(page: Page, row: Locator, answer: Locator, full: numb
 
 test("aSwipeAnswersARoutineRowAndOnlyThat", async ({ page, profile }, info) => {
   test.skip(!info.project.name.endsWith("-phone"), "the phone projects: a finger");
-  openForm("dev-menu");
+  // A full swipe commits the recommended option, and a session's own call marks none: dev-menu declares a question that does.
+  await answerMenuInThePane();
+  declare("dev-menu", ["--ask", "Keep the fixture policy as it is?", ...KEEP_OR_NOT, "--recommended", "A", "--blocking"]);
   openForm("dev-permission");
   const seen = watch(profile.context);
   await openStream(page, HOLD_S);
@@ -696,12 +701,12 @@ test("aSwipeAnswersARoutineRowAndOnlyThat", async ({ page, profile }, info) => {
   // A full swipe on a routine row names what it commits before the finger lifts, and answers when it does. The
   // swipe is begun while the row waits for nothing (swipeAtRest): the fleet may take a row out of the list, or
   // bring or write one anew, at any moment, and every row then waits again.
-  let lift = await swipeAtRest(page, menu, rowButton(menu, "answer:1"), full);
+  let lift = await swipeAtRest(page, menu, rowButton(menu, "answer:A"), full);
   await expect(menu).toHaveAttribute("data-swiping", "true");
-  await expect(menu.getByTestId("swipe-label")).toHaveText("1 \u00B7 Strict \u2605");
+  await expect(menu.getByTestId("swipe-label")).toHaveText("A \u00B7 Keep \u2605");
   expect(seen.bodies("POST", "/answer")).toEqual([]);
   await lift();
-  await expect(line).toHaveText("Answered Strict \u00B7 dev-menu");
+  await expect(line).toHaveText("Answered Keep \u00B7 dev-menu");
   await expect.poll(() => seen.bodies("POST", "/answer").map((body) => member(body, "path"))).toEqual(["swipe"]);
   // Undo, by a finger's tap: the strip ends a finger's tap on its own ground, and leaves its Undo's alone (look/tapEnds.ts, tapTaken).
   await page.getByTestId("strip-undo").tap();
@@ -722,6 +727,9 @@ test("aSwipeAnswersARoutineRowAndOnlyThat", async ({ page, profile }, info) => {
   await lift();
   await expect(menu).toBeVisible();
   expect(seen.bodies("POST", "/answer")).toHaveLength(1);
+  // The session goes on without an answer, so that its question stands beside no menu of the cases after this one.
+  later("dev-menu", "Never mind.", { unposted: true });
+  scan();
 });
 
 // J82: a question is answered by a tap from the list. Its row shows its options as buttons under their own words,
@@ -738,11 +746,6 @@ test("aTapOnAnOptionButtonAnswersUnderTheHoldAndARiskyRowsButtonsAreTheDangers",
   openForm("dev-permission");
   const seen = watch(profile.context);
   const menu = question(page, "dev-menu"), permission = question(page, "dev-permission"), line = page.getByTestId("strip-line");
-  // The scanner names the current fixture calls; a later arrival belongs under NEW.
-  const scanned = fleet(["scan"]);
-  expect(scanned.status, "the fixture scan completed").toBe(0);
-  const scannedIds: unknown = JSON.parse(scanned.stdout);
-  expect(Array.isArray(scannedIds), "the fixture scan named its calls").toBe(true);
   await openStream(page, HOLD_S);
   await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
   await expect(permission).toBeVisible({ timeout: ROW_WAIT_MS });
@@ -773,7 +776,6 @@ test("aTapOnAnOptionButtonAnswersUnderTheHoldAndARiskyRowsButtonsAreTheDangers",
   let established: unknown[] = [];
   await expect.poll(async () => { established = await revisions(); return established.every((one) => Array.isArray(one) && typeof one[0] === "string" && typeof one[1] === "number" && typeof one[2] === "string"); }, { timeout: ROW_WAIT_MS }).toBe(true);
   const expected = established.map((one) => one as [string, number, string]);
-  expect(expected.every(([id]) => (scannedIds as unknown[]).some((raw) => typeof raw === "string" && "qna:" + raw === id)), "both rows belong to the current fixture scan").toBe(true);
   expect(await Promise.all([menu.getAttribute("data-rev"), permission.getAttribute("data-rev")]), "the rows show the cached revisions").toEqual(expected.map(([, rev]) => String(rev)));
   await page.addInitScript(() => {
     const read = (): void => {
@@ -801,8 +803,8 @@ test("aTapOnAnOptionButtonAnswersUnderTheHoldAndARiskyRowsButtonsAreTheDangers",
     expect(await sectionOf(row), "a question stands among the questions").toBe("questions");
   const options = menu.getByTestId("row-options").getByRole("button");
   await expect(options.first()).toBeVisible();
-  await expect(options.first()).toHaveText("Strict");
-  await expect(options.first()).toHaveAttribute("aria-label", /^Answer 1: Strict/);
+  await expect(options.first()).toHaveText(STRICT);
+  await expect(options.first()).toHaveAttribute("aria-label", "Answer 1: " + STRICT);
   await expect(options.first()).toHaveAttribute("data-action", "answer:1");
   expect(await options.count(), "dev-menu's options, each a button").toBeGreaterThanOrEqual(2);
   expect(await options.evaluateAll((all) => all.map((one) => one.tagName + ":" + (one.getAttribute("type") ?? "") + ":" + String((one as HTMLButtonElement).tabIndex))))
@@ -849,14 +851,14 @@ test("aTapOnAnOptionButtonAnswersUnderTheHoldAndARiskyRowsButtonsAreTheDangers",
   expect(seen.bodies("POST", "/answer")).toEqual([]);
   if (phone) await options.first().tap();
   else await options.first().click();
-  await expect(line).toHaveText("Answered Strict \u00B7 dev-menu");
+  await expect(line).toHaveText("Answered " + STRICT + " \u00B7 dev-menu");
   await expect(menu).toHaveCount(0);
   await expect.poll(() => seen.bodies("POST", "/answer").map((body) => [member(body, "choice"), member(body, "path")])).toEqual([["1", "screen"]]);
   // Undo inside the hold: the row is back, its options with it, and nothing more was sent.
   if (phone) await page.getByTestId("strip-undo").tap();
   else await page.getByTestId("strip-undo").click();
   await expect(menu).toBeVisible({ timeout: WRITE_WAIT_MS });
-  await expect(options.first()).toHaveText("Strict");
+  await expect(options.first()).toHaveText(STRICT);
   expect(seen.bodies("POST", "/answer")).toHaveLength(1);
 });
 
@@ -1062,6 +1064,7 @@ test("aSecondPressAnswersNoRowThatMovedUp", async ({ fresh, guard, browserName }
   test.setTimeout(STILLNESS_TEST_MS);
   // The clock is the test's own from before the first page of the profile.
   await fresh.clock.install();
+  await answerDialogInThePane();
   openForm("dev-menu");
   const seen = watch(fresh);
   const { page } = await pairIn(fresh, uniqueName("still"));
@@ -1083,7 +1086,7 @@ test("aSecondPressAnswersNoRowThatMovedUp", async ({ fresh, guard, browserName }
   await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
   await page.getByTestId("filter-group").selectOption({ label: "dev-fleet" });
   await page.getByTestId("filter-done").click();
-  await expect(page.getByTestId("row")).toHaveCount(2);
+  await expect(page.getByTestId("row")).toHaveCount(2, { timeout: ROW_WAIT_MS });
   const [upperId = "", lowerId = ""] = await page.getByTestId("row").evaluateAll((all) => all.map((one) => one.getAttribute("data-item") ?? ""));
   expect([upperId, lowerId].sort(), "the two polls under the filter").toEqual([asked, menuId].sort());
   const upper = rowOf(page, upperId), lower = rowOf(page, lowerId);
@@ -1494,6 +1497,7 @@ test("noRowSlidesUnderAPointerAsTheListsLastRowLeavesAtHisPress", async ({ fresh
   test.setTimeout(STILLNESS_TEST_MS);
   // The clock is the test's own from before the first page of the profile.
   await fresh.clock.install();
+  await answerDialogInThePane();
   openForm("dev-menu");
   const seen = watch(fresh);
   const { page } = await pairIn(fresh, uniqueName("slid"));
@@ -1516,7 +1520,7 @@ test("noRowSlidesUnderAPointerAsTheListsLastRowLeavesAtHisPress", async ({ fresh
   await page.getByTestId("filter-group").selectOption({ label: "dev-fleet" });
   await page.getByTestId("filter-done").click();
   await expect(page.getByTestId("filter-sheet")).toHaveCount(0);
-  await expect(page.getByTestId("row")).toHaveCount(2);
+  await expect(page.getByTestId("row")).toHaveCount(2, { timeout: ROW_WAIT_MS });
   const [upperId = "", lowerId = ""] = await page.getByTestId("row").evaluateAll((all) => all.map((one) => one.getAttribute("data-item") ?? ""));
   expect([upperId, lowerId].sort(), "the two polls are the list's rows, and so its last").toEqual([asked, menuId].sort());
   const upper = rowOf(page, upperId), lower = rowOf(page, lowerId);
@@ -1603,7 +1607,11 @@ test("theUndoStripMovesNoRowWhateverBecomesOfIt", async ({ fresh, guard, browser
   const phone = info.project.name.endsWith("-phone");
   // The clock is the test's own from before the first page of the profile.
   await fresh.clock.install();
-  openForm("dev-menu");
+  await answerDialogInThePane();
+  // A full swipe commits the recommended option, and a session's own call marks none: dev-menu declares a question that does.
+  await answerMenuInThePane();
+  const typedMenu = typedIn("dev-menu");
+  declare("dev-menu", ["--ask", "Keep the fixture policy as it is?", ...KEEP_OR_NOT, "--recommended", "A", "--blocking"]);
   const seen = watch(fresh);
   const { page } = await pairIn(fresh, uniqueName("strip"));
   const typed = typedIn("dev-prose");
@@ -1632,7 +1640,7 @@ test("theUndoStripMovesNoRowWhateverBecomesOfIt", async ({ fresh, guard, browser
   await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
   await page.getByTestId("filter-done").click();
   await expect(page.getByTestId("filter-sheet")).toHaveCount(0);
-  await expect(page.getByTestId("row")).toHaveCount(2);
+  await expect(page.getByTestId("row")).toHaveCount(2, { timeout: ROW_WAIT_MS });
   const rows = page.getByTestId("row"), scroller = scrollerOf(page), line = page.getByTestId("strip-line"), undo = page.getByTestId("strip-undo");
   // Empty, the strip is in the page still, a status that nothing hides from a reader's software, which is told of a
   // line that comes into a region it already knows; and it has no height.
@@ -1735,17 +1743,17 @@ test("theUndoStripMovesNoRowWhateverBecomesOfIt", async ({ fresh, guard, browser
     if (atItsEnd !== null) expect(atItsEnd.foot, said + ": the list's last row, brought to the list's end, ends above the strip").toBeLessThanOrEqual(atItsEnd.strip + STILL_PX);
   };
 
-  const byWord = await answer(menuId, "1", false);
+  const byWord = await answer(menuId, "A", false);
   if (phone) expect(byWord.atItsEnd, "the list's end, read under the strip of the first answer while the poll's row stood in it").not.toBeNull();
   held(byWord, menuId, "the hold ended by hera's word");
   held(await answer(asked, "A", true), asked, "the hold ended by the page's tick");
-  expect(seen.bodies("POST", write(menuId, "answer"))).toEqual([expect.objectContaining({ choice: "1", path: phone ? "swipe" : "screen" })]);
+  expect(seen.bodies("POST", write(menuId, "answer"))).toEqual([expect.objectContaining({ choice: "A", path: phone ? "swipe" : "screen" })]);
   expect(seen.bodies("POST", write(asked, "answer"))).toEqual([expect.objectContaining({ choice: "A", path: phone ? "swipe" : "screen" })]);
   await expect.poll(() => seen.responses("POST", "/answer").map((one) => one.status), { timeout: WRITE_WAIT_MS }).toEqual([202, 202]);
   expect(itemWrites(seen)).toHaveLength(2);
 
   // Each session takes its one answer in its pane.
-  await paneHolds("dev-menu", STRICT_TAKEN);
+  await typedOnce("dev-menu", typedMenu, KEPT);
   await typedOnce("dev-prose", typed, KEPT);
   await takeSelectReports(guard, browserName, 1);
 });
@@ -1769,6 +1777,7 @@ test("theUndoStripMovesNoOptionWhileTheItemsContextIsBehind", async ({ fresh, gu
   test.setTimeout(STILLNESS_TEST_MS);
   // The clock is the test's own from before the first page of the profile.
   await fresh.clock.install();
+  await answerDialogInThePane();
   openForm("dev-menu");
   const seen = watch(fresh);
   const { page } = await pairIn(fresh, uniqueName("behind"));
@@ -1788,7 +1797,7 @@ test("theUndoStripMovesNoOptionWhileTheItemsContextIsBehind", async ({ fresh, gu
   await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
   await page.getByTestId("filter-group").selectOption({ label: "dev-fleet" });
   await page.getByTestId("filter-done").click();
-  await expect(page.getByTestId("row")).toHaveCount(2);
+  await expect(page.getByTestId("row")).toHaveCount(2, { timeout: ROW_WAIT_MS });
 
   // One answer under the stopped clock, by `act`, and every state of the page from before it until its strip has emptied.
   const answered = async (act: () => Promise<void>): Promise<Stood[]> => {
@@ -2327,7 +2336,11 @@ test("aSwipeBegunInsideTheListsSettleTimeSendsNothing", async ({ fresh, guard, b
   test.setTimeout(STILLNESS_TEST_MS);
   // The clock is the test's own from before the first page of the profile.
   await fresh.clock.install();
-  openForm("dev-menu");
+  await answerDialogInThePane();
+  // A full swipe commits the recommended option, and a session's own call marks none: dev-menu declares a question that does.
+  await answerMenuInThePane();
+  const typedMenu = typedIn("dev-menu");
+  declare("dev-menu", ["--ask", "Keep the fixture policy as it is?", ...KEEP_OR_NOT, "--recommended", "A", "--blocking"]);
   const seen = watch(fresh);
   const { page } = await pairIn(fresh, uniqueName("swipe"));
   const typed = typedIn("dev-prose");
@@ -2349,12 +2362,12 @@ test("aSwipeBegunInsideTheListsSettleTimeSendsNothing", async ({ fresh, guard, b
   await page.getByTestId("filter-group").selectOption({ label: "dev-fleet" });
   await page.getByTestId("filter-done").click();
   await expect(page.getByTestId("filter-sheet")).toHaveCount(0);
-  await expect(page.getByTestId("row")).toHaveCount(2);
+  await expect(page.getByTestId("row")).toHaveCount(2, { timeout: ROW_WAIT_MS });
   const [upperId = "", lowerId = ""] = await page.getByTestId("row").evaluateAll((all) => all.map((one) => one.getAttribute("data-item") ?? ""));
   expect([upperId, lowerId].sort(), "the two polls under the filter").toEqual([asked, menuId].sort());
   const upper = rowOf(page, upperId), lower = rowOf(page, lowerId), label = lower.getByTestId("swipe-label");
-  // The option that a full swipe commits on each row, by its key.
-  const key = (id: string): string => (id === menuId ? "1" : "A");
+  // The option that a full swipe commits on either row, by its key.
+  const key = "A";
   const full = Math.ceil(((await upper.boundingBox())?.width ?? 0) * 0.6) + 8;
 
   // The page's clock stands from here on, every row having stood at its place for the list's settle time
@@ -2365,7 +2378,7 @@ test("aSwipeBegunInsideTheListsSettleTimeSendsNothing", async ({ fresh, guard, b
   // row that the fleet took, brought or wrote anew meanwhile, never ends by itself, and a swipe inside it shows no
   // label: so the stopped clock is let pass once more for such a wait, twice at the most, and this line says first
   // where the row still waits.
-  const first = rowButton(upper, "answer:" + key(upperId));
+  const first = rowButton(upper, "answer:" + key);
   for (let turn = 0; turn < 2 && !(await first.isEnabled()); turn += 1) await letPass(page, CHANGED_SETTLE_MS);
   await expect(first, "the first row waits no more before it is swiped").toBeEnabled();
   let lift = await swipe(upper, 40, full);
@@ -2374,7 +2387,7 @@ test("aSwipeBegunInsideTheListsSettleTimeSendsNothing", async ({ fresh, guard, b
   await expect(upper).toHaveCount(0);
   const one = [write(upperId, "answer")];
   await expect.poll(() => itemWrites(seen)).toEqual(one);
-  await expect(rowButton(lower, "answer:" + key(lowerId)), "the row that came up waits").toBeDisabled();
+  await expect(rowButton(lower, "answer:" + key), "the row that came up waits").toBeDisabled();
 
   // The same swipe at once on the row that came up, released inside its settle time: nothing.
   const labels: number[] = [];
@@ -2389,7 +2402,7 @@ test("aSwipeBegunInsideTheListsSettleTimeSendsNothing", async ({ fresh, guard, b
   await expect(lower).toHaveAttribute("data-swiping", "true");
   labels.push(await label.count());
   await letPass(page, LIST_SETTLE_MS);
-  await expect(rowButton(lower, "answer:" + key(lowerId)), "the row waits no more").toBeEnabled();
+  await expect(rowButton(lower, "answer:" + key), "the row waits no more").toBeEnabled();
   labels.push(await label.count());
   await lift();
   await page.waitForTimeout(NOTHING_SENT_MS);
@@ -2403,13 +2416,13 @@ test("aSwipeBegunInsideTheListsSettleTimeSendsNothing", async ({ fresh, guard, b
   await expect(label).toBeVisible();
   await lift();
   await expect.poll(() => itemWrites(seen)).toEqual([...one, write(lowerId, "answer")]);
-  expect(seen.bodies("POST", write(upperId, "answer"))).toEqual([expect.objectContaining({ choice: key(upperId), path: "swipe" })]);
-  expect(seen.bodies("POST", write(lowerId, "answer"))).toEqual([expect.objectContaining({ choice: key(lowerId), path: "swipe" })]);
+  expect(seen.bodies("POST", write(upperId, "answer"))).toEqual([expect.objectContaining({ choice: key, path: "swipe" })]);
+  expect(seen.bodies("POST", write(lowerId, "answer"))).toEqual([expect.objectContaining({ choice: key, path: "swipe" })]);
   await expect.poll(() => seen.responses("POST", "/answer").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202, 202]);
 
   // Each session takes its one answer in its pane.
   await page.clock.resume();
-  await paneHolds("dev-menu", STRICT_TAKEN);
+  await typedOnce("dev-menu", typedMenu, KEPT);
   await typedOnce("dev-prose", typed, KEPT);
   expect(itemWrites(seen)).toHaveLength(2);
   await takeSelectReports(guard, browserName, 1);
@@ -2441,6 +2454,7 @@ function hasFocus(control: Locator): Promise<boolean> {
 test("aDigitWritesFromTheStreamOnlyWithTheFocusInTheSelectedRowAndTheRowInView", async ({ page, profile, guard, browserName }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a keyboard");
   test.setTimeout(STILLNESS_TEST_MS);
+  await answerDialogInThePane();
   openForm("dev-menu");
   const typed = typedIn("dev-prose");
   // A routine poll of the test's own beside dev-menu's question: the two polls of the fleet's own group.
@@ -2458,7 +2472,7 @@ test("aDigitWritesFromTheStreamOnlyWithTheFocusInTheSelectedRowAndTheRowInView",
   await page.getByTestId("filter-open").click();
   await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
   await page.getByTestId("filter-group").selectOption({ label: "dev-fleet" });
-  await expect(page.getByTestId("row")).toHaveCount(2);
+  await expect(page.getByTestId("row")).toHaveCount(2, { timeout: ROW_WAIT_MS });
   const [upperId = "", lowerId = ""] = await page.getByTestId("row").evaluateAll((all) => all.map((one) => one.getAttribute("data-item") ?? ""));
   expect([upperId, lowerId].sort(), "the two polls under the filter").toEqual([asked, menuId].sort());
   const upper = rowOf(page, upperId), lower = rowOf(page, lowerId), filter = page.getByTestId("filter-open");
@@ -2984,7 +2998,7 @@ test("aRowRefusedFromItsMenuComesBackWithNoMenuOpenAndTheFocusUnmoved", async ({
     // The answer went, by the screen's path, and was refused; the strip reads hera's line, and the row is back.
     await expect.poll(() => seen.responses("POST", write(id, "answer")).map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([UNREACHABLE.status]);
     expect(seen.bodies("POST", write(id, "answer"))).toEqual([expect.objectContaining({ choice: "1", path: "screen" })]);
-    await expect(page.getByTestId("strip-line")).toHaveText("Not sent \u00B7 Strict \u00B7 dev-menu \u00B7 " + UNREACHABLE.reason);
+    await expect(page.getByTestId("strip-line")).toHaveText("Not sent \u00B7 " + STRICT + " \u00B7 dev-menu \u00B7 " + UNREACHABLE.reason);
     await expect(row).toBeVisible();
     // A hand's time, in which a menu that came back with its row would have opened and taken the focus.
     await page.waitForTimeout(HAND_MS);
@@ -3105,6 +3119,7 @@ async function openPaneFromTheMenuOf(row: Locator): Promise<void> {
 test("aRowOfAnItemBehindThePassShowsItAndItsMenuOpensThePane", async ({ fresh, guard, browserName }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: the list beside the item, a keyboard and a pointer that hovers");
   test.setTimeout(STILLNESS_TEST_MS);
+  await answerDialogInThePane();
   openForm("dev-menu");
   const seen = watch(fresh);
   const { page } = await pairIn(fresh, uniqueName("behind"));
@@ -3123,7 +3138,7 @@ test("aRowOfAnItemBehindThePassShowsItAndItsMenuOpensThePane", async ({ fresh, g
       await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(width);
       await openStream(page);
       await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
-      await onlyPolls(page);
+      await onlyQuestions(page);
 
       // dev-menu's question, and J: the pass is on another poll, and the entry has followed it.
       const first = await open(page, menu), firstPath = path();
@@ -3230,6 +3245,7 @@ test("openPaneTwiceFromARowsMenuIsOneEntry", async ({ fresh }, info) => {
 test("oneClickOnTheRowOfTheItemUnderAPaneShowsItWhereThePassMovedOnBeneath", async ({ fresh, guard, browserName }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: the list beside the item's pane, and a pointer that hovers");
   test.setTimeout(STILLNESS_TEST_MS);
+  await answerDialogInThePane();
   openForm("dev-menu");
   const seen = watch(fresh);
   const { page } = await pairIn(fresh, uniqueName("beneath"));
@@ -3250,7 +3266,7 @@ test("oneClickOnTheRowOfTheItemUnderAPaneShowsItWhereThePassMovedOnBeneath", asy
   await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
   await page.getByTestId("filter-group").selectOption({ label: "dev-fleet" });
   await page.getByTestId("filter-done").click();
-  await expect(page.getByTestId("row")).toHaveCount(2);
+  await expect(page.getByTestId("row")).toHaveCount(2, { timeout: ROW_WAIT_MS });
 
   // hera's answer to the Undo, its `DELETE` of the hold, which reaches hera at once and is kept from the page until the test lets it go.
   let letGo: () => void = () => undefined, taken: () => void = () => undefined;

@@ -110,7 +110,7 @@ def box(cfg):
 def test_the_session_is_no_part_of_the_fleet_until_it_is_asked_for(fleet_up):
     cfg = fleet_up
     assert row_of(cfg) is None and codexfleet.CODEX not in fleet.FLEET and fleet.status(cfg)["sessions"] == 5
-    assert not codexfleet.home(cfg).exists() and not codexfleet.runs(cfg)
+    assert not codexfleet.record(cfg).exists() and not codexfleet.runs(cfg)
 
 
 def test_ask_opens_a_codex_session_whose_question_the_gateways_own_reader_reads(fleet_up):
@@ -155,9 +155,9 @@ def test_end_takes_the_session_away_whole_and_it_is_opened_anew(fleet_up):
     cfg = fleet_up
     codexfleet.end(cfg)                                              # with none there, nothing to do
     codexfleet.ask(cfg)
-    home = codexfleet.home(cfg)
+    file = codexfleet.record(cfg)
     codexfleet.end(cfg)
-    assert row_of(cfg) is None and not home.exists() and not codexfleet.runs(cfg)
+    assert row_of(cfg) is None and not file.exists() and not codexfleet.runs(cfg)
     assert codexfleet.CODEX.id not in json.loads((cfg.state_dir / "fleet/fleet.json").read_text())["outputs"]
     codexfleet.ask(cfg)
     keys(cfg, "Enter")

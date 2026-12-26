@@ -25,11 +25,16 @@
 // waits for a card hides its page first, which tells hera at once that the
 // device has left the front.
 //
-// What the file types and leaves. Typed operations: seven, every one a tap
-// of the phone's that hera took: dev-menu's menu answered three times (rows
-// 1 and 9, option 1; the link's test, option 2), dev-permission's dialog
-// twice (row 2, and row 4 from the Watch), the steward's letter once, and
-// one reply to dev-prose's chat. The page's one answer, row 14's, is refused.
+// The card of a session's own call, dev-menu's menu and dev-permission's
+// dialog, offers Later and Open alone, since hera takes no answer to one from
+// a notification (C8.15): so what a row answers from the phone is a question
+// declared for dev-menu, its own menu answered (`declaredCard`), and what a
+// row reads of a card that stands or goes is a session's own (`freshCard`).
+//
+// What the file types and leaves. Typed operations: six, every one a tap
+// of the phone's that hera took: dev-menu's declared questions answered five
+// times (rows 1, 2, 4 and 9, option A; the link's test, option B), and
+// one reply to dev-prose's chat.
 // Step 1 leaves its page hidden for 30 s, and types nothing.
 // A question that stands open when a test asks a fresh one is answered in
 // its pane, by the test. It leaves dev-menu's menu and dev-permission's
@@ -44,9 +49,7 @@ import { expect, paced, test } from "./fixtures";
 import { openHealth, openHistory, openSettings, syncNow, toTheStream } from "./support/appPage";
 import { openChat } from "./support/chat";
 import { readEnv } from "./support/env";
-import {
-  askSteward, declare, dropSteward, fleetFile, MENU_OPEN, openForm, paneKeys, paneText, pauseLoop, queueOff, queueOn, resumeLoop, scan, STRICT_TAKEN,
-} from "./support/fleet";
+import { answerMenuInThePane, askSteward, declare, DIALOG_OPEN, dropSteward, later, MENU_OPEN, openForm, paneKeys, paneText, queueOff, queueOn, scan, typedIn, typedOnce } from "./support/fleet";
 import { conductorRow, openFleet } from "./support/fleetPage";
 import { inbox, resetBreaker, revoke } from "./support/gateway";
 import { haCalls, phoneProfile, report, standing, startFakeHa, tap, untilCard, withHa, withoutHa } from "./support/notifier";
@@ -80,13 +83,11 @@ const OUTAGE_TEST_MS = 600_000;
 
 // The sessions of the fleet that the rows ask through, by their titles, and the steward by its conductor's name and by its pane's session.
 const MENU = "dev-menu", PERMISSION = "dev-permission", PROSE = "dev-prose", STEWARD = "dev-steward";
-// What dev-permission's pane shows while its dialog is open, and what it says once the dialog has taken Yes.
-const DIALOG_OPEN = "Do you want to proceed?";
-const TESTS_PASS = "The fixture tests pass.";
 // What each form's pane shows while the form is open.
 const OPEN: Readonly<Record<string, string>> = { [MENU]: MENU_OPEN, [PERMISSION]: DIALOG_OPEN };
-// What dev-menu's question holds, as its item's screen draws it.
-const MENU_ASKS = "Which policy should be used for this";
+// What a question declared for dev-menu asks, each with a number of its own, and what its pane is typed for each option.
+const DECLARED_ASKS = "Keep the fixture card as it is, number ";
+const KEPT = "> Keep", LET_GO = "> Let go";
 
 // How long a card has to stand after its question was asked, in seconds: the pass, hera's 20 s, and the load.
 const CARD_S = 120;
@@ -100,11 +101,6 @@ const REASON_WAIT_MS = 60_000;
 const HEALTH_WAIT_MS = 60_000;
 // The plan's own limits: a withdrawal after a pane's answer, the outage's line, the summary on the fake's return, and a report's notice.
 const WITHDRAWN_MS = 90_000;
-// How long row 5's card stands before its menu is answered in the pane, as row 9 of phase2d.spec.ts leaves its own:
-// hera lists its own sessions every 10 s, and reads a card's session at once only at the first listing that shows
-// the session out of its menu after one that showed it there (C1.8's rule 7); a menu answered before any listing
-// showed it is read at the rule's own pace, once a minute.
-const LISTED_WAIT_MS = 15_000;
 const DOWN_MS = 240_000;
 const SUMMARY_MS = 120_000;
 const NOTICE_MS = 15_000;
@@ -122,9 +118,9 @@ function holds(tapped: Tapped, expected: Record<string, unknown>, what: string):
   expect(tapped, what + ", which gave " + JSON.stringify(tapped)).toMatchObject(expected);
 }
 
-// The reasons that the History reads (C1.5); the last is also what a card withdrawn for a pane's answer says (C11.5).
-const FROM_IPHONE = "Answered 1 from the iPhone", FROM_WATCH = "Answered 1 from the Watch";
-const IN_THE_PANE = "Answered at the terminal";
+// The reasons that the History reads (C1.5); the last is of a question whose session went on without an answer.
+const FROM_IPHONE = "Answered A from the iPhone", FROM_WATCH = "Answered A from the Watch";
+const RESOLVED = "Resolved in the session";
 // hera's lines on the phone for a tap whose button is void, and for one while answers are paused (C11.5).
 const NOT_SENT = "Not sent", NOT_SENT_PAUSED = "Not sent: answers paused on hera";
 // The segments of the freshness line (C10.2), and the notices of hera's own (C11.8).
@@ -165,9 +161,8 @@ const DELIVERY_LINES: readonly RegExp[] = [
 let original: string | null = null;
 let ha: FakeHa | null = null;
 let phone: { deviceId: string; name: string; close(): Promise<void> } | null = null;
-// What a row keeps for a later one: row 1's card and its item, row 5's, and the newest card that carried an answer's button.
+// What a row keeps for a later one: row 1's card and its item, and the newest card that carried an answer's button.
 let row1: { tag: string; item: string } | null = null;
-let row5: { tag: string; item: string } | null = null;
 let newest: string | null = null;
 
 // What a hook or an earlier row left, which must be there.
@@ -254,9 +249,36 @@ async function ask(page: Page, title: "dev-menu" | "dev-permission"): Promise<vo
   await expect.poll(() => paneText(title), { message: "the pane of " + title + " shows its fresh form", timeout: PANE_WAIT_MS }).toContain(open);
 }
 
-// A card for `title`: a fresh question (`ask`), and then the card that hera posts for it, which is one that did
-// not stand before, names the session in its title and carries the button of option 1, which both forms offer and
-// every row taps. `untilCard` alone would not do here: the line that hera leaves under an earlier question's tag,
+// A question declared for dev-menu, with the page hidden: its own menu, where it stands open, is answered in its pane
+// first, and one declared before leaves, the session having said more. Its options are A, Keep, and B, Let go; `more`
+// is inbox-declare's further arguments. Given back: its item's id.
+let asks = 0;
+async function askDeclared(page: Page, more: readonly string[]): Promise<string> {
+  await setVisibility(page, "hidden");
+  await answerMenuInThePane();
+  later(MENU, "Never mind.", { unposted: true });
+  scan();
+  asks += 1;
+  const id = "ask:" + declare(MENU, ["--ask", DECLARED_ASKS + String(asks) + "?", "--option", "A|Keep", "--option", "B|Let go", "--blocking", ...more]);
+  scan();
+  return id;
+}
+
+// The card of a question declared for dev-menu, whose answers the phone may give, and the question's item.
+async function declaredCard(page: Page, more: readonly string[] = []): Promise<Card & { item: string }> {
+  let item = "";
+  const card = await cardOf(page, MENU, "A", async () => { item = await askDeclared(page, more); });
+  newest = card.tag;
+  return { ...card, item };
+}
+
+// The card of a session's own call, a fresh one (`ask`): it offers Later and Open.
+function freshCard(page: Page, title: "dev-menu" | "dev-permission"): Promise<Card> {
+  return cardOf(page, title, "open", () => ask(page, title));
+}
+
+// A card for `title`: a fresh question (`asking`), and then the card that hera posts for it, which is one that did
+// not stand before, names the session in its title and carries the button `carries`. `untilCard` alone would not do here: the line that hera leaves under an earlier question's tag,
 // as `Not sent`, keeps that question's title, so the first notification whose title holds the session's name may
 // be such a line. What stands is thrown after CARD_S.
 //
@@ -265,20 +287,17 @@ async function ask(page: Page, title: "dev-menu" | "dev-permission"): Promise<vo
 // zzz-handover-rows.spec.ts leaves one two files before this, has just ended one. So where the fake took a summary
 // and no card for the fresh question, the return is waited out, once, and the question asked again: `again` says
 // whether that may still be done.
-async function freshCard(page: Page, title: "dev-menu" | "dev-permission", again: boolean = true): Promise<Card> {
+async function cardOf(page: Page, title: string, carries: string, asking: () => Promise<void>, again: boolean = true): Promise<Card> {
   const stood = standing().map((card) => card.tag), record = haCalls().length;
-  await ask(page, title);
+  await asking();
   const until = Date.now() + CARD_S * 1000;
   for (;;) {
-    const found = standing().find((card) => card.title.includes(title) && !stood.includes(card.tag) && card.buttons.some((button) => button.button === "1"));
-    if (found !== undefined) {
-      newest = found.tag;
-      return found;
-    }
+    const found = standing().find((card) => card.title.includes(title) && !stood.includes(card.tag) && card.buttons.some((button) => button.button === carries));
+    if (found !== undefined) return found;
     const joined = haCalls().slice(record).map((entry) => member(entry, "call")).some((call) => member(call, "op") === "notify" && member(call, "title") === SUMMARY_TITLE);
     if (joined && again) {
       await page.waitForTimeout(RETURN_S * 1000);
-      return freshCard(page, title, false);
+      return cardOf(page, title, carries, asking, false);
     }
     if (Date.now() >= until)
       throw new Error("no card for a fresh question of " + title + " stood within " + String(CARD_S) + " s" + (joined ? ", and it joined the summary" : "") + "; there stand: " + phoneNow());
@@ -394,12 +413,11 @@ test("step1TheNotifierIsOnForThePhoneAndPostsNothingForWhatStood", async ({ page
 test("row1ACardsLinkIsAPageOfThisOriginAndItsAnswerReadsFromTheIPhone", async ({ page }) => {
   test.setTimeout(CARD_TEST_MS);
   await openStream(page);
-  const card = await freshCard(page, MENU);
+  const card = await declaredCard(page), typed = typedIn(MENU);
   // The card's Open is a page of this origin, the item's by its tag (C7.1).
   holds(tap(card.tag, "open"), { exit: 0, http: null, out: readEnv().origin + "/item/" + card.tag }, "the card's Open");
-  expect(paneText(MENU)).toContain(MENU_OPEN);
-  holds(tap(card.tag, "1"), TAKEN, "the tap of option 1");
-  await expect.poll(() => paneText(MENU), { message: "dev-menu's pane took option 1", timeout: PANE_WAIT_MS }).toContain(STRICT_TAKEN);
+  holds(tap(card.tag, "A"), TAKEN, "the tap of option A");
+  await typedOnce(MENU, typed, KEPT);
   await shown(page);
   row1 = { tag: card.tag, item: await newestOfTheHistory(page, MENU, FROM_IPHONE) };
 });
@@ -407,7 +425,7 @@ test("row1ACardsLinkIsAPageOfThisOriginAndItsAnswerReadsFromTheIPhone", async ({
 test("theCardsLinkOpensItsItemAndLaterItsSettledBar", async ({ page, profile }) => {
   test.setTimeout(CARD_TEST_MS);
   await openStream(page);
-  const card = await freshCard(page, MENU);
+  const card = await declaredCard(page), typed = typedIn(MENU);
   const link = tap(card.tag, "open").out;
   const path = new URL(link).pathname;
   expect(path).toBe("/item/" + card.tag);
@@ -416,52 +434,51 @@ test("theCardsLinkOpensItsItemAndLaterItsSettledBar", async ({ page, profile }) 
   await paced(page);
   await page.goto(path);
   await expect(page.getByTestId("item")).toBeVisible({ timeout: ACT_WAIT_MS });
-  await expect(page.getByTestId("panel-question")).toContainText(MENU_ASKS);
+  await expect(page.getByTestId("panel-question")).toContainText(DECLARED_ASKS);
   // Answered on the phone, the same address reads the settled bar, in a page that was not there when it was answered.
-  holds(tap(card.tag, "2"), TAKEN, "the tap of option 2");
-  const later = await profile.context.newPage();
+  holds(tap(card.tag, "B"), TAKEN, "the tap of option B");
+  const second = await profile.context.newPage();
   try {
-    await paced(later);
-    await later.goto(path);
-    await expect(later.getByTestId("item")).toHaveAttribute("data-bar", "resolved", { timeout: REASON_WAIT_MS });
+    await paced(second);
+    await second.goto(path);
+    await expect(second.getByTestId("item")).toHaveAttribute("data-bar", "resolved", { timeout: REASON_WAIT_MS });
   } finally {
-    await later.close();
+    await second.close();
   }
+  await typedOnce(MENU, typed, LET_GO);
 });
 
 test("row2ARiskyAnswerWaitsForTheUnlock", async ({ page }) => {
   test.setTimeout(CARD_TEST_MS);
   await openStream(page);
-  const card = await freshCard(page, PERMISSION);
-  // Without the unlock the button is not run: nothing is posted, and the dialog stands.
-  const locked = tap(card.tag, "1");
+  const card = await declaredCard(page, ["--protected"]), typed = typedIn(MENU);
+  // Without the unlock the button is not run: nothing is posted, and nothing is typed.
+  const locked = tap(card.tag, "A");
   holds(locked, { exit: 1, http: null }, "the tap of a risky answer on a locked phone");
   expect(locked.err).toContain("needs unlock");
-  expect(paneText(PERMISSION)).toContain(DIALOG_OPEN);
-  holds(tap(card.tag, "1", ["--unlocked"]), TAKEN, "the same tap, unlocked");
-  await expect.poll(() => paneText(PERMISSION), { message: "dev-permission's pane ran the command", timeout: PANE_WAIT_MS }).toContain(TESTS_PASS);
-  expect(fleetFile("ALWAYS-ALLOW-CHOSEN"), "the dialog's always-allow row was never chosen").toBe(false);
+  expect(typedIn(MENU), "what the pane was typed").toEqual(typed);
+  holds(tap(card.tag, "A", ["--unlocked"]), TAKEN, "the same tap, unlocked");
+  await typedOnce(MENU, typed, KEPT);
 });
 
 test("rows3And4LaterPostsNothingAndTheWatchAnswers", async ({ page }) => {
   test.setTimeout(CARD_TEST_MS);
   await openStream(page);
-  // The dialog's card: dev-menu's, a routine question with a recommended option, carries its answers and Open and no Later (C7.2).
-  const card = await freshCard(page, PERMISSION);
-  expect(card.buttons.map((button) => button.button), "the buttons of the dialog's card").toContain("later");
-  // Later is dropped on the phone: the tool posts nothing (its status 0), the question stays in the stream, and the dialog stands.
+  // A card of a question with no recommended option carries Later (C7.2).
+  const card = await declaredCard(page), typed = typedIn(MENU);
+  expect(card.buttons.map((button) => button.button), "the buttons of the question's card").toContain("later");
+  // Later is dropped on the phone: the tool posts nothing (its status 0), the question stays in the stream, and nothing is typed.
   const record = haCalls().length;
   holds(tap(card.tag, "later"), { exit: 0, http: 0 }, "Later");
   expect(haCalls().slice(record).map((entry) => [member(member(entry, "tap"), "button"), member(entry, "status"), member(entry, "response")]), "what the fake recorded of Later")
     .toEqual([["later", 0, null]]);
   await shown(page);
-  await expect(question(page, PERMISSION)).toBeVisible({ timeout: ROW_WAIT_MS });
-  expect(paneText(PERMISSION), "the pane's dialog is untouched").toContain(DIALOG_OPEN);
-  // Later took the card off the phone, so the Watch taps the button of the body that carried it, which asks for the unlock.
-  holds(tap(card.tag, "1", ["--watch", "--stale", "--unlocked"]), TAKEN, "the tap of option 1 on the Watch");
-  await expect.poll(() => paneText(PERMISSION), { message: "dev-permission's pane ran the command", timeout: PANE_WAIT_MS }).toContain(TESTS_PASS);
-  expect(fleetFile("ALWAYS-ALLOW-CHOSEN"), "the dialog's always-allow row was never chosen").toBe(false);
-  await newestOfTheHistory(page, PERMISSION, FROM_WATCH);
+  await expect(rowOf(page, card.item)).toBeVisible({ timeout: ROW_WAIT_MS });
+  expect(typedIn(MENU), "what the pane was typed").toEqual(typed);
+  // Later took the card off the phone, so the Watch taps the button of the body that carried it.
+  holds(tap(card.tag, "A", ["--watch", "--stale"]), TAKEN, "the tap of option A on the Watch");
+  await typedOnce(MENU, typed, KEPT);
+  await newestOfTheHistory(page, MENU, FROM_WATCH);
 });
 
 test("row5APaneAnswerWithdrawsTheCardAndTheRow", async ({ page }) => {
@@ -473,42 +490,32 @@ test("row5APaneAnswerWithdrawsTheCardAndTheRow", async ({ page }) => {
   await expect(asked).toBeVisible({ timeout: ROW_WAIT_MS });
   const item = (await asked.getAttribute("data-item")) ?? "";
   const record = haCalls().length;
-  // The menu is answered in its pane once hera has listed the session at it, and the fleet's loop is held still
-  // from the keys until the card is withdrawn, as in row 9 of phase2d.spec.ts (web/README.md, "Row 9 holds the
-  // fleet's loop still"): a question answered in its pane leaves by whichever of hera's rules sees the pane first,
-  // and a pass of the scanner that found no question there before hera's own read of the session would close the
-  // card `Question gone`, which is no line of this row's. The integration pass of J82 met that in each of two
-  // whole runs of this file, the keys having come within seconds of the card.
-  await page.waitForTimeout(LISTED_WAIT_MS);
-  pauseLoop();
-  try {
-    paneKeys(MENU, ["1", "Enter"]);
-    // The card's replacement, which says how the question ended, and after it the clear.
-    await expect.poll(() => {
-      const calls = callsUnder(card.tag, record);
-      const line = calls.findIndex((call) => call.op === "notify" && call.body.includes(IN_THE_PANE));
-      return line !== -1 && calls.slice(line + 1).some((call) => call.op === "clear") ? "withdrawn" : calls;
-    }, { message: "the fake took `" + IN_THE_PANE + "` under the card's tag, and a clear after it", timeout: WITHDRAWN_MS }).toBe("withdrawn");
-  } finally {
-    resumeLoop();
-  }
+  paneKeys(MENU, ["1", "Enter"]);
+  // The card, which carried no answer's button, is taken off the phone with no line in its place.
+  await expect.poll(() => callsUnder(card.tag, record), { message: "what the fake took under the card's tag once the pane answered", timeout: WITHDRAWN_MS }).toEqual([{ op: "clear", body: "" }]);
   await expect(rowOf(page, item), "the row of the question that the pane answered").toHaveCount(0, { timeout: ROW_WAIT_MS });
-  row5 = { tag: card.tag, item };
 });
 
 test("rows6And7AVoidedAndAUsedNonceAreRefused", async ({ page, profile }) => {
   test.setTimeout(CARD_TEST_MS);
-  const voided = kept(row5, "row 5's card"), used = kept(row1, "row 1's card");
+  const used = kept(row1, "row 1's card");
   const seen = watch(profile.context);
   await openStream(page);
+  // A question whose session goes on without an answer: its card is withdrawn, and the card's buttons are void.
+  const voided = await declaredCard(page), from = haCalls().length;
+  later(MENU, "Never mind.", { unposted: true });
+  scan();
+  await expect.poll(() => callsUnder(voided.tag, from).some((call) => call.op === "clear"), { message: "the card of the question that left is taken off the phone", timeout: WITHDRAWN_MS }).toBe(true);
+  await shown(page);
+  await expect(rowOf(page, voided.item), "the row of the question that left").toHaveCount(0, { timeout: ROW_WAIT_MS });
   // The page is hidden for each tap, so that whatever the tap changed comes with the sync at its return, where
   // `watch` reads it. hera says a voided button's refusal under its tag, `Not sent`, and the item's `notified`
   // counts that line (C7.5), which is all the page is told of it: the item is out of the stream still, under the
   // reason it had. For a button that was used hera says nothing, and the page is told nothing of its item.
-  for (const [card, code, reason] of [[voided, "nonce_invalid", IN_THE_PANE], [used, "nonce_used", FROM_IPHONE]] as const) {
+  for (const [card, code, reason] of [[voided, "nonce_invalid", RESOLVED], [used, "nonce_used", FROM_IPHONE]] as const) {
     await setVisibility(page, "hidden");
     const before = syncs(seen), record = haCalls().length;
-    holds(tap(card.tag, "1", ["--stale"]), refused(409, code), "the late tap that hera refuses as " + code);
+    holds(tap(card.tag, "A", ["--stale"]), refused(409, code), "the late tap that hera refuses as " + code);
     await page.waitForTimeout(SAID_MS);
     await expect.poll(() => callsUnder(card.tag, record), { message: "what the fake took under the tag after the tap refused as " + code, timeout: HEALTH_WAIT_MS })
       .toEqual(code === "nonce_invalid" ? [{ op: "notify", body: NOT_SENT }] : []);
@@ -547,9 +554,7 @@ test("row8AStewardsQuestionTakesNoCard", async ({ page }) => {
     expect(standing().filter((one) => one.title.includes(title)).map((one) => one.title), "the cards that stand for the steward's question").toEqual([]);
     expect(haCalls().slice(posted).map((entry) => member(entry, "call")).filter((call) => member(call, "op") === "notify" && String(member(call, "title")).includes(title)),
       "the notifications hera posted for the steward's question").toEqual([]);
-    // The session's own card is tapped, so that its question stands open for no row after this.
-    holds(tap(card.tag, "1"), TAKEN, "the tap of dev-menu's card");
-    await expect.poll(() => paneText(MENU), { message: "dev-menu's pane took option 1", timeout: PANE_WAIT_MS }).toContain(STRICT_TAKEN);
+    expect(card.buttons.map((button) => button.button), "the buttons of the card of a session's own call").toEqual(["later", "open"]);
     // And the steward's own screen shows the question with its options, as before.
     await shown(page);
     await openFleet(page);
@@ -566,13 +571,13 @@ test("row8AStewardsQuestionTakesNoCard", async ({ page }) => {
 test("row9WhileAnswersArePausedBothSaySo", async ({ page }) => {
   test.setTimeout(CARD_TEST_MS);
   await openStream(page);
-  const card = await freshCard(page, MENU);
+  const card = await declaredCard(page), typed = typedIn(MENU);
   const record = haCalls().length;
   expect(inbox(["disable"]).status, "agent-inbox disable").toBe(0);
   let enabled = -1;
   try {
     // The phone is told so, by hera's own line under the card's tag, and the page by its line.
-    holds(tap(card.tag, "1"), refused(503, "writes_disabled"), "a tap while answers are paused");
+    holds(tap(card.tag, "A"), refused(503, "writes_disabled"), "a tap while answers are paused");
     await expect.poll(() => callsUnder(card.tag, record), { message: "the fake took hera's line under the card's tag", timeout: HEALTH_WAIT_MS })
       .toEqual([{ op: "notify", body: NOT_SENT_PAUSED }]);
     await shown(page);
@@ -582,37 +587,36 @@ test("row9WhileAnswersArePausedBothSaySo", async ({ page }) => {
   }
   expect(enabled, "agent-inbox enable").toBe(0);
   await lineComesToLose(page, ANSWERS_PAUSED);
-  expect(paneText(MENU), "the pane's menu is untouched").toContain(MENU_OPEN);
+  expect(typedIn(MENU), "what the pane was typed").toEqual(typed);
   // The paused tap spent its button (C7.3: the nonce is consumed before the pause is met), so the same button is
   // refused as used; a card of a fresh question is taken again.
-  holds(tap(card.tag, "1", ["--stale"]), refused(409, "nonce_used"), "the paused tap's button, tapped again");
-  const again = await freshCard(page, MENU);
-  holds(tap(again.tag, "1"), TAKEN, "a tap once answers are enabled");
-  await expect.poll(() => paneText(MENU), { message: "dev-menu's pane took option 1", timeout: PANE_WAIT_MS }).toContain(STRICT_TAKEN);
+  holds(tap(card.tag, "A", ["--stale"]), refused(409, "nonce_used"), "the paused tap's button, tapped again");
+  const again = await declaredCard(page), before = typedIn(MENU);
+  holds(tap(again.tag, "A"), TAKEN, "a tap once answers are enabled");
+  await typedOnce(MENU, before, KEPT);
 });
 
 test("row14WrongCallsAreRefusedThreeWrongSecretsTripTheBreakerAndTheTerminalClearsIt", async ({ page }) => {
   test.setTimeout(CARD_TEST_MS);
   await openStream(page);
-  const card = await freshCard(page, MENU);
+  const card = await declaredCard(page), typed = typedIn(MENU), asked = card.item;
   try {
     // A wrong secret first: hera refuses the tap, and raises its notice of a refused call, which names the secret.
     // The stream is the screen in front throughout, shown again from here on: no card is waited for after this.
-    holds(tap(card.tag, "1", ["--secret", "x"]), refused(401, "ha_secret"), "the first tap under a wrong secret");
+    holds(tap(card.tag, "A", ["--secret", "x"]), refused(401, "ha_secret"), "the first tap under a wrong secret");
     await shown(page);
     // The question the card is for, a row of the Inbox still: one wrong secret trips nothing.
-    await expect(question(page, MENU)).toBeVisible({ timeout: ROW_WAIT_MS });
-    const asked = (await question(page, MENU).getAttribute("data-item")) ?? "";
+    await expect(rowOf(page, asked)).toBeVisible({ timeout: ROW_WAIT_MS });
     await expect.poll(() => refusedNotices(page), { message: "the stream's one notice of a refused call, after a wrong secret", timeout: NOTICE_MS }).toEqual([REFUSED_FOR_SECRET]);
     // That refusal took the card off the fake's phone, as a tap does, so each later one taps the body that carried
     // the button. Another user's tap passed the secret's check and failed a later one: the same notice names the user.
-    holds(tap(card.tag, "1", ["--user", "y", "--stale"]), refused(403, "ha_user"), "another user's tap");
+    holds(tap(card.tag, "A", ["--user", "y", "--stale"]), refused(403, "ha_user"), "another user's tap");
     await syncNow(page);
     await expect.poll(() => refusedNotices(page), { message: "the stream's one notice of a refused call, after another user's tap", timeout: NOTICE_MS }).toEqual([REFUSED_FOR_USER]);
-    holds(tap(card.tag, "1", ["--no-user", "--stale"]), refused(403, "ha_user"), "a tap that no user's device fired");
-    holds(tap(card.tag, "1", ["--action", "nonsense"]), refused(400, "ha_action"), "a forged action");
+    holds(tap(card.tag, "A", ["--no-user", "--stale"]), refused(403, "ha_user"), "a tap that no user's device fired");
+    holds(tap(card.tag, "A", ["--action", "nonsense"]), refused(400, "ha_action"), "a forged action");
     for (const nth of ["second", "third"])
-      holds(tap(card.tag, "1", ["--secret", "x", "--stale"]), refused(401, "ha_secret"), "the " + nth + " tap under a wrong secret");
+      holds(tap(card.tag, "A", ["--secret", "x", "--stale"]), refused(401, "ha_secret"), "the " + nth + " tap under a wrong secret");
     // The word moves only forward: after two more wrong secrets the notice names the user still, and there is one
     // of it. It is read once, a hand's time after the sync that would have brought another word, which the page
     // has drawn by then.
@@ -633,11 +637,11 @@ test("row14WrongCallsAreRefusedThreeWrongSecretsTripTheBreakerAndTheTerminalClea
     // breaker, a 503: this step pressed it, and passed only where the press came before hera's next pass had shaped the item anew.
     scan();
     await toTheStream(page);
-    await expect(question(page, MENU), "a row of dev-menu's question while the breaker is tripped").toHaveCount(0, { timeout: ROW_WAIT_MS });
+    await expect(rowOf(page, asked), "a row of dev-menu's question while the breaker is tripped").toHaveCount(0, { timeout: ROW_WAIT_MS });
     await openByLink(page, asked, "needsPane");
     await expect(page.getByTestId("item").getByTestId("option"), "the options the item's page offers").toHaveCount(0);
     await expect(page.getByTestId("bar-reason")).toHaveText(AT_THE_TERMINAL);
-    expect(paneText(MENU), "the pane's menu is untouched").toContain(MENU_OPEN);
+    expect(typedIn(MENU), "what the pane was typed").toEqual(typed);
 
     // The terminal's reset clears it.
     expect(inbox(["breaker", "reset"]).status, "agent-inbox breaker reset").toBe(0);
@@ -648,10 +652,10 @@ test("row14WrongCallsAreRefusedThreeWrongSecretsTripTheBreakerAndTheTerminalClea
     // And the question is his to answer again: a row of the Inbox, with its options, once hera's next pass has shaped it so.
     scan();
     await toTheStream(page);
-    await expect(question(page, MENU), "dev-menu's question once the breaker is reset").toBeVisible({ timeout: ROW_WAIT_MS });
-    await expect(question(page, MENU)).toHaveAttribute("data-item", asked);
+    await expect(rowOf(page, asked), "dev-menu's question once the breaker is reset").toBeVisible({ timeout: ROW_WAIT_MS });
   } finally {
     resetBreaker();
+    later(MENU, "Never mind.", { unposted: true });
   }
 });
 
@@ -723,7 +727,7 @@ test("row16RevokingThePhoneEndsThePath", async ({ page }) => {
   test.setTimeout(CARD_TEST_MS);
   await openStream(page);
   revoke(kept(phone, "the phone").deviceId);
-  holds(tap(kept(newest, "the newest card"), "1", ["--stale"]), refused(403, "ha_device"), "a tap once the phone is revoked");
+  holds(tap(kept(newest, "the newest card"), "A", ["--stale"]), refused(403, "ha_device"), "a tap once the phone is revoked");
   await syncNow(page);
   await openSettings(page);
   await expect.poll(async () => {

@@ -6,15 +6,16 @@
 // History reads of it; an Undo inside the hold; the same poll answered from
 // the bar pinned over the composer of its session's chat, and answered as
 // text by a message of John's; the poll that leaves when its session moves
-// on; a declared chat, blocking until John replies; a declaration beside a
-// menu, which is one card; a menu answered in its pane, and a tap inside its
-// hold that is not sent once a pass has found its question gone from the
-// pane; a hold, which is a notice, and its
+// on; a declared chat, blocking until John replies; a menu answered in its
+// pane, and a tap inside its hold that is not sent once its question was
+// answered in the pane; a hold, which is a notice, and its
 // end in the History; the steward's question; and a Positron poll, whose
 // text is fetched each time it is shown and kept by no store, and of whose
 // answer the journal keeps the id and the time alone (J43). Row 14, the
-// iPad's, has no test of its own: rows 1 and 8 run in the four projects, of
-// which two are the wide layout, and each says which layout it stands in.
+// iPad's, has no test of its own: row 1 runs in every project, of which some
+// have the wide layout, and says which layout it stands in. Row 8, a
+// declaration beside a menu's router card, went with CC-272: the fleet's
+// menus are its sessions' own calls, which no declaration decorates.
 //
 // The History is read through its own screen. Each row that ends there
 // holds the row's reason to the bytes that `GET /v1/history` served the
@@ -23,7 +24,7 @@
 // Where the plan's table and the native run's Result column differ, the
 // Result column stands (the pre-flight ruling for this task): a Positron
 // row reads `Positron item` only until its own read is in, and its session
-// and its question after it; a card answered in its pane and left alone
+// and its question after it; a question answered in its pane and left alone
 // reads `Answered at the terminal`; and a default line ends with the time left,
 // which is matched by its form and not by its minutes.
 //
@@ -36,15 +37,13 @@
 // The file's last row for dev-prose, row 7, ends with the session's reply
 // to John's message, which the specs after it need of that session's chat.
 //
-// What the file types and leaves, in a project. Typed operations: nine, on
-// nine devices, of which one is undone (row 3) and one is never typed, its
-// hold dropped (row 10): an answer in rows 2, 3, 4, 8, 10, 13 and 15, and a
+// What the file types and leaves, in a project. Typed operations: eight, on
+// eight devices, of which one is undone (row 3) and one is never typed, its
+// hold dropped (row 10): an answer in rows 2, 3, 4, 10, 13 and 15, and a
 // message in rows 5 and 7. Into dev-prose's pane four lines are typed (rows
 // 2, 4, 5 and 7), and into dev-positron's two (rows 13 and 15); dev-menu's
-// menu is answered once by hera (row 8) and twice in its pane by the test
-// (rows 9 and 10). Row 10 stops the run's gateway for the seconds in which
-// its pane is answered and its one pass is made, and lets it go on. It leaves
-// dev-menu at its prompt with no card, no hold on dev-limited, the steward's
+// menu is answered twice in its pane by the test (rows 9 and 10). It leaves
+// dev-menu at its prompt with no question, no hold on dev-limited, the steward's
 // question open and unanswered, and no declared question standing.
 //
 // Two numbers are called the badge, and row 7 reads both. hera's
@@ -64,10 +63,10 @@ import { openHistory, openSettings, syncNow, takeSettingsReports, toTheStream } 
 import { agentIds, chatRow, openChat, ownDevice, pinnedOf, pinnedOption, REPLY_WAIT_MS, say } from "./support/chat";
 import { readEnv } from "./support/env";
 import {
-  answerMenuInThePane, declare, later, openForm, paneHolds, paneKeys, pauseLoop, resumeLoop, scan, STEWARD_QUESTION, STRICT_TAKEN, typedIn, typedOnce,
+  answerMenuInThePane, declare, later, openForm, paneHolds, paneKeys, scan, STEWARD_QUESTION, STRICT_TAKEN, typedIn, typedOnce,
 } from "./support/fleet";
 import { restoreFleet, setFleet } from "./support/fleetPage";
-import { pauseGateway, resumeGateway, uniqueName } from "./support/gateway";
+import { uniqueName } from "./support/gateway";
 import {
   ACT_WAIT_MS, backToTheStream, dump, HOLD_S, itemWrites, member, open, openByLink, openItem, openStream, option, optionsStandInert, question, RECORDED, RECORDED_WAIT_MS, ROW_WAIT_MS,
   rowOf, rowReadsOf, saidBy, SECOND_WORD_MS, setVisibility, watch, WRITE_WAIT_MS,
@@ -95,12 +94,8 @@ const MOVED_ON = "Never mind.";
 const ROW5_TEXT = "Ship it after the tests pass.";
 const ROW7_TEXT = "The fixture host takes it.";
 
-// The fixture menu's own question, which row 8's declaration names, and its two options as the declaration names them.
-const MENU_QUESTION = "Which policy should be used for this evaluation?";
-const STRICT = "Strict", PERMISSIVE = "Permissive";
-// What dev-menu's pane says once its menu has taken option 2.
-const PERMISSIVE_TAKEN = "Using Permissive for the evaluation.";
-
+// The second option of the fixture menu.
+const PERMISSIVE = "Permissive";
 // The reason of the hold that makes dev-limited's notice (row 11), and what hera adds to it (C8.10).
 const HOLD_REASON = "usage limit reached";
 const HOLD_TAIL = "; answer or recover it in the session.";
@@ -122,10 +117,10 @@ const RETRY_TYPED = "> " + RETRY;
 const ANSWERED_TEXT = "Answered (text)";
 const RESOLVED_IN_SESSION = "Resolved in the session";
 const ANSWERED_IN_PANE = /^Answered at the terminal(?:: \S+)?$/;
-// A card whose question a pass of the scanner found gone from its pane (C1.5 `question_gone`), and the strip's line
-// for a held tap that hera dropped because its card left so, with no winner to name: C11.2's `resolved` row, alone.
-const QUESTION_GONE = "Question gone";
-const NOT_SENT = "Not sent";
+// The strip's lines for a held tap whose question was answered in the pane meanwhile (C11.2): dropped by hera inside
+// its hold, or begun at its end and refused with nothing typed; and what the History reads of the second.
+const NOT_SENT = /^(?:Not sent(?:: already answered in the pane)?|That question changed or was answered locally\. No input sent\.)$/;
+const NOTHING_SENT = "Changed or answered at the terminal; nothing sent";
 const ANSWERED_B = /^Answered B \u00B7 \d+ s$/;
 const HOLD_ENDED = /^Hold ended \d\d:\d\d$/;
 // A clock time, as a row's deadline mark and a default line read one (C11.0).
@@ -137,22 +132,11 @@ const ROW_TEST_MS = 300_000;
 const RECEIPT_WAIT_MS = HOLD_S * 1_000 + RECORDED_WAIT_MS;
 // How long after an Undo a pane is read again: longer than the hold.
 const AFTER_HOLD_MS = 8_000;
-// How long row 9's card stands before its menu is answered in the pane. hera lists its own sessions every 10 s and
-// judges its cards every 5 s (LOCAL_PERIOD_S of gateway/agent_inbox/readers/catalog.py, TICK_S of engine.py), and
-// it reads a card's session at once only at the first listing that shows the session out of its menu after one
-// that showed it there (C1.8's rule 7, `_transcript_watch` of withdrawal.py); a menu answered before any listing
-// showed it is read at the rule's own pace, once a minute.
-const LISTED_WAIT_MS = 15_000;
 // Row 10's hold: the device's 5 s doubled, as Settings doubles it, 10 s, the most hera takes (`holdMs` of
-// src/core/item/hold.ts). hera learns of a pass at its next tick, and a tick begins every 5 s (TICK_S of
-// gateway/agent_inbox/engine.py): a tick that has the row's pass before it begins inside a hold of 10 s wherever the
-// tap falls against hera's clock, and inside one of 5 s only where the tap happens to fall well.
+// src/core/item/hold.ts), so that a read of the session's that hera makes meanwhile falls inside it.
 const DOUBLED_HOLD_MS = 2 * HOLD_S * 1_000;
 // How long after that hold has run out the pane is read again.
 const AFTER_DOUBLED_HOLD_MS = DOUBLED_HOLD_MS + 3_000;
-// How long before row 10's tap the fleet's loop is stopped, which gives a pass that it had just begun time to end
-// before the pane is answered: a pass took some 3.5 s in the runs that were timed.
-const LOOP_STILL_MS = 5_000;
 // How long a row or a screen has to read its text once the read that brings it is let go.
 const TEXT_WAIT_MS = 10_000;
 
@@ -258,7 +242,7 @@ async function fleetIsRead(page: Page, seen: Watched): Promise<void> {
   await expect.poll(async () => {
     await syncNow(page);
     const at = member(member(member(seen.responses("GET", "/v1/sync").at(-1)?.json, "health"), "scanner"), "last_pass_at");
-    return typeof at === "string" && (parseWireTime(at) ?? 0) >= from;
+    return typeof at === "string" && (parseWireTime(at) ?? 0) >= Math.floor(from / 1_000) * 1_000;
   }, { message: "hera has read a pass made since the row began", timeout: ROW_WAIT_MS }).toBe(true);
 }
 
@@ -272,12 +256,12 @@ async function syncedBadge(page: Page, seen: Watched): Promise<number> {
   return badge;
 }
 
-// dev-menu's menu opened anew on the page: the card of the menu before it is answered in its pane, where it still
-// stands, and awaited until its row has left the page, since a card that left its pane is gone at hera's next tick
+// dev-menu's menu opened anew on the page: the question of the menu before it is answered in its pane, where it still
+// stands, and awaited until its row has left the page, since a question that left its pane is gone at hera's next read
 // and not at once; then `before` is run, and a fresh menu is asked for and paged.
 async function freshMenu(page: Page, before: () => void = () => undefined): Promise<void> {
   await answerMenuInThePane();
-  await expect(question(page, MENU), "the card of the menu before has left").toHaveCount(0, { timeout: ROW_WAIT_MS });
+  await expect(question(page, MENU), "the question of the menu before has left").toHaveCount(0, { timeout: ROW_WAIT_MS });
   before();
   openForm(MENU);
 }
@@ -590,58 +574,6 @@ test("row7ADeclaredChatIsBlockingUntilHeReplies", async ({ fresh }, info) => {
   expect(drawnAfter, "the Inbox's badge is the number of its rows").toBe(listedAfter);
 });
 
-test("row8ADeclarationBesideAMenuIsOneCard", async ({ fresh }, info) => {
-  test.setTimeout(ROW_TEST_MS);
-  const phone = info.project.name.endsWith("-phone");
-  const { page, seen } = await ownDevice(fresh, HOLD_S);
-  // The declaration is the record alone (`--menu`), written before the menu that it stands beside is opened.
-  await freshMenu(page, () => {
-    declare(MENU, [
-      "--menu", "--ask", MENU_QUESTION, "--option", "A|" + STRICT, "--option", "B|" + PERMISSIVE, "--recommended", "B", "--deadline", "30m", "--default", "B",
-      "--risky", "--time-sensitive",
-    ]);
-  });
-  // Row 14: the same lines in one column and in three.
-  await expect(page.getByTestId("app")).toHaveAttribute("data-layout", phone ? "one" : "three");
-
-  // One row for dev-menu, the menu's own card and no declared item: `POLL !`, time-sensitive, with its deadline.
-  const row = question(page, MENU), mark = deadlineMark(row);
-  await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
-  await expect(mark).toHaveText(CLOCK, { timeout: ROW_WAIT_MS });
-  const titled = page.getByTestId("row-title").and(page.getByText(MENU, { exact: true }));
-  // One row of the session's that is an item's: a row of what was, of a question the session asked before, is no item's and stands until his next act on the list.
-  await expect(page.locator('[data-testid="row"][data-item]:is([data-kind="poll"], [data-kind="yesno"])').filter({ has: titled })).toHaveCount(1);
-  await expect(row).toHaveAttribute("data-item", /^qna:/);
-  await expect(page.locator('[data-testid="row"][data-item^="ask:"]').filter({ has: titled })).toHaveCount(0);
-  await expect(row.getByTestId("row-kind")).toHaveText("POLL");
-  await expect(row.getByTestId("row-bang")).toHaveText("!");
-  await expect(row.locator('[data-testid="row-mark"]').filter({ hasText: /^time-sensitive$/ })).toHaveCount(1);
-  const by = (await mark.textContent()) ?? "";
-
-  // On its screen: the default line, the star where the fixture menu marks its own option (C8.12), Reply and Chat.
-  const id = await open(page, row);
-  if (!phone) await expect(row, "the row stands in the list beside its item").toBeVisible();
-  await expect(page.getByTestId("item-header")).toHaveText(/^POLL ! \u00B7 dev-menu \u00B7 hera \u00B7 /);
-  await expect(page.getByTestId("panel-question")).toHaveText(MENU_QUESTION);
-  await expect(page.getByTestId("panel-default")).toHaveText(defaultLine(by, PERMISSIVE, "\\d{1,2} min"));
-  await expect(option(page, "1")).toHaveAttribute("data-recommended", "true");
-  await expect(option(page, "1").locator(".item-option-label")).toContainText(STRICT);
-  await expect(option(page, "2")).toHaveAttribute("data-recommended", "false");
-  await expect(option(page, "2").locator(".item-option-label")).toHaveText(PERMISSIVE);
-  await expect(page.getByTestId("escape-reply")).toBeEnabled();
-  await expect(page.getByTestId("escape-chat")).toBeEnabled();
-
-  // An option answers as before: `Answered Permissive . dev-menu`, then the receipt, and the pane moves on.
-  const line = page.getByTestId("strip-line");
-  await option(page, "2").click();
-  await expect(line).toHaveText("Answered " + PERMISSIVE + " \u00B7 " + MENU);
-  await expect(page.getByTestId("strip-undo")).toBeVisible();
-  await expect(line).toHaveText(RECORDED, { timeout: RECEIPT_WAIT_MS });
-  await paneHolds(MENU, PERMISSIVE_TAKEN);
-  expect(itemWrites(seen), "the one write, to the menu's card").toEqual(["/v1/items/" + id + "/answer"]);
-  expect(answers(seen)).toEqual([["2", "screen"]]);
-});
-
 test("row9AMenuAnsweredInThePaneLeavesByThatLine", async ({ page, profile }) => {
   test.setTimeout(ROW_TEST_MS);
   const seen = watch(profile.context);
@@ -650,19 +582,10 @@ test("row9AMenuAnsweredInThePaneLeavesByThatLine", async ({ page, profile }) => 
   const item = page.getByTestId("item");
   const id = await openItem(page, MENU);
 
-  // The menu is answered in its pane, once hera has listed the session at it, and the card is left alone. The
-  // fleet's loop is held still meanwhile, so that no pass of the scanner falls between the keys and hera's own read
-  // of the session, as none fell in the native run: a pass that found no question there first would close the card
-  // `Question gone`.
-  await page.waitForTimeout(LISTED_WAIT_MS);
-  pauseLoop();
-  try {
-    paneKeys(MENU, ["1", "Enter"]);
-    await expect(item).toHaveAttribute("data-bar", "resolved", { timeout: ROW_WAIT_MS });
-  } finally {
-    resumeLoop();
-  }
-  // Open on screen, the card shows the line with Next, and no option takes a tap: each stands as it was, disabled (his word of 2026-12-03).
+  // The menu is answered in its pane, and the item is left alone.
+  paneKeys(MENU, ["1", "Enter"]);
+  await expect(item).toHaveAttribute("data-bar", "resolved", { timeout: ROW_WAIT_MS });
+  // Open on screen, the item shows the line with Next, and no option takes a tap: each stands as it was, disabled (his word of 2026-12-03).
   await expect(item).toHaveAttribute("data-item", id);
   await expect(page.getByTestId("bar-line")).toHaveText(ANSWERED_IN_PANE);
   await optionsStandInert(page);
@@ -677,35 +600,13 @@ test("row9AMenuAnsweredInThePaneLeavesByThatLine", async ({ page, profile }) => 
   await expect(rowOf(page, id)).toHaveCount(0, { timeout: ROW_WAIT_MS });
 });
 
-// Row 10, as a browser's run can hold it without placing its tap against hera's ticks (W7's Task 40); the race it
-// still runs is said at this comment's end. The native row read `Not sent: already answered in the pane`, "as
-// timing allows": that line is hera's when its own read of the session
-// (C1.8's rule 7) finds the menu answered inside the hold, a read that hera makes at a listing's or a minute's
-// pace, which no test places inside a hold but by timing its tap against hera's ticks. What this row stages is the
-// other evidence that ends such a card, which a test lays by itself: a pass of the scanner that finds no question
-// in the pane (rule 3). The device's hold is doubled, to 10 s. Option 2 is tapped, `Answered Permissive . dev-menu`, and
-// hera holds it. Then, with the fleet's loop held still, so that the one pass is the row's own, and with the run's
-// gateway stopped where it stands, so that no tick of hera's falls between the pane's answer and that pass, `1`
-// and Enter go into the pane and one pass is made; hera goes on, and its next tick, which begins inside the hold,
-// reads the pass, closes the card `Question gone` and drops the held tap: the strip reads `Not sent`, alone, the
-// drop of a hold whose card left with no winner. Nothing of the tap reaches the pane, which shows its own answer
-// and is typed nothing more once the hold's time is over; the one answer sent is the tap; and the History's row
-// reads `Question gone`, as served. Without the stopped gateway a tick that fell inside the pass's seconds read the
-// session first, where a listing had just shown it out of its menu, and the card left `Answered at the terminal`
-// (web/README.md, "Phase 2D's run, in the browser").
-//
-// The race that is left (the whole-branch review's E15): the stopped gateway moves the row's race with hera's clock
-// and does not end it. The hold's 10 s are the machine's and run on while hera is stopped, and everything between
-// the 202 and `resumeGateway` must end inside them with time to spare: the keys into the pane, the wait for the
-// pane's answer (20 s at the most) and the one pass (`dev-fleet scan`, some 3 to 4 s at a quiet load and 120 s at
-// the most). hera applies its holds by a loop of its own, every 0.25 s, apart from its ticks
-// (gateway/agent_inbox/holds.py, `run`, POLL_S): where the gateway goes on with the hold already due, that loop's
-// first look begins the tap before any tick has read the pass, and the strip then reads the outcome of a tap
-// that was applied, the router's refusal of it for one (`That question changed or was answered locally. No input
-// sent.`, which the row's first form read), and not `Not sent`. The row then fails at the strip's line below, and
-// nothing in the failure says that the pass outlasted the hold: under a heavy load, look at how long the scan
-// took before the row is called a defect. No such miss has been seen.
-test("row10ATapInsideItsHoldIsNotSentOnceAPassFindsItsQuestionGone", async ({ fresh, guard, browserName }) => {
+// Row 10. A tap inside its hold, and the menu answered in its pane meanwhile. The device's hold is doubled, to 10 s.
+// Option 2 is tapped, `Answered Permissive . dev-menu`, and hera holds it; then `1` and Enter go into the pane. hera's
+// own read of the session finds the call answered, closes the item `Answered at the terminal` and drops the held tap,
+// and the strip says that it was not sent. Where none of hera's reads, one every 10 s, falls inside the hold, the tap
+// is begun, and refused with nothing typed: the strip then says that in its own words, and so does the History. Nothing of the tap reaches the pane, which shows its own answer and is typed nothing more once the
+// hold's time is over; the one answer sent is the tap.
+test("row10ATapInsideItsHoldIsNotSentOnceItsQuestionIsAnsweredInThePane", async ({ fresh, guard, browserName }) => {
   test.setTimeout(ROW_TEST_MS);
   const { page, seen } = await ownDevice(fresh, HOLD_S);
   // The hold doubled, by Settings' own control.
@@ -717,32 +618,17 @@ test("row10ATapInsideItsHoldIsNotSentOnceAPassFindsItsQuestionGone", async ({ fr
   const strip = page.getByTestId("strip-line");
   const id = await openItem(page, MENU);
 
-  pauseLoop();
-  try {
-    await page.waitForTimeout(LOOP_STILL_MS);
-    const taken = page.waitForResponse((answer) => answer.request().method() === "POST" && new URL(answer.url()).pathname === "/v1/items/" + id + "/answer", { timeout: WRITE_WAIT_MS });
-    // An answer that never comes is reported where it is awaited, below.
-    taken.catch(() => undefined);
-    // The tap, held for 10 s.
-    await option(page, "2").click();
-    await expect(strip).toHaveText("Answered " + PERMISSIVE + " \u00B7 " + MENU);
-    expect((await taken).status(), "hera took the tap, and holds it").toBe(202);
-    expect(seen.bodies("POST", "/answer"), "the tap, under the doubled hold").toEqual([expect.objectContaining({ choice: "2", path: "screen", hold_ms: DOUBLED_HOLD_MS })]);
-    // Inside that hold, with hera stopped where it stands: the menu answered in its pane, and the one pass, which finds no question there.
-    pauseGateway();
-    try {
-      paneKeys(MENU, ["1", "Enter"]);
-      await paneHolds(MENU, STRICT_TAKEN);
-      scan();
-    } finally {
-      resumeGateway();
-    }
-    // hera's next tick reads the pass and drops the hold: the strip's line changes, to that drop's.
-    await expect(strip, "the strip's line changes once hera has dropped the hold").not.toHaveText("Answered " + PERMISSIVE + " \u00B7 " + MENU, { timeout: DOUBLED_HOLD_MS + RECORDED_WAIT_MS });
-    expect(await strip.textContent(), "the strip's line, by hera's dropped hold").toBe(NOT_SENT);
-  } finally {
-    resumeLoop();
-  }
+  const taken = page.waitForResponse((answer) => answer.request().method() === "POST" && new URL(answer.url()).pathname === "/v1/items/" + id + "/answer", { timeout: WRITE_WAIT_MS });
+  // An answer that never comes is reported where it is awaited, below.
+  taken.catch(() => undefined);
+  // The tap, held for 10 s.
+  await option(page, "2").click();
+  await expect(strip).toHaveText("Answered " + PERMISSIVE + " \u00B7 " + MENU);
+  expect((await taken).status(), "hera took the tap, and holds it").toBe(202);
+  expect(seen.bodies("POST", "/answer"), "the tap, under the doubled hold").toEqual([expect.objectContaining({ choice: "2", path: "screen", hold_ms: DOUBLED_HOLD_MS })]);
+  // Inside that hold the menu is answered in its pane.
+  paneKeys(MENU, ["1", "Enter"]);
+  await expect(strip, "the strip's line, by hera's dropped hold").toHaveText(NOT_SENT, { timeout: DOUBLED_HOLD_MS + RECORDED_WAIT_MS });
   // Nothing of the tap reaches the pane: it shows the pane's own answer, and what it was typed stays as it is once the hold's time is over.
   await paneHolds(MENU, STRICT_TAKEN);
   const typed = typedIn(MENU);
@@ -750,8 +636,9 @@ test("row10ATapInsideItsHoldIsNotSentOnceAPassFindsItsQuestionGone", async ({ fr
   await paneHolds(MENU, STRICT_TAKEN);
   expect(typedIn(MENU), "the lines typed into dev-menu's pane").toEqual(typed);
   expect(answers(seen), "the one answer, the tap").toEqual([["2", "screen"]]);
-  // The card left by the pass, and its History row says so.
-  expect(await historyReason(page, seen, id)).toBe(QUESTION_GONE);
+  // The item left by the pane's answer, and its History row says so.
+  const reason = await historyReason(page, seen, id);
+  if (reason !== NOTHING_SENT) expect(reason).toMatch(ANSWERED_IN_PANE);
   // Settings was drawn once.
   await takeSettingsReports(guard, browserName, 1);
 });

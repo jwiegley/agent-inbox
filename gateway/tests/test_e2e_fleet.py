@@ -7,6 +7,7 @@ clock, and scanned once (`dashboard`); everything read once, as the serving gate
 enrolled (`read_once`); and then the fleet's four calls and the stream's `fleet` frame taken through the signed API.
 After a test that passed, the fleet's director stores hold nothing bound for Discord (`nothing_posted`); the fleet is
 brought down after each."""
+import asyncio
 import json
 import re
 import time
@@ -21,12 +22,13 @@ from agent_inbox.devfleet import fleet, panes
 from agent_inbox.server import build_context
 from agent_inbox.store import head_seq
 from agent_inbox.vocab import FLEET_SOURCES
-from tests.helpers import client_for, dialog_config, enrol, nothing_posted, run, signed, until
+from tests.helpers import client_for, dialog_config, enrol, nothing_posted, open_ids, run, signed, until
 from tests.test_e2e import begun
 from tests.test_sync import frames
 
 pytestmark = pytest.mark.hera
 
+ASKED_WITHIN_S = 30.0  # the two calls of the fleet's sessions, read and made items
 READS = {  # title: (status, reason code, role), once one pass is registered
     "dev-menu": ("needs_you", "waiting_on_you", None), "dev-permission": ("needs_you", "waiting_on_you", None),
     "dev-prose": ("needs_you", "waiting_on_you", None),
@@ -66,13 +68,20 @@ def dashboard(tmp_path: Path):
 
 async def read_once(ctx: Context) -> str:
     """Everything the serving gateway's loops read, read once: hera's listing, the conductors, the startup and a tick
-    (`begun`); the remote's listing; agent-mail's `channels` and `doctor`; and one more tick, which registers the
-    pass's pages and feeds the collector. Then a device enrolled: its id."""
+    (`begun`); the remote's listing; agent-mail's `channels` and `doctor`; and the sessions' own calls and a tick,
+    which registers the pass's pages and feeds the collector, until dev-permission's call, a Codex session's, has
+    waited long enough to be an item. Then a device enrolled: its id."""
     await begun(ctx)
     await ctx.catalog.refresh_remotes()
     await ctx.fleet.mail.refresh_channels()
     await ctx.fleet.mail.refresh_doctor()
-    await ctx.engine.tick()
+    async with asyncio.timeout(ASKED_WITHIN_S):
+        while True:
+            await ctx.pinative.refresh_local()
+            await ctx.engine.tick()
+            if sum(item_id.startswith("page:") for item_id in open_ids(ctx)) == 2:
+                break
+            await asyncio.sleep(0.2)
     return enrol(ctx)
 
 
@@ -139,7 +148,8 @@ def test_the_whole_snapshot_and_each_detail(tmp_path):
                 assert re.fullmatch(r"paused since [0-2][0-9]:[0-5][0-9]Z",
                                     rows["conductor-dev-quiet-steward"]["reason"]["text"])
                 assert rows["dev-stalled"]["open_items"] == []                  # stale by the pass: a stall is no item (J92)
-                assert rows["dev-menu"]["open_items"][0].startswith("qna:")
+                (asks,) = rows["dev-menu"]["open_items"]
+                assert asks.startswith("page:")
                 assert rows["conductor-dev-steward"]["open_items"] == ["stq:dev-steward:dev-1"]
                 assert not any(key in json.dumps(body) for key in ('"said"', '"doing"', '"last_response"'))
                 assert [conductor["name"] for conductor in body["conductors"]] == [

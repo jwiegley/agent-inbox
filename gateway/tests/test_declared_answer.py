@@ -7,22 +7,25 @@ question (the coordinator's ruling 3 on the plan), the answer then ending as the
 the session's reply joining its chat only where the store holds one; and an answer from a notification going the same
 way, not held."""
 import asyncio
+import dataclasses
 import json
 import sqlite3
 import uuid
 
 import pytest
 
+from agent_inbox import redelivery
 from agent_inbox.api import ha, writes
 from agent_inbox.api.app import build_app
 from agent_inbox.clock import ts
 from agent_inbox.engine import Engine
-from agent_inbox.executors import conductor, steward
+from agent_inbox.executors import conductor, declared, steward
 from agent_inbox.lifecycle import close
 from agent_inbox.readers.catalog import Catalog, HostState
 from agent_inbox.readers.transcripts import LAUNCHER_FAILED
 from agent_inbox.executors.declared import settle_cut_off
 from agent_inbox.receipts import line_receipt, record_receipt, with_receipt
+from agent_inbox.redelivery import DELAYS_S, read_waits
 from agent_inbox.server import startup
 from agent_inbox.sources import Output
 from agent_inbox.store import get_item, put_item, txn
@@ -33,16 +36,20 @@ from tests.helpers import scripted_polls  # noqa: F401  (autouse: this file scri
 
 # Test helpers
 from tests.test_conductor_route import LISTED, NOT_FOUND, STATUS, answering, failed, relisted   # that file's runner, and its failed exits
+from tests.test_claudenative import CLAUDE_ID, asst, prompt, text as said_block
+from tests.test_claudenative import write as write_transcript
 from tests.test_declared_accept import ARES, ARGV, BODY, HERA_UP, SESSIONS, declare, moved, said, verdict_of
 from tests.test_declared_accept import no_judging_failed  # noqa: F401  (autouse here too: no judging of this file fails)
 from tests.test_declared_chat import CHAT
 from tests.test_declared_leave import GONE, READS, johns_message_sent, stood
 from tests.test_declared_leave import no_evidence_failed  # noqa: F401  (autouse here too: no evidence of this file fails)
-from tests.test_ha_dispatch import never_begun, press, tapped   # a card's button, its tap awaited to its task's end, and an answer accepted with no task
-from tests.test_steward_answers import cut_off               # an executor at work cancelled, as a shutdown would
+from tests.test_ha_dispatch import dispatch_failures, never_begun, press, tapped   # a card's button, its tap awaited to its task's end, and an answer accepted with no task
+from tests.test_redelivery import act, notices, turn          # a look of the tries' loop, and a notice's two acts
+from tests.test_steward_answers import Readings, cut_off, no_waits  # noqa: F401  (a reader of transcripts, an executor at work cancelled as a shutdown would, and a fixture)
 
 # The tests whose executor is made to fail, each with the events that say so (`tests.test_declared_accept`'s guard).
 FAILED = {"test_an_answer_from_a_notification_whose_executor_fails_is_settled_at_once": ["ha.dispatch_failed"],
+          "test_a_settle_that_fails_too_is_kept_and_made_again_at_the_next_look": ["ha.dispatch_failed", "ha.settle_failed"],
           "test_an_answer_from_a_notification_whose_first_write_fails_leaves_its_item_open_at_once": ["ha.dispatch_failed"]}
 
 IDENTITY = {"session": ARES, "tool": "claude"}
@@ -298,6 +305,24 @@ def test_c8_12s_table_of_the_send(tmp_path, sent, state, code, text, item_state)
         assert verdict_of(ctx, made["id"])["ended_at"] is None               # and its declaration stands
     if item_state == "uncertain":
         assert (after["stream"], after["reason"]["text"]) == ("blocking", "Uncertain: check the session")
+
+@pytest.mark.parametrize("sent, state, text", [
+    (SENT, "answered", "✓ Recorded"),
+    ({"success": True, "tagged": False, "delivery": "queued"}, "uncertain", "Uncertain: check the session")])
+def test_a_label_that_the_sessions_record_shows_late_is_settled_by_agent_decks_answer(tmp_path, no_waits, sent, state, text):
+    ctx, made, item = declared_poll(tmp_path, sent=sent)         # a session whose own transcript the gateway reads
+    record = lambda *more: write_transcript(tmp_path / "claude", [prompt(), asst(said_block("Done."), stop="end_turn"), *more])
+    ctx.catalog._local[ARES] = dataclasses.replace(ctx.catalog._local[ARES], claude_session_id=CLAUDE_ID, transcript_path=str(record()))
+    ctx.pinative = Readings(claude_roots=(tmp_path / "claude",))
+    answer(ctx, item, "B")
+    row = ctx.db.execute("SELECT state, baseline FROM conductor_sends").fetchone()
+    assert json.loads(row["baseline"])["state"]["after"]     # the record was read before the send
+    assert (row["state"], conductor.watched(row["baseline"])) == ("sent", None)        # and no watch is kept, as a steward's line has
+    assert (now_item(ctx, item)["state"], receipt(ctx)["text"], len(sends(ctx))) == (state, text, 1)
+    record(prompt("Hold"))                                       # shown now, after the confirmation's bound
+    ctx.clock.t = ctx.sources.now = CTX_NOW + 20
+    run(ctx.engine.tick())
+    assert (now_item(ctx, item)["state"], receipt(ctx)["text"], len(sends(ctx))) == (state, text, 1)
 
 def test_a_session_stopped_or_gone_at_the_send_is_not_sent(tmp_path):
     ctx, made, item = declared_poll(tmp_path / "stopped")
@@ -563,6 +588,69 @@ def test_a_cut_off_answer_is_settled_by_what_its_sends_row_says(tmp_path, row, s
     assert settle_cut_off(ctx, after, CTX_NOW + 11) is None      # settled once: an item no longer `sending` is left as it is
     conductor._FLIGHTS.clear()
 
+# An answer whose hold a restart drops is kept and tried again (C8.21): the declaration stands meanwhile, the try's
+# check reads it, and the question's own evidence closes the item, whose answer is then let go.
+
+def kept_answer(tmp_path, monkeypatch, state):
+    """The poll's answer `A`, still in its hold when a start dropped it, and a tick of the engine after: the item
+    `delivering`, or `undelivered` with its notice where no try mends the cause. `(ctx, made, item)`."""
+    if state == "undelivered":
+        monkeypatch.setattr(redelivery, "NOT_DELIVERED_FINAL", frozenset({"restart"}))
+    ctx, made, item = declared_poll(tmp_path)
+    assert answer(ctx, item, "A", hold_ms=5000, settle=False)[0] == 202
+    assert ctx.holds.drop_pending_at_start(ctx.clock.now()) == 1
+    stood(ctx.sources)
+    run(ctx.engine.tick())
+    assert now_item(ctx, item)["state"] == state and verdict_of(ctx, made["id"])["ended_at"] is None
+    assert len(notices(ctx)) == (state == "undelivered") and sends(ctx) == []
+    return ctx, made, item
+
+def test_an_answer_held_at_a_restart_is_delivered_by_the_next_try(tmp_path, monkeypatch):
+    ctx, made, item = kept_answer(tmp_path, monkeypatch, "delivering")
+    assert turn(ctx, DELAYS_S[0]) == [item["id"]] and sends(ctx) == [(SEND_ARGV, "Push now")]
+    assert (now_item(ctx, item)["state"], receipt(ctx)["state"]) == ("answered", "recorded")
+    assert verdict_of(ctx, made["id"])["ended_at"] is not None
+    assert turn(ctx, 1) == [] and read_waits(ctx.db) == {} and len(sends(ctx)) == 1
+
+@pytest.mark.parametrize("what", ["redeliver", "reanswer"])
+def test_the_notices_two_acts_deliver_the_answer_or_open_the_declared_question_again(tmp_path, monkeypatch, what):
+    ctx, made, item = kept_answer(tmp_path, monkeypatch, "undelivered")
+    [notice] = notices(ctx)
+    assert act(ctx, notice["id"], what)[0] == 200 and notices(ctx) == []
+    if what == "redeliver":
+        assert turn(ctx) == [item["id"]]
+    else:
+        run(ctx.engine.tick())
+        assert (now_item(ctx, item)["state"], now_item(ctx, item)["stream"]) == ("open", "blocking") and turn(ctx) == []
+        assert answer(ctx, now_item(ctx, item), "B")[0] == 202
+    assert sends(ctx) == [(SEND_ARGV, "Push now" if what == "redeliver" else "Hold")]
+    assert (now_item(ctx, item)["state"], receipt(ctx)["state"]) == ("answered", "recorded")
+    assert verdict_of(ctx, made["id"])["ended_at"] is not None
+
+@pytest.mark.parametrize("kept", ["delivering", "undelivered"])
+@pytest.mark.parametrize("how, state, code", [("moved", "resolved_elsewhere", "resolved_in_session"),
+                                              ("ended", "resolved_elsewhere", "session_ended"),
+                                              ("again", "resolved_elsewhere", "superseded"),
+                                              ("words", "answered", "answered_text")])
+def test_a_kept_answer_is_let_go_when_its_declared_question_leaves(tmp_path, monkeypatch, kept, how, state, code):
+    ctx, made, item = kept_answer(tmp_path, monkeypatch, kept)
+    if how == "again":
+        again(ctx, 1)
+    else:
+        ctx.clock.t = ctx.sources.now = CTX_NOW + 20
+        if how == "moved":
+            moved(ctx.sources, GONE)
+        elif how == "ended":
+            ctx.sources.sessions = {}
+        else:
+            johns_message_sent(ctx, ARES, CTX_NOW + 10)
+        run(ctx.engine.tick())
+    after = now_item(ctx, item)
+    assert (after["state"], after["stream"], after["reason"]["code"]) == (state, None, code)
+    assert verdict_of(ctx, made["id"])["ended_at"] is not None
+    assert turn(ctx) == [] and read_waits(ctx.db) == {} and notices(ctx) == [] and sends(ctx) == []
+    assert (receipt(ctx)["state"], receipt(ctx)["code"]) == ("undelivered", "resolved")
+
 def test_an_answer_from_a_notification_whose_executor_fails_is_settled_at_once(tmp_path):
     ctx, posts = ha_ctx(tmp_path / "state")
     made, item = accept_poll(ctx, tmp_path)
@@ -581,6 +669,36 @@ def test_an_answer_from_a_notification_whose_executor_fails_is_settled_at_once(t
     assert sends(ctx) == [] and (receipt(ctx)["state"], receipt(ctx)["code"], receipt(ctx)["text"]) == ("refused", "not_sent", "Not sent")
     assert (after["state"], after["stream"], after["reason"], verdict_of(ctx, made["id"])["ended_at"]) == ("open", "blocking", None, None)
     assert tuple(ctx.db.execute("SELECT state, baseline FROM conductor_sends").fetchone()) == ("refused", None)
+
+def test_a_settle_that_fails_too_is_kept_and_made_again_at_the_next_look(tmp_path, monkeypatch, caplog):
+    ctx, posts = ha_ctx(tmp_path / "state")
+    made, item = accept_poll(ctx, tmp_path)
+    ha_due(ctx)
+    body, settle, tries = posts[-1], declared.settle_cut_off, []
+
+    async def failing(session, known):
+        raise ConnectionError("lost")
+
+    def locked_once(ctx, item, now):                             # the store that failed the executor fails its settle too, once
+        tries.append(now)
+        if len(tries) == 1:
+            raise sqlite3.OperationalError("database is locked")
+        return settle(ctx, item, now)
+    ctx.sources.output = failing
+    monkeypatch.setattr(declared, "settle_cut_off", locked_once)
+
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            return await tapped(ctx, c, press(body, "B"))
+    ctx.answer_id = run(go())
+    assert dispatch_failures(caplog, "ha.settle_failed") == [
+        {"event": "ha.settle_failed", "target": item["id"], "answer": ctx.answer_id, "error": "operationalerror"}]
+    assert now_item(ctx, item)["state"] == "sending" and ctx.ha_unsettled == {ctx.answer_id: item["id"]}
+    assert run(ha.settle_left(ctx)) == 1 and ctx.ha_unsettled == {} and len(tries) == 2
+    after = now_item(ctx, item)
+    assert (after["state"], after["stream"], after["reason"], verdict_of(ctx, made["id"])["ended_at"]) == ("open", "blocking", None, None)
+    assert (receipt(ctx)["state"], receipt(ctx)["code"], sends(ctx)) == ("refused", "not_sent", [])
+    assert run(ha.settle_left(ctx)) == 0 and len(tries) == 2     # settled: nothing is looked at again
 
 # The fix wave's slice B, concern 4, as ruled: an answer from a notification that was accepted and never handed to its
 # executor is `Not sent` (C7.7), and its `ask:` item goes back `open`, as C8.12's table has an answer that typed

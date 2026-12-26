@@ -18,10 +18,9 @@
 // (support/appPage.ts, takeSettingsReports): every test counts its drawings
 // of Settings and takes exactly those reports.
 //
-// And what the setting does, on the one session of the fixture fleet whose
-// own call the development gateway reads itself, dev-approve (`ownCall` of
-// support/fleet.ts; every other question of the fleet's is a router's card,
-// which Auto-approve never takes). With the setting off its question is a
+// And what the setting does, on the session of the fixture fleet whose
+// own call is a plain Approve or Reject, dev-approve (`ownCall` of
+// support/fleet.ts; Auto-approve takes no other question of the fleet's). With the setting off its question is a
 // row with its two answers, and his own Approve goes as any answer. With it
 // on, the next such question is approved by hera within one pass of hers:
 // it is never a row, in any drawing of the list from before the question is

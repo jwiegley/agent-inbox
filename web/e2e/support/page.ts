@@ -322,6 +322,30 @@ export async function join(page: Page, items: readonly Record<string, unknown>[]
   };
 }
 
+// A poll that hera asks otherwise under the same id, brought to `page` by its syncs as `join` brings an item: no
+// question of the fleet's changes so, since a session's own call stands under one id until it is answered. It is the
+// wire sample of a poll, blocking, asked now; `changes` has the next sync say it one revision on
+// with another question and one option less, and `end` ends the joining. The page is hidden and shown for each sync.
+export async function aPollThatChanges(page: Page): Promise<{ id: string; changes: () => Promise<void>; end: () => Promise<void> }> {
+  const sample = { ...objectOf(JSON.parse(fixture("c17-poll")) as unknown), since: new Date().toISOString() };
+  const said = async (over: Record<string, unknown>): Promise<() => Promise<void>> => {
+    const item = { ...sample, ...over };
+    const end = await join(page, [{ ...item, display_digest: await digestOf({ item }) }]);
+    await setVisibility(page, "hidden");
+    await setVisibility(page, "visible");
+    return end;
+  };
+  let end = await said({});
+  return {
+    id: String(objectOf(sample)["id"]),
+    changes: async () => {
+      await end();
+      end = await said({ rev: 2, ask: "Archive the old index as well?", options: listOf(objectOf(sample)["options"]).slice(1) });
+    },
+    end: () => end(),
+  };
+}
+
 // The wire sample that a long list's rows are made of: a notice, which offers no answer.
 const NOTICE = "history-read";
 // How far apart the rows' `since` stand, so that the list keeps them in the order they were made.
@@ -615,6 +639,12 @@ export function question(page: Page, title: string): Locator {
   return sorted.or(came).last();
 }
 
+// The list's questions of the session `title` are the one of the id `id` alone: what the session asked before has left.
+export async function asksAlone(page: Page, title: string, id: string): Promise<void> {
+  const rows = page.locator('[data-testid="row"][data-item]:is([data-kind="poll"], [data-kind="yesno"])').filter({ has: page.getByTestId("row-title").and(page.getByText(title, { exact: true })) });
+  await expect.poll(() => rows.evaluateAll((drawn) => drawn.map((row) => row.getAttribute("data-item"))), { message: "the questions of " + title + " in the list", timeout: ROW_WAIT_MS }).toEqual([id]);
+}
+
 // The section a row of the list stands in: `questions`, `chats`, `notices`,
 // or `new` for one that came while the list was shown (J91).
 export function sectionOf(found: Locator): Promise<string | null> {
@@ -782,22 +812,11 @@ export async function timeTheAdvance(page: Page, id: string): Promise<() => Prom
   }, ADVANCE_MARK);
 }
 
-// The stream filtered to its questions, polls and yes/no, its filter's bar
+// The stream filtered to its questions, each a poll, its filter's bar
 // standing: a pass then walks no chat, whose screen is its own, and no
 // notice, so that the item it goes on to is a question's row: the list's top
 // row (J223; until then the row under the one shown).
 export async function onlyQuestions(page: Page): Promise<void> {
-  await page.getByTestId("filter-open").click();
-  await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
-  await page.locator('[data-testid="filter-kind"][data-kind="yesno"]').check();
-  await page.getByTestId("filter-done").click();
-  await expect(page.getByTestId("filter-bar")).toBeVisible();
-}
-
-// The stream's list filtered to its polls, by the filter's own controls: the pass, which walks the stream under its
-// filter, then comes to no session's chat, which a screen of its own draws. The filter offers the kinds that the
-// stream holds: a test that calls this has a poll in its stream.
-export async function onlyPolls(page: Page): Promise<void> {
   await page.getByTestId("filter-open").click();
   await page.locator('[data-testid="filter-kind"][data-kind="poll"]').check();
   await page.getByTestId("filter-done").click();
@@ -955,16 +974,12 @@ export async function swipe(row: Locator, fromX: number, by: number): Promise<()
   return () => row.dispatchEvent("pointerup", { ...finger, clientX: fromX + by });
 }
 
-// The Chat of a permission dialog's item on screen where the router copy
-// takes no No, then chat (C1.2: an escape that the form offers and no route
-// carries): hera disables it, and the screen draws neither the button nor
-// the reason under it (5b163848, John's word of 2026-12-03, of a
-// several-questions box: "The "Reply" and "Chat" buttons under the green
-// numbered buttons are not doing anything": a control he cannot use is not
-// drawn). Until then it stood there titled `Chat`, disabled, over hera's
-// `Answer at the terminal:` line. A permission dialog has no Reply and no
-// More, so its screen holds no escape at all then.
-export async function chatNeedsThePane(page: Page): Promise<void> {
+// The screen of a permission dialog's item offers no Reply, no Chat and no
+// More: the dialog has no row for his words, and a control he cannot use is
+// not drawn (5b163848, John's word of 2026-12-03, of a several-questions box:
+// "The "Reply" and "Chat" buttons under the green numbered buttons are not
+// doing anything").
+export async function noEscapes(page: Page): Promise<void> {
   await expect(page.getByTestId("option").first()).toBeVisible();
   await expect(page.getByTestId("escape-chat")).toHaveCount(0);
   await expect(page.getByTestId("escape-reason")).toHaveCount(0);

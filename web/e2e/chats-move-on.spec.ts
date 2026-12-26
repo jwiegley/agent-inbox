@@ -27,8 +27,8 @@ import { expect, takeLines, test } from "./fixtures";
 import { agentsAfter, answered, atTheList, chatRow, giveReplies, message, openSessionChat, ownDevice, posted, reopened, REPLY_WAIT_MS, rowLeft, said } from "./support/chat";
 import { CONFLICT_LINE } from "./support/digest";
 import { readEnv } from "./support/env";
-import { MENU_OPEN, openForm, paneHolds, paneText, queueOff, queueOn, STRICT_TAKEN, typedIn, typedOnce } from "./support/fleet";
-import { ACT_WAIT_MS, backToTheStream, HOLD_S, member, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf, saidBy, WRITE_WAIT_MS } from "./support/page";
+import { atItsPrompt, declareAtADialog, openForm, paneText, queueOff, queueOn, typedIn, typedOnce } from "./support/fleet";
+import { asksAlone, ACT_WAIT_MS, backToTheStream, HOLD_S, member, question, RECORDED_WAIT_MS, ROW_START, ROW_WAIT_MS, rowOf, saidBy, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
 import { refuse } from "./support/parity";
 
@@ -142,13 +142,13 @@ test.beforeEach(() => {
 // nothing is typed. The case comes first: in a fleet just started its message is what brings dev-menu's chat into
 // the stream, where the two cases of that chat find it.
 test("aSendInAChatPushedOverAnItemParksNothingAndStaysInIt", async ({ fresh }) => {
-  openForm(MENU);
+  const declared = await declareAtADialog();
   const { page, seen } = await ownDevice(fresh, 0);
+  await asksAlone(page, MENU, declared);
   await expect(question(page, MENU), "dev-menu's question").toBeVisible({ timeout: ROW_WAIT_MS });
   await openSessionChat(page, MENU);
   const id = (await page.getByTestId("chat").getAttribute("data-item")) ?? "";
   const pane = paneText(MENU);
-  expect(pane, "the menu stands in the pane").toContain(MENU_OPEN);
   await page.getByTestId("composer").fill(PUSHED);
   const read = await follow(page, id);
   await page.getByTestId("send").click();
@@ -269,14 +269,14 @@ test("hisUndoOfAParkedMessageBringsTheChatBackAsARowWithHisWordsInItsComposer", 
 // (CC-180, `back_undelivered`) and stays, with the message in it under hera's line and its Send again.
 test("aParkedMessageThatDoesNotReachItsSessionBringsTheChatBackAsARowWithItsLine", async ({ fresh }, info) => {
   test.setTimeout(MOVES_TEST_MS);
-  openForm(MENU);
+  const declared = await declareAtADialog();
   const { page, seen } = await ownDevice(fresh, HOLD_S);
+  await asksAlone(page, MENU, declared);
   const id = await menusChatAsARow(page, seen);
   const before = posted(seen).length;
   await rowOf(page, id).getByTestId("row-open").click({ position: ROW_START });
   await expect(chatOf(page, id).and(page.locator('[data-listed="true"]'))).toBeVisible({ timeout: ACT_WAIT_MS });
   const pane = paneText(MENU);
-  expect(pane, "the menu stands in the pane").toContain(MENU_OPEN);
   const text = AT_THE_MENU + ", " + info.project.name + "?";
   await page.getByTestId("composer").fill(text);
   const read = await follow(page, id);
@@ -293,7 +293,7 @@ test("aParkedMessageThatDoesNotReachItsSessionBringsTheChatBackAsARowWithItsLine
   await reopened(page, id, RECORDED_WAIT_MS);
   await expect(message(page, sent).getByTestId("delivery-line")).toHaveText(NOT_SENT_AT_A_MENU, { timeout: RECORDED_WAIT_MS });
   await expect(message(page, sent).getByTestId("send-again")).toBeVisible();
-  expect(paneText(MENU), "nothing was typed into dev-menu's pane: its menu stands as it stood").toBe(pane);
+  expect(paneText(MENU), "nothing was typed into dev-menu's pane").toBe(pane);
 });
 
 // A send that hera refuses keeps him in the chat, with her line and his words (J210's third point). The refusal is
@@ -331,16 +331,19 @@ test("aSendThatHeraRefusesKeepsHimInTheChatWithItsLine", async ({ fresh, guard }
 // chat's row stands; and the session takes the answer. The menu is then opened again, as the file found it.
 test("aPinnedOptionAnsweredInAChatOfThePassGoesOnAndTheAnswerIsRecorded", async ({ fresh }) => {
   test.setTimeout(MOVES_TEST_MS);
-  openForm(MENU);
+  const declared = await declareAtADialog();
   try {
     const { page, seen } = await ownDevice(fresh, 0);
+    await asksAlone(page, MENU, declared);
     const id = await menusChatAsARow(page, seen);
     const item = (await question(page, MENU).getAttribute("data-item")) ?? "";
     const before = posted(seen).length;
+    atItsPrompt();
+    const typed = typedIn(MENU);
     await rowOf(page, id).getByTestId("row-open").click({ position: ROW_START });
     await expect(chatOf(page, id).and(page.locator('[data-listed="true"]'))).toBeVisible({ timeout: ACT_WAIT_MS });
     await expect(pinnedOf(page, item)).toBeVisible();
-    const option = pinnedOption(page, item, "1");
+    const option = pinnedOption(page, item, "A");
     await expect(option).toBeVisible();
     const word = await saidBy(option);
     await page.waitForTimeout(SETTLED_MS);
@@ -348,7 +351,7 @@ test("aPinnedOptionAnsweredInAChatOfThePassGoesOnAndTheAnswerIsRecorded", async 
     await option.click();
     await wentOn(page, read, id);
     await expect.poll(() => seen.responses("POST", "/answer").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
-    expect(seen.bodies("POST", "/answer").map((body) => [member(body, "choice"), member(body, "path")])).toEqual([["1", "screen"]]);
+    expect(seen.bodies("POST", "/answer").map((body) => [member(body, "choice"), member(body, "path")])).toEqual([["A", "screen"]]);
     await expect(page.getByTestId("strip-line")).toHaveText("Answered " + word + " \u00B7 " + MENU);
     // It was an answer and no message: nothing more was posted to the chat, nothing left it, and its row stands.
     expect(posted(seen)).toHaveLength(before);
@@ -356,8 +359,7 @@ test("aPinnedOptionAnsweredInAChatOfThePassGoesOnAndTheAnswerIsRecorded", async 
     await atTheList(page);
     await expect(rowOf(page, id), "the chat's row stands: an answer parks nothing").toBeVisible();
     // The session has taken the answer.
-    await expect.poll(() => paneText(MENU), { message: "dev-menu's pane has left its menu", timeout: RECORDED_WAIT_MS }).not.toContain(MENU_OPEN);
-    await paneHolds(MENU, STRICT_TAKEN);
+    await typedOnce(MENU, typed, "> Keep");
   } finally {
     openForm(MENU);
   }

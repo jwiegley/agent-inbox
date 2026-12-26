@@ -22,9 +22,9 @@
 //   hold, and `Unflag` there takes it back.
 // - He answers the session's question at its terminal, or a session at rest
 //   goes on by itself: the flag goes by what the agent then says (J275), and
-//   the session's next question is a row. dev-prose and dev-menu keep their
-//   flag as they ask, since hera reads no record of theirs and no listing
-//   shows them at work then: what they ask under it stands for what a turn
+//   the session's next question is a row. dev-prose keeps its
+//   flag as it asks, since hera reads no record of its and no listing
+//   shows it at work then: what it asks under it stands for what a turn
 //   that ran at the press asks yet.
 // - No button of the page sends a flagged session anything (J274): its
 //   question offers no answer, on its own screen, over its chat and in a
@@ -406,7 +406,7 @@ test("theSessionsOwnScreenKnowsTheFlagInsideItsHoldAndUnflagThereTakesItBack", a
 });
 
 // He is at the computer, and answers the question where it stands: what the agent then says takes the flag off (J275). dev-approve's record is one that
-// hera reads herself, as a real session's; dev-menu's lies where she looks for none, and what that session says there she hears nothing of.
+// hera reads herself, as a real session's; dev-prose's lies where she looks for none.
 test("answeredAtItsTerminalTheFlagGoesByItselfAndTheSessionsNextQuestionIsARow", async ({ fresh }, info) => {
   test.setTimeout(FLAG_TEST_MS);
   const phone = isPhone(info), seen = watch(fresh);

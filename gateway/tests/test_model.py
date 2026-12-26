@@ -93,13 +93,14 @@ def test_canonical_json_refuses_text_that_is_not_utf8():
     with pytest.raises(UnicodeEncodeError):  # C0.4: no lone surrogates
         canonical_json({"ask": "half a pair \ud835"})
 
-def test_pipe_checks_are_the_seventeen_checks_of_c05():
-    assert ids.PIPE_CHECKS == ("scanner-silent", "host-<host>", "router-drift", "router-changed",
-                               "answer-unsigned", "not-applied", "breaker",
+def test_pipe_checks_are_the_checks_of_c05():
+    assert ids.PIPE_CHECKS == ("scanner-silent", "host-<host>", "router-changed", "not-applied", "breaker",
                                "roster-unseen", "ha-down", "ha-limit", "ha-refused", "ha-unsent", "push-down",
                                "pi-unread-<host>", "not-delivered")
     for check in ids.PIPE_CHECKS:  # each, with a host named, makes an id C0.5 accepts
         assert ids.ITEM_ID.fullmatch("pipe:" + check.replace("<host>", "andoria-08") + ":1"), check
+    for gone in ("router-drift", "answer-unsigned", "reconcile"):   # and so do those of a gateway before CC-271 that
+        assert ids.ITEM_ID.fullmatch(f"pipe:{gone}:20"), gone       # the store may still hold, closed (its history)
 
 def test_new_ids_are_random_and_shaped_as_c05_says():
     tokens = [ids.new_token() for _ in range(64)]

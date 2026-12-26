@@ -2,58 +2,61 @@
 five fixture sessions on a tmux server of their own, under `<state>/tmux`; the sessions that the fleet lists and runs
 no pane for, on hera and on its one remote, `dev-remote`, so that every status word of C3.8 has a row to read; and a
 director directory of their own, `<state>/fleet/director` (`launch.data_dir`), whose stores the approved router copy
-makes, so that the development gateway reads and answers what the live scanner and router would make of the sessions,
-and nothing of hera's live fleet is read, typed into or written.
+makes, so that the development gateway reads what the live scanner would page of the sessions, and nothing of hera's
+live fleet is read, typed into or written.
+
+Two of the five stop in a question of their own, which the development gateway's own readers read and whose items it
+answers in the pane itself, as it does a real session's: dev-menu, a Claude session, in the dialog of its one
+`AskUserQuestion` call (C8.14, C8.16), its transcript where the reader of transcripts looks, under
+`<state>/fleet/claude` (`readers.claudenative.roots_of`); and dev-permission, a Codex session, in the dialog that asks
+whether a command may run (C8.28), its rollout under `<state>/fleet/codex` (`readers.codexnative.roots_of`) and its
+pane `codexpanes`' program. The scanner's stand-in pages neither.
 
 `write_fleet` writes what agent-deck's stand-in (`devbin/agent-deck`, `fake_cli`) answers from, `<state>/fleet/
 fleet.json` (C4.6): hera's rows, the pane fixtures' (FLEET) and then the listed ones' (LISTED); the remote with its own
 (REMOTE_LISTED); every session's last response with its time; the conductors, the director's, the two stewards'
 and dev-ops's; and `mail`, the topics and the pause that agent-mail's stand-in (`devbin/agent-mail`, `fake_mail`)
 answers from (MAIL). It writes each pane fixture's transcript, which the copy's transcript reader finds by the row's
-`transcript_path`, a listed session having none; and the two stewards' files under `<state>/fleet/conductor/`, where
-the development gateway reads its stewards (`sources.stewards_dir`): dev-steward's, with its question, that question's
-record under `questions/` (C8.11), its digest and two decisions, and dev-quiet-steward's, whose STATUS is hours old and
-whose state says it is paused. `up` writes it
-while none of the fleet's sessions runs, starts the fleet's tmux server with a session for each pane fixture, running
-its pane program (`panes`), waits until each pane it started has drawn, then makes the director's two stores with the
-approved copy's own `connect()` (the launcher's `init-stores`), writes an empty `state.json` where there is none, and,
-whenever it wrote the fleet, seeds that state with dev-limited's limit job and dev-stalled's progress entry
-(`seed_state`). It runs that copy, so it is refused until John has approved one into the development gateway's own
-store at the terminal (`agent-inbox --env dev approve-router`), and while the copy's files do not match their hashes.
-`scan` stands in for the scanner (the launcher's `dev-scan`): it offers the copy's own `discord_qna.register` each
-question the fleet asks now (`questions`), as the scanner offers what it reads on a pane, and writes the pass result
-that pages them, under the router rows' `question_id`s, with the stall of dev-stalled after them (`stalls`) and then
-the key withheld from each session that `dev-fleet set <title> hold=<reason>` holds one for (`holds`; C8.10), and that
-names every session of hera's that is not archived, asking or not, a listed one too, as the scanner's pass names every
-session it monitors; `tick` stands in for the discussion worker (`dev-tick`), the copy's `direct_threads.tick()` once;
-`run` is the fleet's loop of the two, every 60 s and every 5 s (C8.7), which the production gateway has none of (§7.4
-step 3); `register` is one `scan`, for the menu's row; `bind_discussion` binds a session a discussion through the
-copy's own `direct_threads.save` (`dev-bind`), active, as the opening of its thread would leave it, and opened a
-minute before, so that the director's line takes a reply from the inbox at once, or, with `channel`, one with a
-main-channel surface, whose opening the copy's own `publish` posts to the launcher's stand-in for Discord (`dev-fleet
-bind --channel`); `later` has a fixture session say a further completed response with no prompt before it and posts
-it under that discussion as a later message (`dev-fleet later`; the launcher's `dev-later`), or with `unposted` only
-says it, so that the chat gains it as the message shown after the next hold; `own_discussion` names the discussion
-whose own message a response is, its opening, a turn's reply or a later or shown message, by which the fleet's pass
-pages a question that is one (`questions`' `discussion_id`; C4.6, C8.3); `rearm_menu` opens
-a fresh menu or permission dialog on a fixture session that has answered its own (`dev-fleet menu`), the dialog in
-either of its forms and the menu, in place of its own, as a two-question form (`FORMS`), a call of two questions
-whose pane walks a tab for each and then the review, and of which `questions` asks the question of the step that the
-pane is at (`panes.asked`), or as a menu of seven options, a call of one question that names the seven; `declare`
-declares a question for a fixture session (`dev-fleet declare`; C8.12), a
-record made by `tools/inbox-declare`'s own functions, written into the development gateway's spool, and the response
-that asks it; `set_session`, `set_remote` and `set_mail` change the fleet while the app watches
-(`dev-fleet set`, whose words `set_words` reads): a session's row and the key withheld from it, fleet.json's `holds`,
-an object of title to reason that is absent while nothing is held, whether a pane fixture queues what it is sent,
-as a working Claude session does (`queue=`, the stand-in's own switch, `fake_cli.QUEUED`), and the cause for which
-the development gateway keeps a tap's answer to the session, or a typed Reply, from its executor, fleet.json's
-`undelivered`, title to cause, which `undelivered` reads for the gateway (`undelivered=`; C8.21); the remote's
-reach; or the mail pause, fleet.json written whole each time; `ask` has the fixture steward ask its question
-again under the next id (`dev-fleet ask`; `fixture_steward.ask`), and `drop_question` closes its open one as a
-drop does (`dev-fleet ask --drop`); and `down` kills the fleet's tmux server, and nothing else. One act of the
-fleet's is in a
-module of its own: `review.change` adds a commit to development's stand-in for the conductor's repository, on what is
-approved, for the router review to show (`dev-fleet review`; `devfleet.review`).
+`transcript_path`, dev-permission's rollout, which its row's `codex_session_id` names, a listed session having none;
+and the two stewards' files under `<state>/fleet/conductor/`, where the development gateway reads its stewards
+(`sources.stewards_dir`): dev-steward's, with its question, that question's record under `questions/` (C8.11), its
+digest and two decisions, and dev-quiet-steward's, whose STATUS is hours old and whose state says it is paused. `up`
+writes it while none of the fleet's sessions runs, starts the fleet's tmux server with a session for each pane fixture,
+running its pane program (`panes`), waits until each pane it started has drawn, then makes the director's two stores
+with the approved copy's own `connect()` (the launcher's `init-stores`), writes an empty `state.json` where there is
+none, and, whenever it wrote the fleet, seeds that state with dev-limited's limit job and dev-stalled's progress entry
+(`seed_state`). It runs that copy, so it is refused until John has approved one into the development gateway's own store
+at the terminal (`agent-inbox --env dev approve-router`), and while the copy's files do not match their hashes. `scan`
+stands in for the scanner (the launcher's `dev-scan`): it offers the copy's own `discord_qna.register` each question the
+fleet asks now (`questions`), as the scanner offers what it reads on a pane, and writes the pass result that pages them,
+under the router rows' `question_id`s, with the stall of dev-stalled after them (`stalls`) and then the key withheld
+from each session that `dev-fleet set <title> hold=<reason>` holds one for (`holds`; C8.10), and that names every
+session of hera's that is not archived, asking or not, a listed one too, as the scanner's pass names every session it
+monitors; `tick` stands in for the discussion worker (`dev-tick`), the copy's `direct_threads.tick()` once; `run` is the
+fleet's loop of the two, every 60 s and every 5 s (C8.7), which the production gateway has none of (§7.4 step 3);
+`bind_discussion` binds a session a discussion through the copy's own `direct_threads.save` (`dev-bind`), active, as the
+opening of its thread would leave it, and opened a minute before, so that the director's line takes a reply from the
+inbox at once, or, with `channel`, one with a main-channel surface, whose opening the copy's own `publish` posts to the
+launcher's stand-in for Discord (`dev-fleet bind --channel`); `later` has a fixture session say a further completed
+response with no prompt before it and posts it under that discussion as a later message (`dev-fleet later`; the
+launcher's `dev-later`), or with `unposted` only says it, so that the chat gains it as the message shown after the next
+hold; `own_discussion` names the discussion whose own message a response is, its opening, a turn's reply or a later or
+shown message, by which the fleet's pass pages a question that is one (`questions`' `discussion_id`; C4.6, C8.3);
+`rearm_menu` opens a fresh menu on dev-menu or a fresh dialog on dev-permission once it has answered its own (`dev-fleet
+menu`), the menu, in place of its own, as a two-question form (`FORMS`), a call of two questions whose pane walks a tab
+for each and then the review, or as a menu of seven options, a call of one question that names the seven; `declare`
+declares a question for a fixture session (`dev-fleet declare`; C8.12), a record made by `tools/inbox-declare`'s own
+functions, written into the development gateway's spool, and the response that asks it; `set_session`, `set_remote` and
+`set_mail` change the fleet while the app watches (`dev-fleet set`, whose words `set_words` reads): a session's row and
+the key withheld from it, fleet.json's `holds`, an object of title to reason that is absent while nothing is held,
+whether a pane fixture queues what it is sent, as a working Claude session does (`queue=`, the stand-in's own switch,
+`fake_cli.QUEUED`), and the cause for which the development gateway keeps a tap's answer to the session, or a typed
+Reply, from its executor, fleet.json's `undelivered`, title to cause, which `undelivered` reads for the gateway
+(`undelivered=`; C8.21); the remote's reach; or the mail pause, fleet.json written whole each time; `ask` has the
+fixture steward ask its question again under the next id (`dev-fleet ask`; `fixture_steward.ask`), and `drop_question`
+closes its open one as a drop does (`dev-fleet ask --drop`); and `down` kills the fleet's tmux server, and nothing else.
+One act of the fleet's is in a module of its own: `review.change` adds a commit to development's stand-in for the
+conductor's repository, on what is approved, for the router review to show (`dev-fleet review`; `devfleet.review`).
 
 **The own-call session** (`own_call`, `end_own_call`; `dev-fleet own-call`) is one more session, dev-approve, that is
 no part of the fleet which `up` starts: a Claude session whose one open `AskUserQuestion` call asks a question of two
@@ -62,7 +65,7 @@ protected; or, in three more (CC-179), a question that takes several options, wh
 (`choice`), as the first of a form of two questions (`choice-form`) or as the last of one (`choice-last`), drawn and
 moved by `choicepanes`; or (`long`) a question of two paragraphs whose first option's label is too long for its row.
 Its transcript is where the development gateway's own reader of transcripts looks, under
-`<state>/fleet/claude` (`readers.claudenative.roots_of`), which no other fixture's is, and its pane draws the dialog
+`<state>/fleet/claude`, as dev-menu's is, and its pane draws the dialog
 as Claude Code drew it until 2.1.336 (`panes.ask`), or, asked for (`own_call`'s `layout`; `dev-fleet own-call
 --layout 2.1.346`), as 2.1.346 draws it; the gateway's own reader of a dialog reads both. So the development
 gateway makes the call's own item of it and answers it in the pane itself (C8.14, C8.16), as it does a real
@@ -119,7 +122,7 @@ from zoneinfo import ZoneInfo
 
 from agent_inbox.clock import ts
 from agent_inbox.config import Config, ensure_state_dir, replace_file
-from agent_inbox.devfleet import choicepanes, fake_cli, fixture_steward, panes, talkback
+from agent_inbox.devfleet import choicepanes, codexpanes, fake_cli, fixture_steward, panes, talkback
 from agent_inbox.ids import ITEM_ID
 from agent_inbox.launch import call_launcher, data_dir, development_env
 from agent_inbox.readers.declarations import spool_dir
@@ -144,12 +147,11 @@ STALLED = "dev-stalled"  # the session whose stall the scanner's stand-in pages 
 LIMIT_RESETS_IN_S = 2 * 3600  # dev-limited's limit resets this long after the fleet is seeded
 STALLED_FOR_S = 2400  # and dev-stalled's pane last changed this long before
 PANE_SIZE = ("-x", str(panes.PANE_WIDTH), "-y", "40")  # as the director's own tests size a fixture pane
-# The forms a fixture's pane can be opened in again (`rearm_menu`), by its program, each the program that draws it:
-# dev-permission's dialog with a No row that takes no text (`panes.PERMISSION_ESC`), where it first draws the input row;
-# dev-menu's two-question form (`panes.FORM`), a call of its own (`_FORM_ASK`), in place of its menu; and its menu of
-# seven options (`panes.MENU_SEVEN`), a call of its own too (`_SEVEN_ASK`), which stands in for the tools that ask
-# more than the four options Claude's own takes.
-FORMS = {"permission": {"esc": "permission-esc"}, "menu": {"form": "form", "seven": "menu-seven"}}
+PERMISSION_TITLE = "dev-permission"
+# The forms that dev-menu's menu can be opened in again (`rearm_menu`), each a call of its own in place of its menu's:
+# its two-question form (`panes.FORM`), whose pane is `choicepanes`' program, and its menu of seven options
+# (`panes.SEVEN`), which stands in for the tools that ask more than the four options Claude's own takes.
+FORMS = ("form", "seven")
 TMUX_TIMEOUT_S = 10
 LAUNCHER_TIMEOUT_S = 30
 DRAWN_WITHIN_S = 10.0  # each pane's program draws its screen within this of `up` starting it
@@ -195,23 +197,23 @@ class Fixture:
     request: str  # what was asked, the human request its transcript holds
     response: str  # its last response, as `session output` gives it and its transcript ends with
     ask: dict | None  # the AskUserQuestion call's input that follows the response, for a menu
+    tool: str = "claude"  # agent-deck's
 
     @property
     def drawn(self) -> str:
-        """What its pane shows once its program has drawn: a menu's footer, a permission dialog's question, or the last
-        line of its response."""
+        """What its pane shows once its program has drawn: a dialog's line of keys, or the last line of its response."""
         if self.pane in ("menu", "ask"):
             return "Enter to select"
         if self.pane == "goal":
             return "Enter select"
         if self.pane == "limit":
             return "Enter to confirm"
-        if self.pane == "permission":
-            return panes.PERMISSION_QUESTION
+        if self.pane == "approval":
+            return "Press enter to confirm"
         return self.response.split("\n")[-1]
 
 
-# The menu's AskUserQuestion call: MENU's question and its two real options, without Claude's own two.
+# The menu's AskUserQuestion call: its question and its two options, without Claude's own two rows.
 _MENU_ASK = {"questions": [{"question": panes.MENU_QUESTION, "header": "Policy", "multiSelect": False, "options": [
     {"label": "Strict (Recommended)", "description": "Reject skipped lanes."},
     {"label": "Permissive", "description": "Report skipped lanes."}]}]}
@@ -226,8 +228,6 @@ _SEVEN_ASK = {"questions": [{"question": panes.SEVEN_QUESTION, "header": panes.S
                                          for label, description in panes.SEVEN]}]}
 # The call of each form of the menu's that asks one of its own (`_call`).
 _FORM_ASKS = {"form": _FORM_ASK, "seven": _SEVEN_ASK}
-# The permission dialog's Bash call: the command and the description its pane draws.
-_PERMISSION_CALL = {"command": panes.PERMISSION_COMMAND, "description": panes.PERMISSION_DESCRIPTION}
 
 # The own-call session's two calls (`own_call`), by form: one question of two options, Approve and Reject. No word of
 # the plain form's is of the risk vocabulary (`shape.risk.VOCAB`), so that it is a routine question, and one that
@@ -270,6 +270,7 @@ OWN_CALLS = {
 CHOICE_FORMS = ("choice", "choice-form", "choice-last")  # whose pane is the program of `choicepanes`
 OWN_FORMS = (*CHOICE_FORMS, "long")  # every form of the own-call session's that `own_call` takes by name
 CHOICE_PANES = Path(choicepanes.__file__).resolve()
+CODEX_PANES = Path(codexpanes.__file__).resolve()
 
 FLEET = (
     Fixture(MENU_TITLE, "de0e0001-1794100000", "menu", "interactive-menu", "dev-fleet", None,
@@ -278,8 +279,8 @@ FLEET = (
             "Compare the fixture store's two append paths.", panes.PROSE, None),
     Fixture(f"conductor-{STEWARD}", "de0e0003-1794100000", "steward", "idle-at-empty-prompt", "conductor", STEWARD,
             "Heartbeat: read your files and say what waits on John.", panes.STEWARD, None),
-    Fixture("dev-permission", "de0e0004-1794100000", "permission", "interactive-menu", "dev-fleet", None,
-            "Run the fixture fleet's tests.", panes.PERMISSION_PREAMBLE, None),
+    Fixture(PERMISSION_TITLE, "de0e0004-1794100000", "approval", "", "dev-fleet", None,
+            codexpanes.PERMISSION_REQUEST, codexpanes.PERMISSION_SAID, None, tool="codex"),
     Fixture("dev-positron", "de0e0005-1794100000", "prose", "idle-at-empty-prompt", "Positron", None,
             "Run the fixture evaluation on every lane.", panes.POSITRON, None),
 )
@@ -406,7 +407,7 @@ def write_fleet(cfg: Config) -> None:
     """The fleet's files, each written whole, and no tmux: first `<state>/tmux`, the directory of the fleet's tmux
     server, so that fleet.json is never there without it, and the director directory the stores go in; then
     `<state>/fleet/live` (`talkback.LIVE`), emptied of a past fleet's live state, so that each session reads its row's
-    own again, and a past fleet's `panes.MANGLE_DRAFTS`, its armed switches and its queues removed; then each pane
+    own again, and a past fleet's armed switches and its queues removed; then each pane
     fixture's transcript, the two stewards' files, each directory that holds one made as the steward's own is
     (dev-steward's `questions/`, from which the record of any question that a past fleet's steward asked again is
     removed, so that the files ask dev-1 alone), and fleet.json (C4.6), its `mail` MAIL with the stamp of this writing
@@ -431,13 +432,13 @@ def write_fleet(cfg: Config) -> None:
         armed.unlink()
     for queue in (cfg.state_dir / fake_cli.QUEUED).glob("*"):  # and queues none
         queue.unlink()
-    (cfg.state_dir / "fleet" / panes.MANGLE_DRAFTS).unlink(missing_ok=True)
     _transcript(cfg, OWN_CALL).unlink(missing_ok=True)  # a past fleet's own-call session, which this one lists none of
     shutil.rmtree(_goal_directory(cfg), ignore_errors=True)  # and its goal-draft session's record
     _transcript(cfg, LIMIT_MENU).unlink(missing_ok=True)  # and its limit-menu session's transcript and tripwire
     (cfg.state_dir / "fleet" / panes.LIMIT_FUNDS_TRIPWIRE).unlink(missing_ok=True)
     for fixture in FLEET:
-        _write(_transcript(cfg, fixture), "".join(json.dumps(record) + "\n" for record in _records(fixture, now)))
+        _private(cfg, _transcript(cfg, fixture).parent)
+        _write(_transcript(cfg, fixture), "".join(json.dumps(record) + "\n" for record in _records(cfg, fixture, now)))
     for steward, files in stewards.items():
         for record in (stewards_dir(cfg) / steward / "questions").glob("*.json"):
             if f"questions/{record.name}" not in files:  # a question that a past fleet's steward asked again (`ask`)
@@ -493,15 +494,14 @@ def up(cfg: Config) -> dict:
     """The fleet started, as the module's docstring says, and its `status`. A fixture session already running is left
     as it is, and so are the fleet's files while any of its sessions runs, so that `up` on a fleet that is up starts
     only what it lacks and restamps nothing that it has; `state.json` is written `{}` only when it is absent, so that a
-    pass that `register` wrote stays (the coordinator's ruling on Task 39, in 40d), and it is seeded (`seed_state`)
+    pass that `scan` wrote stays (the coordinator's ruling on Task 39, in 40d), and it is seeded (`seed_state`)
     only when the fleet was written, its other keys kept. A pane is started for each of FLEET's fixtures and for no
     listed session. Only the panes it started are waited for: one that runs may have answered its menu since, and
     draws a composer. A session it starts while others run draws what its files say: a menu or dialog while its
-    transcript holds its call open, in the form that the call was opened in (`_open_form`), since the router reads
-    another form as another dialog than the one its row and John's card show, else a composer below its last response
-    (`panes`). A fleet that runs over files this build did not write, fleet.json without one of the fixtures or
-    without its `remotes` or its `mail`, or no `fleet/live`, as one left up by an earlier build, is refused, naming
-    `dev-fleet down`, after which `up` writes the fleet again."""
+    transcript holds its call open, in the form that the call was opened in (`_open_form`), else a composer below its
+    last response (`panes`). A fleet that runs over files this build did not write, fleet.json without one of the
+    fixtures or without its `remotes` or its `mail`, or no `fleet/live`, as one left up by an earlier build, is
+    refused, naming `dev-fleet down`, after which `up` writes the fleet again."""
     copy = _approved(cfg)
     running = _running(cfg)
     wrote = not running
@@ -550,37 +550,23 @@ def down(cfg: Config) -> None:
 def questions(cfg: Config) -> list[dict]:
     """What the fleet asks now, as the scanner would read it on the panes, each a question for `dev-scan` (`{"where",
     "session", "text", "question", "kind"}`, `session` the row as the fleet lists it and `text` the pane as it stands):
-    dev-menu and dev-permission while their substate is `interactive-menu` (`talkback.live_substate`), asking the menu's
-    question, or, while the menu is open as a form (`_open_form`), the question of the step that its pane says it is at,
-    the live state's `step`, or, as the seven, the seven's question (`panes.asked`), and the dialog's; dev-prose while
-    its response, its live one or else its
+    dev-prose while its response, its live one or else its
     first, ends with a question, asking that response's last line. A prose session's question whose whole response is
     a discussion's own message (`own_discussion`) carries that discussion as `discussion_id`, as the scanner's page of
     such a message carries one, so that it is its chat's own message and folds no second one (C4.6, C8.3); any other
-    question has no such key. The steward's question is its files', and none of them. The list ends with what the
+    question has no such key. The steward's question is its files', dev-menu's and dev-permission's their own calls',
+    and none of them is here. The list ends with what the
     scanner would page that asks nothing, the stall of dev-stalled (`stalls`) and then the keys it withheld
     (`holds`)."""
     _development(cfg)
     asked = []
     for fixture in FLEET:
-        row = _listed(cfg, fixture.title)
-        discussion = None
-        if fixture.pane in ("menu", "permission"):
-            if talkback.live_substate(cfg.state_dir, fixture.id, row) != "interactive-menu":
-                continue
-            step = talkback.read_live(cfg.state_dir, fixture.id).get("step")
-            question = (panes.asked(_open_form(cfg, fixture), step) if fixture.pane == "menu"
-                        else panes.PERMISSION_QUESTION)
-        elif fixture.pane == "prose":
-            response = talkback.read_live(cfg.state_dir, fixture.id).get("response", fixture.response)
-            if not response.endswith("?"):
-                continue
-            question = response.split("\n")[-1]
-            discussion = own_discussion(cfg, _where(fixture), response)
-        else:
+        response = talkback.read_live(cfg.state_dir, fixture.id).get("response", fixture.response)
+        if fixture.pane != "prose" or not response.endswith("?"):
             continue
-        asked.append({"where": _where(fixture), "session": row, "text": capture(cfg, fixture.title),
-                      "question": question, "kind": "question",
+        discussion = own_discussion(cfg, _where(fixture), response)
+        asked.append({"where": _where(fixture), "session": _listed(cfg, fixture.title),
+                      "text": capture(cfg, fixture.title), "question": response.split("\n")[-1], "kind": "question",
                       **({} if discussion is None else {"discussion_id": discussion})})
     return asked + stalls(cfg) + holds(cfg)
 
@@ -758,14 +744,6 @@ def run(cfg: Config, *, scan_s: float = SCAN_S, tick_s: float = TICK_S, passes: 
         sleep(max(0.0, min(due_scan, due_tick) - clock()))
 
 
-def register(cfg: Config) -> list[str]:
-    """The menu registered as the scanner registers a question it reads on a pane: one `scan`, whose pass pages every
-    question the fleet asks. The router row that the copy gave for the menu, in a list; none when the menu asks
-    nothing or the copy registered nothing for it, and its page then stands alone, as the scanner's does."""
-    return [question_id for asked, question_id in _scan(cfg)
-            if asked["where"] == _where(_fixture(MENU_TITLE)) and question_id is not None]
-
-
 def bind_discussion(cfg: Config, title: str, *, channel: bool = False) -> str:
     """An active discussion bound to the fixture session `title`, made by the copy's own `direct_threads.save` (the
     launcher's `dev-bind`): its identity the copy's own, from the launcher's `identity` (C8.3), its context the
@@ -864,7 +842,10 @@ def _say(cfg: Config, fixture: Fixture, row: dict, text: str, at: float) -> None
     `text` is made its live response, stamped `at`, and then appended to its transcript as the assistant's turn
     that ends, under the transcript's last record, the live response first, as the stand-in's `session send` says a
     reply (`fake_cli._talk_back`), so that no read pairs the transcript's new version with the words it had
-    before. `row` is the session's row as the fleet lists it."""
+    before. `row` is the session's row as the fleet lists it. A FleetError for a Codex session, which says nothing
+    unasked here."""
+    if fixture.tool == "codex":
+        raise FleetError(f"{fixture.title} is a Codex session: it says nothing unasked")
     transcript = _transcript(cfg, fixture)
     said = talkback.assistant_record([{"type": "text", "text": text}], parent=talkback.last_uuid(transcript),
                                      session_uuid=row["claude_session_id"], now=at)
@@ -874,16 +855,12 @@ def _say(cfg: Config, fixture: Fixture, row: dict, text: str, at: float) -> None
 
 def rearm_menu(cfg: Config, title: str, *, form: str | None = None) -> None:
     """A fresh menu on the fixture session `title`, once it has answered the one it had: for dev-menu a new
-    AskUserQuestion call, for dev-permission a new Bash call, appended to its transcript as a turn of its own: the
-    fixture's request again, as John's prompt, then the assistant's record that waits on the call, so that whoever
-    reads the session's current turn (the router copy's continuation, for a Chat on the menu) finds where it began;
-    its live substate `interactive-menu`; and its pane's program started again (`tmux respawn-pane
-    -k`), which draws the menu or dialog that answers the new call: the fixture's own, or, with `form`, that form of
-    it (`FORMS`: dev-permission's `esc`, whose No row takes no text; dev-menu's `form`, a two-question form, and its
-    `seven`, a menu of seven options). The call
-    is the form's own where it has one (`_call`), and where the form draws a line of its own above the dialog
-    (`panes.PREAMBLES`) the assistant's record holds that line as a text block before the call, as the fixture's
-    first record holds its response. The form is kept with the session's live state, null for the fixture's own, so
+    AskUserQuestion call, for dev-permission a new command's call that Codex asks an approval for, appended to its
+    record as a turn of its own (`_turn`): the fixture's request again, as John's prompt, then the call; its live
+    state at a dialog again; and its pane's program started again (`tmux respawn-pane
+    -k`), which draws the dialog of the new call: the fixture's own, or, with `form`, that form of
+    dev-menu's (`FORMS`), the call the form's own, under the form's own line (`panes.PREAMBLES`). The
+    form is kept with the session's live state, null for the fixture's own, so
     that `up` starts a pane that is gone in the form its open call was opened in (`_open_form`). A session that asks
     nothing, a form the session has none of, a call still open and a fleet that is down are each a FleetError, and
     nothing is written."""
@@ -895,26 +872,17 @@ def rearm_menu(cfg: Config, title: str, *, form: str | None = None) -> None:
     if title == LIMIT_MENU.title:
         raise FleetError(f"{title} is opened by dev-fleet limit-menu, not by dev-fleet menu")
     fixture = _fixture(title)
-    call = _call(fixture)
-    if call is None:
-        raise FleetError(f"{title} asks nothing: dev-fleet menu takes "
-                         f"{', '.join(f.title for f in FLEET if _call(f) is not None)}")
-    if form is not None and form not in FORMS.get(fixture.pane, {}):
+    if title not in (MENU_TITLE, PERMISSION_TITLE):
+        raise FleetError(f"{title} asks nothing: dev-fleet menu takes {MENU_TITLE}, {PERMISSION_TITLE}")
+    if form is not None and (title != MENU_TITLE or form not in FORMS):
         raise FleetError(f"{title} has no form {form}")
     if title not in _running(cfg):
         raise FleetError("the fixture fleet is not up: run dev-fleet up first")
-    transcript = _transcript(cfg, fixture)
-    if panes.open_calls(transcript):
+    if _calls_open(cfg, fixture):
         raise FleetError(f"{title} has a call still open: answer it first")
-    name, given = _call(fixture, form)
-    said = [{"type": "text", "text": panes.PREAMBLES[form]}] if form in panes.PREAMBLES else []
-    thread, now = _uuid(fixture, "thread"), time.time()
-    request = talkback.user_record(fixture.request, parent=talkback.last_uuid(transcript), session_uuid=thread, now=now)
-    asked = talkback.assistant_record(
-        [*said, {"type": "tool_use", "id": "toolu_" + uuid.uuid4().hex, "name": name, "input": given}],
-        parent=request["uuid"], session_uuid=thread, now=now, stop="tool_use")
-    talkback.append(transcript, [request, asked])
-    talkback.write_live(cfg.state_dir, fixture.id, substate=fixture.substate, form=form)
+    talkback.append(_transcript(cfg, fixture), _turn(cfg, fixture, form, time.time()))
+    talkback.write_live(cfg.state_dir, fixture.id, form=form,
+                        **({"substate": fixture.substate} if fixture.substate else {"status": "running"}))
     respawned = _tmux(cfg, "respawn-pane", "-k", "-t", _target(fixture), *_program(cfg, fixture, form))
     if respawned.returncode:
         raise FleetError(f"tmux could not start {title} again: "
@@ -958,10 +926,7 @@ def own_call(cfg: Config, *, protected: bool = False, form: str | None = None, f
     if not listed:
         transcript.unlink(missing_ok=True)  # what an ended session left, where its end was cut short
     said, thread, now = panes.ASK_PREAMBLES[form], _uuid(fixture, "thread"), time.time()
-    for directory in reversed([parent for parent in transcript.parents
-                               if parent != cfg.state_dir / "fleet" and (cfg.state_dir / "fleet") in parent.parents]):
-        directory.mkdir(mode=0o700, exist_ok=True)
-        directory.chmod(0o700)
+    _private(cfg, transcript.parent)
     request = talkback.user_record(fixture.request, parent=talkback.last_uuid(transcript), session_uuid=thread, now=now)
     asked = talkback.assistant_record(
         [{"type": "text", "text": said},
@@ -1071,10 +1036,7 @@ def _goal_begin(cfg: Config) -> tuple[Path, dict, bool, float]:
                          "dev-fleet goal-tasks --end")
     if not listed:
         shutil.rmtree(record.parent, ignore_errors=True)  # what an ended session left, where its end was cut short
-    for directory in reversed([parent for parent in record.parents
-                               if parent != cfg.state_dir / "fleet" and (cfg.state_dir / "fleet") in parent.parents]):
-        directory.mkdir(mode=0o700, exist_ok=True)
-        directory.chmod(0o700)
+    _private(cfg, record.parent)
     now = time.time()
     if not record.exists():
         _write(record, json.dumps({"type": "session", "version": 3, "id": _uuid(fixture, "thread"),
@@ -1212,10 +1174,7 @@ def limit_menu(cfg: Config) -> None:
     if not listed:
         transcript.unlink(missing_ok=True)  # what an ended session left, where its end was cut short
     thread, now = _uuid(fixture, "thread"), time.time()
-    for directory in reversed([parent for parent in transcript.parents
-                               if parent != cfg.state_dir / "fleet" and (cfg.state_dir / "fleet") in parent.parents]):
-        directory.mkdir(mode=0o700, exist_ok=True)
-        directory.chmod(0o700)
+    _private(cfg, transcript.parent)
     request = talkback.user_record(fixture.request, parent=talkback.last_uuid(transcript), session_uuid=thread, now=now)
     notice = limit_notice(panes.LIMIT_SAID, parent=request["uuid"], session_uuid=thread, now=now)
     ledger = {"type": "artifact-autoreact-ledger", "v": 1, "sessionId": thread, "accountUuid": _uuid(fixture, "account"),
@@ -1688,28 +1647,36 @@ def _written(cfg: Config) -> bool:
 
 
 def _program(cfg: Config, fixture: Fixture, form: str | None = None) -> list[str]:
-    """The command of the fixture's pane: its program of `panes`, or that of its `form` (`FORMS`), run as a script by
-    this interpreter, unbuffered, with the state directory and the fixture's title."""
-    program = fixture.pane if form is None else FORMS[fixture.pane][form]
-    return [sys.executable, "-u", str(PANES), program, str(cfg.state_dir), fixture.title]
+    """The command of the fixture's pane: its program of `panes`, or `codexpanes`' for dev-permission, or
+    `choicepanes`' for dev-menu's form, run as a script by this interpreter, unbuffered, with the state directory and
+    the fixture's title."""
+    script, program = (CHOICE_PANES, "choice") if form == "form" else \
+        (CODEX_PANES if fixture.tool == "codex" else PANES, fixture.pane)
+    return [sys.executable, "-u", str(script), program, str(cfg.state_dir), fixture.title]
 
 
 def _open_form(cfg: Config, fixture: Fixture) -> str | None:
-    """The form in which the fixture's menu or dialog was last opened again, as `rearm_menu` kept it with the
-    session's live state; None for the fixture's own form, for a fleet just written, whose live state is empty, and
-    for a form that the fixture has none of (`FORMS`)."""
+    """The form in which dev-menu's menu was last opened again, as `rearm_menu` kept it with the session's live state;
+    None for its own form, for a fleet just written, whose live state is empty, and for any other session."""
     form = talkback.read_live(cfg.state_dir, fixture.id).get("form")
-    return form if form in FORMS.get(fixture.pane, {}) else None
+    return form if fixture.title == MENU_TITLE and form in FORMS else None
+
+
+def _calls_open(cfg: Config, fixture: Fixture) -> bool:
+    """Whether the fixture's record holds a call that nothing answers: the one its menu or dialog is for."""
+    record = _transcript(cfg, fixture)
+    return codexpanes.waiting(record) is not None if fixture.tool == "codex" else bool(panes.open_calls(record))
 
 
 def _shows(cfg: Config, fixture: Fixture) -> str:
     """What the fixture's pane shows once its program has drawn, as its files stand: `fixture.drawn`; or the
-    composer's footer, for a menu or dialog whose transcript holds no open call, and for a session that has said
+    composer, for a menu or dialog whose record holds no open call, and for a session that has said
     something since the fleet was written, whose composer stands below that."""
-    if _call(fixture) is not None:
-        return fixture.drawn if panes.open_calls(_transcript(cfg, fixture)) else panes.FOOTER.strip()
+    composer = codexpanes.COMPOSER[0] if fixture.tool == "codex" else panes.FOOTER.strip()
+    if fixture.ask is not None or fixture.tool == "codex":
+        return fixture.drawn if _calls_open(cfg, fixture) else composer
     said = "response" in talkback.read_live(cfg.state_dir, fixture.id)
-    return panes.FOOTER.strip() if said else fixture.drawn
+    return composer if said else fixture.drawn
 
 
 def _wait_drawn(cfg: Config, fixtures: tuple[Fixture, ...], shows: str | None = None) -> None:
@@ -1790,13 +1757,25 @@ def _transcripts(cfg: Config) -> Path:
 
 
 def _transcript(cfg: Config, fixture: Fixture) -> Path:
-    """The fixture's transcript: under the fleet's own directory of them; but the own-call session's and the
-    limit-menu session's where the development gateway's own reader of transcripts looks, in a project's directory
-    under its one root (`readers.claudenative.roots_of`), since those are the sessions that the gateway reads
-    itself."""
-    if fixture.pane in ("ask", "limit"):
+    """The fixture's record: under the fleet's own directory of transcripts; but where the development gateway's own
+    readers look for the sessions whose questions it reads itself: dev-menu's, the own-call session's and the
+    limit-menu session's in a project's directory under the one root of the reader of transcripts
+    (`readers.claudenative.roots_of`), and a Codex session's a rollout, as Codex names one, a day's directory, a stamp
+    and the thread's id, under the one Codex home (`readers.codexnative.roots_of`)."""
+    if fixture.tool == "codex":
+        return (cfg.state_dir / codexpanes.CODEX / "sessions" / "2026" / "12" / "06"
+                / f"rollout-2026-12-06T00-00-00-{_uuid(fixture, 'thread')}.jsonl")
+    if fixture.pane in ("menu", "ask", "limit"):
         return cfg.state_dir / "fleet" / "claude" / "projects" / "dev-fleet" / f"{_uuid(fixture, 'thread')}.jsonl"
     return _transcripts(cfg) / f"{_uuid(fixture, 'thread')}.jsonl"
+
+
+def _private(cfg: Config, directory: Path) -> None:
+    """`directory`, under the fleet's own, made with each parent it lacks, every one of mode 0700."""
+    fleet = cfg.state_dir / "fleet"
+    for made in reversed([one for one in (directory, *directory.parents) if fleet in one.parents]):
+        made.mkdir(mode=0o700, exist_ok=True)
+        made.chmod(0o700)
 
 
 def _uuid(fixture: Fixture, part: str) -> str:
@@ -1808,7 +1787,13 @@ def _uuid(fixture: Fixture, part: str) -> str:
 
 def _row(cfg: Config, fixture: Fixture, at: str) -> dict:
     """The fixture's row as agent-deck lists it: the fields the gateway's catalog keeps (Task 13) and the copy's
-    `Live.validate` and transcript reader compare, a steward's with its conductor's name."""
+    `Live.validate` and transcript reader compare, a steward's with its conductor's name; a Codex session's, at work
+    in its dialog, names its thread, and no transcript and no substate."""
+    if fixture.tool == "codex":
+        return {"id": fixture.id, "title": fixture.title, "path": str(cfg.state_dir / "fleet"),
+                "group": fixture.group, "tool": "codex", "status": "running",
+                "codex_session_id": _uuid(fixture, "thread"), "tmux_session": _target(fixture),
+                "last_activity_at": at, "viewers": [], "profile": "default"}
     row = {"id": fixture.id, "title": fixture.title, "path": str(cfg.state_dir / "fleet"), "group": fixture.group,
            "tool": "claude", "status": "waiting", "substate": fixture.substate,
            "claude_session_id": _uuid(fixture, "thread"), "tmux_session": _target(fixture),
@@ -1847,29 +1832,38 @@ def _conductor(session: Fixture | Listed, at: str) -> dict:
             "last_activity_at": at, "profile": "default", "dir_exists": True, "session_registered": True}
 
 
-def _call(fixture: Fixture, form: str | None = None) -> tuple[str, dict] | None:
-    """The tool call that the fixture's response ends with, its name and input: a menu's AskUserQuestion, a permission
-    dialog's Bash; None for a session that asks nothing. With `form`, a form of the menu's that asks a call of its
-    own (`_FORM_ASKS`), that form's call: the two questions of `form`, the one question of `seven`."""
-    if fixture.pane == "menu" and form in _FORM_ASKS:
-        return "AskUserQuestion", _FORM_ASKS[form]
-    if fixture.ask is not None:
-        return "AskUserQuestion", fixture.ask
-    if fixture.pane == "permission":
-        return "Bash", _PERMISSION_CALL
-    return None
+def _codex_meta(cfg: Config, fixture: Fixture, now: float) -> dict:
+    """The first line of a Codex session's rollout."""
+    thread = _uuid(fixture, "thread")
+    return codexpanes.line("session_meta", {"id": thread, "session_id": thread, "cwd": str(cfg.state_dir / "fleet"),
+                                            "originator": "codex-tui", "cli_version": "0.172.0", "source": "cli"}, now)
 
 
-def _records(fixture: Fixture, now: float) -> list[dict]:
-    """The fixture's transcript, as Claude writes one: the human request, then the response that answers it, which for
-    a menu ends with its AskUserQuestion call and for a permission dialog with its Bash call, still unanswered, and
-    otherwise ends the turn."""
+def _turn(cfg: Config, fixture: Fixture, form: str | None, now: float) -> list[dict]:
+    """The records of a fresh turn of dev-menu's or dev-permission's: the fixture's request, as John's prompt, and
+    then the call that waits, in `form` where one is given."""
+    if fixture.tool == "codex":
+        return codexpanes.approving(f"call_{uuid.uuid4().hex[:24]}", str(uuid.uuid4()), now, own=codexpanes.PERMISSION)
+    transcript, thread = _transcript(cfg, fixture), _uuid(fixture, "thread")
+    said = [{"type": "text", "text": panes.PREAMBLES[form]}] if form in panes.PREAMBLES else []
+    request = talkback.user_record(fixture.request, parent=talkback.last_uuid(transcript), session_uuid=thread, now=now)
+    call = {"type": "tool_use", "id": "toolu_" + uuid.uuid4().hex, "name": "AskUserQuestion",
+            "input": _FORM_ASKS.get(form, fixture.ask)}
+    return [request, talkback.assistant_record([*said, call], parent=request["uuid"], session_uuid=thread, now=now,
+                                               stop="tool_use")]
+
+
+def _records(cfg: Config, fixture: Fixture, now: float) -> list[dict]:
+    """The fixture's record as the fleet begins it: a Claude session's transcript, the human request, then the
+    response that answers it, which for a menu ends with its AskUserQuestion call, still unanswered, and otherwise
+    ends the turn; and dev-permission's rollout, its first line and the turn that stops in its command's call."""
+    if fixture.tool == "codex":
+        return [_codex_meta(cfg, fixture, now), *_turn(cfg, fixture, None, now)]
     thread, request, response = (_uuid(fixture, part) for part in ("thread", "request", "response"))
     content = [{"type": "text", "text": fixture.response}]
-    call = _call(fixture)
-    if call is not None:
+    if fixture.ask is not None:
         content.append({"type": "tool_use", "id": "toolu_" + _uuid(fixture, "ask").replace("-", ""),
-                        "name": call[0], "input": call[1]})
+                        "name": "AskUserQuestion", "input": fixture.ask})
     common = {"sessionId": thread, "isSidechain": False, "timestamp": ts(now)}
     return [
         {"type": "user", "uuid": request, "parentUuid": None, **common,
@@ -1877,7 +1871,7 @@ def _records(fixture: Fixture, now: float) -> list[dict]:
         {"type": "assistant", "uuid": response, "parentUuid": request, **common,
          "message": {"role": "assistant", "id": "msg_" + _uuid(fixture, "message").replace("-", ""),
                      "type": "message", "content": content,
-                     "stop_reason": "tool_use" if call is not None else "end_turn"}}]
+                     "stop_reason": "tool_use" if fixture.ask is not None else "end_turn"}}]
 
 
 # LEDGER.md's three tables, each its heading, its header and the separator row under it (steward/CLAUDE.md section

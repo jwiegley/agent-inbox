@@ -1056,6 +1056,12 @@ from agent_inbox.executors.locks import SessionLocks
 
 DEFAULT_DURING = "D-4 20261107T224400Z nix-4 B hold | by: steward default | post: - | mail: -\n"  # 22:44Z
 
+def test_a_session_has_one_lock_and_another_session_another():
+    locks = SessionLocks()
+    assert locks.lock("0a1b2c3d-1794000000") is locks.lock("0a1b2c3d-1794000000")
+    assert locks.lock("0a1b2c3d-1794000000") is not locks.lock("9b8a7c6d-1794005000")
+
+
 class Queued(SessionLocks):
     """The sessions' locks, `waiting` set once a send asks for a session's lock that another send holds."""
 

@@ -1,7 +1,7 @@
 """The fixture fleet's pane program for a question that takes several options (`fleet.own_call`'s forms `choice`,
-`choice-form` and `choice-last`; CC-179), as `python3 -u choicepanes.py choice <state> <title> [<fault>]
-[<layout>]`, and the dialog that it draws and moves. As a script it uses the standard library alone, and `panes`
-and `talkback` from its own directory.
+`choice-form` and `choice-last`; CC-179) and for dev-menu's form of two questions (`fleet.rearm_menu`), as
+`python3 -u choicepanes.py choice <state> <title> [<fault>] [<layout>]`, and the dialog that it draws and moves. As a
+script it uses the standard library alone, and `panes` and `talkback` from its own directory.
 
 What it draws is what Claude Code 2.1.336 was captured drawing on 2026-12-09
 (`tests/fixtures/claude_checks.json`, to which the tests hold `Dialog` line for line, key by key), for the
@@ -287,8 +287,8 @@ FAULTS = ("stuck", "dark")  # what `choice` can be told to do wrong, for the cas
 def choice(state: Path, title: str, fault: str | None = None, layout: str = panes.LAYOUT_329) -> None:
     """The program `choice`: a composer below the session's last response where its transcript holds no open
     `AskUserQuestion` call; else that call's dialog (`Dialog`), drawn after each read, until it is submitted or
-    cancelled. Submitted, the call's result is written with each question's answer and Claude says REPLY;
-    cancelled, the call is rejected as a plain No is.
+    cancelled. Submitted, the call's result is written with each question's answer and Claude says REPLY, or the
+    session's own line (`panes.replied`); cancelled, the call is rejected as a plain No is.
 
     With `fault`, one of FAULTS, the pane does what no working one does, so that a sender of digits stops after
     its first: `stuck`, every digit is lost while a box is checked, so that a second box never turns; `dark`,
@@ -322,7 +322,7 @@ def choice(state: Path, title: str, fault: str | None = None, layout: str = pane
     panes.composer(panes._answer(
         state, title, f"User has answered your questions: {pairs}. You can now continue with the user's answers "
                       "in mind." if said_all else NO_ANSWER,
-        reply=REPLY.format(answers="; ".join(answers.values())),
+        reply=panes.replied(title, list(answers.values()), REPLY.format(answers="; ".join(answers.values()))),
         tool_use_result={"questions": questions, "answers": answers, "annotations": {}}))
 
 

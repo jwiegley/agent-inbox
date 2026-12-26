@@ -37,8 +37,8 @@ import { openFleet, openSession, paneRequests, SESSION_ID } from "./support/flee
 import { resetBreaker } from "./support/gateway";
 import { alter, backToTheStream, itemWrites, member, open, openStream, question, recordCopies, ROW_WAIT_MS, watch, WRITE_WAIT_MS } from "./support/page";
 
-// Every read of one of the router's cards, whole: the path ends with the item's id, so no write to the item is named.
-const CARD_READS = "**/v1/items/qna:*";
+// Every read of a question that a session asks by its own call, whole: the path ends with the item's id, so no write to the item is named.
+const CARD_READS = "**/v1/items/page:*";
 // Markup that would run code, were it ever read as markup.
 const HOSTILE = "<img src=x onerror=\"window.pwned=1\">";
 const SCRIPT = "<script>window.pwned=1</script>";

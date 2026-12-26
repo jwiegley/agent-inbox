@@ -74,11 +74,11 @@ import { openSettings, SYNCS, takeSettingsReports, toTheStream } from "./support
 import { agentIds, agentsAfter, answered, box, chatRow, linkOfTheChat, message, openChat, openChatByLink, openSessionChat, own, ownDevice, pinnedOf, pinnedOption, posted, recordLines, reopened, REPLY_WAIT_MS, resent, rowLeft, said, say, taps } from "./support/chat";
 import { readEnv } from "./support/env";
 import {
-  answerMenuInThePane, declare, fleet, later, laterSoon, MENU_OPEN, menuOf, openForm, paneHolds, paneText, queueOff, queueOn, scan, settleMenu, STEWARD_QUESTION, STRICT_TAKEN, times, typedIn,
-  typedOnce,
+  answerMenuInThePane, atItsPrompt, declare, declareAtADialog, fleet, later, laterSoon, menuOf, openForm, paneText, queueOff, queueOn,
+  scan, settleMenu, STEWARD_QUESTION, times, typedIn, typedOnce,
 } from "./support/fleet";
 import {
-  ACT_WAIT_MS, alter, backToTheStream, cancelled, dump, FRAMES_MS, HAND_MS, HOLD_S, itemWrites, letPass, LIST_SETTLE_MS, member, middleOf, noticeSaid, open, openByLink, openItem, question,
+  asksAlone, ACT_WAIT_MS, alter, backToTheStream, cancelled, dump, FRAMES_MS, HAND_MS, HOLD_S, itemWrites, letPass, LIST_SETTLE_MS, member, middleOf, noticeSaid, open, openByLink, question,
   RECORDED_WAIT_MS, ROW_WAIT_MS, rowButton, rowOf, saidBy, setVisibility, SETTLE_MS, standInClipboard, stopClock, swipe, waitedOut, WRITE_WAIT_MS,
 } from "./support/page";
 import type { Watched } from "./support/page";
@@ -222,28 +222,18 @@ async function openMenusChat(page: Page): Promise<string> {
   const id = (await asked.getAttribute("data-item")) ?? "";
   await openSessionChat(page, MENU);
   await expect(pinnedOf(page, id)).toBeVisible();
-  for (const key of ["1", "2"]) await expect(pinnedOption(page, id, key)).toBeVisible();
+  for (const key of ["A", "B"]) await expect(pinnedOption(page, id, key)).toBeVisible();
   return id;
 }
 
-// dev-menu's pane while its menu is open, whole, as a test reads it before it acts: the pane it holds to itself
-// where it says that nothing was typed there. The pane draws a typed line (`> `) only once its menu is answered:
-// while the menu stands, a key moves the menu's selection or writes into its input row, neither of which typedIn
-// reads, so the lines that typedIn gives are none before and none after whatever was typed.
-function menusPane(): string {
-  const pane = paneText(MENU);
-  expect(pane, "the menu stands in the pane").toContain(MENU_OPEN);
-  return pane;
-}
-
-// Row 9's message sent in dev-menu's chat while the session's menu is open: its id, once it reads hera's line for a
+// Row 9's message sent in dev-menu's chat while the session stands at a dialog (`declareAtADialog`): its id, once it reads hera's line for a
 // message that agent-deck refused at a menu, with Send again, and nothing was typed into the pane.
 async function saidAtTheMenu(page: Page, seen: Watched): Promise<string> {
-  const pane = menusPane();
+  const pane = paneText(MENU);
   const id = await said(page, seen, ROW9_TEXT);
   await expect(message(page, id).getByTestId("delivery-line")).toHaveText(NOT_SENT_AT_A_MENU, { timeout: RECORDED_WAIT_MS });
   await expect(message(page, id).getByTestId("send-again")).toBeVisible();
-  expect(paneText(MENU), "nothing was typed into dev-menu's pane: its menu stands as it stood").toBe(pane);
+  expect(paneText(MENU), "nothing was typed into dev-menu's pane").toBe(pane);
   return id;
 }
 
@@ -562,8 +552,9 @@ test("row8AQueuedMessageReadsHerasLine", async ({ fresh }) => {
 });
 
 test("row9AMessageIntoASessionAtItsMenuIsNotSent", async ({ fresh }) => {
-  openForm(MENU);
+  const declared = await declareAtADialog();
   const { page, seen } = await ownDevice(fresh, 0);
+  await asksAlone(page, MENU, declared);
   await openMenusChat(page);
   await saidAtTheMenu(page, seen);
   expect(answered(seen), "hera took the message, and held it").toEqual([202]);
@@ -572,8 +563,9 @@ test("row9AMessageIntoASessionAtItsMenuIsNotSent", async ({ fresh }) => {
 
 test("row10AnsweredInThePinnedBarThenSentAgain", async ({ fresh }) => {
   test.setTimeout(LONG_TEST_MS);
-  openForm(MENU);
+  const declared = await declareAtADialog();
   const { page, seen } = await ownDevice(fresh, 0);
+  await asksAlone(page, MENU, declared);
   const menu = await openMenusChat(page);
   // Row 9's message, where the chat holds it as John's newest: not sent at the menu, and offering Send again. A run
   // of this test alone finds none, and sends its own.
@@ -582,18 +574,19 @@ test("row10AnsweredInThePinnedBarThenSentAgain", async ({ fresh }) => {
   const first = stands ? (await kept.getAttribute("data-message-id")) ?? "" : await saidAtTheMenu(page, seen);
   const lines = await recordLines(page);
 
-  // The menu is answered in the bar pinned over the composer, as on the item's own screen.
-  const said = await saidBy(pinnedOption(page, menu, "1"));
-  await pinnedOption(page, menu, "1").click();
+  // The session is at its prompt again, and its question is answered in the bar pinned over the composer, as on the item's own screen.
+  atItsPrompt();
+  const answers = typedIn(MENU);
+  const said = await saidBy(pinnedOption(page, menu, "A"));
+  await pinnedOption(page, menu, "A").click();
   await expect.poll(async () => (await lines.strip()).map(([line]) => line), "the strip's lines").toContain("Answered " + said + " \u00B7 " + MENU);
   await expect.poll(() => seen.responses("POST", "/answer").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
-  expect(seen.bodies("POST", "/answer").map((body) => [member(body, "choice"), member(body, "path")])).toEqual([["1", "screen"]]);
+  expect(seen.bodies("POST", "/answer").map((body) => [member(body, "choice"), member(body, "path")])).toEqual([["A", "screen"]]);
   // The mouse is left where it pressed: what his own answer brings comes under it (src/core/chat/ground.ts, `answered`).
   await expect.poll(() => pinnedOf(page, menu).evaluateAll((panels) => (panels.length === 0 ? "gone" : panels[0]?.getAttribute("data-bar") ?? "none")),
     { message: "the pinned question is resolved, or has left", timeout: RECORDED_WAIT_MS }).toMatch(/^(?:resolved|gone)$/);
-  // The session has taken the answer, and is at its prompt.
-  await expect.poll(() => paneText(MENU), { message: "dev-menu's pane has left its menu", timeout: RECORDED_WAIT_MS }).not.toContain(MENU_OPEN);
-  await paneHolds(MENU, STRICT_TAKEN);
+  // The session has taken the answer.
+  await typedOnce(MENU, answers, "> Keep");
 
   // Send again on the message that was not sent: a new message of John's, which goes by the direct route.
   const typed = typedIn(MENU);
@@ -635,9 +628,12 @@ test("whatHisAnswerOnAPinnedOptionBringsComesUnderThePointerLeftThereAndWaitsThe
   test.setTimeout(LONG_TEST_MS);
   // The clock is the test's own from before the first page of the profile.
   await fresh.clock.install();
-  openForm(MENU);
+  const declared = await declareAtADialog();
   const { page, seen } = await ownDevice(fresh, 0);
+  await asksAlone(page, MENU, declared);
   const menu = await openMenusChat(page);
+  atItsPrompt();
+  const typed = typedIn(MENU);
   const chat = page.getByTestId("chat"), panel = pinnedOf(page, menu), next = panel.getByTestId("bar-next"), line = page.getByTestId("freshness");
   const chatId = (await chat.getAttribute("data-item")) ?? "";
   const finger = info.project.name.endsWith("-phone");
@@ -663,16 +659,15 @@ test("whatHisAnswerOnAPinnedOptionBringsComesUnderThePointerLeftThereAndWaitsThe
   });
   try {
     expect([SETTLE_MS, REST_MS]).toEqual([300, 600]);
-    await expect(pinnedOption(page, menu, "1")).toBeEnabled({ timeout: ACT_WAIT_MS });
-    const pressed = await middleOf(pinnedOption(page, menu, "1"));
+    await expect(pinnedOption(page, menu, "A")).toBeEnabled({ timeout: ACT_WAIT_MS });
+    const pressed = await middleOf(pinnedOption(page, menu, "A"));
     await press(pressed);
     await expect.poll(() => seen.responses("POST", "/answer").map((answer) => answer.status), { timeout: WRITE_WAIT_MS }).toEqual([202]);
     await expect(panel, "the line of his answer on its way stands in the options' place").toHaveAttribute("data-bar", "settled");
     // The page hears nothing of hera until the session has taken the answer and a pass has read that.
     await setVisibility(page, "hidden");
     await expect(line).toHaveAttribute("data-state", "hidden");
-    await expect.poll(() => paneText(MENU), { message: "dev-menu's pane has left its menu", timeout: RECORDED_WAIT_MS }).not.toContain(MENU_OPEN);
-    await paneHolds(MENU, STRICT_TAKEN);
+    await typedOnce(MENU, typed, "> Keep");
     scan();
     const before = asked;
     await setVisibility(page, "visible");
@@ -883,8 +878,9 @@ test("aStewardsControlAsksWithItsEffect", async ({ fresh, guard }) => {
 });
 
 test("aPersonalChatsDraftSurvivesAReload", async ({ fresh }) => {
-  openForm(MENU);
+  const declared = await declareAtADialog();
   const { page } = await ownDevice(fresh, 0);
+  await asksAlone(page, MENU, declared);
   await openSessionChat(page, MENU);
   const composer = page.getByTestId("composer");
   const id = (await page.getByTestId("chat").getAttribute("data-item")) ?? "";
@@ -917,10 +913,11 @@ test("aPersonalChatsDraftSurvivesAReload", async ({ fresh }) => {
 test("theKeysOfAChat", async ({ fresh }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a keyboard");
   test.setTimeout(LONG_TEST_MS);
-  openForm(MENU);
+  const declared = await declareAtADialog();
   const { page, seen } = await ownDevice(fresh, HOLD_S);
+  await asksAlone(page, MENU, declared);
   const menu = await openMenusChat(page);
-  const pane = menusPane();
+  const pane = paneText(MENU);
   const lines = await recordLines(page);
   // The newest agent message that the document lists now, null for none: what a message sent now names. The session
   // is at its menu throughout, and says nothing.
@@ -929,10 +926,10 @@ test("theKeysOfAChat", async ({ fresh }, info) => {
   const sendKey = info.project.name.startsWith("chromium") ? "Control+Enter" : "Meta+Enter";
   const sendAndNextKey = info.project.name.startsWith("chromium") ? "Control+Shift+Enter" : "Meta+Shift+Enter";
 
-  // A digit and Y answer no question pinned over the composer.
+  // A digit and a letter answer no question pinned over the composer.
   await page.waitForTimeout(HAND_MS);
   await page.keyboard.press("1");
-  await page.keyboard.press("y");
+  await page.keyboard.press("a");
   await page.waitForTimeout(NOTHING_SENT_MS);
   expect(itemWrites(seen), "no key answered the pinned question").toEqual([]);
   await expect(pinnedOf(page, menu)).toHaveAttribute("data-bar", "options");
@@ -999,28 +996,8 @@ test("theKeysOfAChat", async ({ fresh }, info) => {
   // Once the second hold is over nothing was typed into the pane, where the menu still stands.
   await expect(page.getByTestId("strip-undo")).toHaveCount(0, { timeout: RECORDED_WAIT_MS });
   await page.waitForTimeout(NOTHING_SENT_MS);
-  expect(paneText(MENU), "nothing was typed into dev-menu's pane: its menu stands as it stood").toBe(pane);
+  expect(paneText(MENU), "nothing was typed into dev-menu's pane").toBe(pane);
   expect(itemWrites(seen), "nothing was written to an item").toEqual([]);
-});
-
-test("anUndoOfAHeldChatReturnsToItsItem", async ({ fresh }) => {
-  openForm(MENU);
-  const { page, seen } = await ownDevice(fresh, HOLD_S);
-  const pane = menusPane();
-  const id = await openItem(page, MENU);
-  // Chat about this is held, and the session's chat is pushed over the item once hera has taken it.
-  await page.getByTestId("escape-chat").click();
-  await expect(page.getByTestId("strip-line")).toHaveText("Chat \u00B7 " + MENU);
-  await expect(page.getByTestId("chat")).toHaveAttribute("data-item", /^chat:[0-9a-f]{8}-\d+$/, { timeout: WRITE_WAIT_MS });
-  const hold = await holdOf(seen, "/chat", 1);
-  // Undo inside the hold: the item's screen is back, its question open, and the pane as it was.
-  await page.getByTestId("strip-undo").click();
-  await expect(page.getByTestId("chat")).toHaveCount(0, { timeout: WRITE_WAIT_MS });
-  await expect(page.getByTestId("item")).toHaveAttribute("data-item", id);
-  await expect(page.getByTestId("item")).toHaveAttribute("data-bar", "options");
-  await cancelled(seen, hold);
-  await page.waitForTimeout(AFTER_UNDO_MS);
-  expect(paneText(MENU), "nothing was typed into dev-menu's pane: its menu stands as it stood").toBe(pane);
 });
 
 // The pre-flight ruling D16: Done for now from the stream is a row's write, which E makes only with the focus
@@ -1084,8 +1061,9 @@ async function trailingButtons(row: Locator): Promise<void> {
 test("aSwipeOnAChatsRowIsDoneForNow", async ({ fresh }, info) => {
   test.skip(!info.project.name.endsWith("-phone"), "the phone projects: a finger");
   test.setTimeout(LONG_TEST_MS);
-  openForm(MENU);
+  const declared = await declareAtADialog();
   const { page, seen } = await ownDevice(fresh, HOLD_S);
+  await asksAlone(page, MENU, declared);
   const prose = chatRow(page, PROSE), menus = chatRow(page, MENU), line = page.getByTestId("strip-line"), undo = page.getByTestId("strip-undo");
   await expect(prose).toBeVisible({ timeout: ROW_WAIT_MS });
   // dev-menu's chat stands in the stream where a test before wrote in it; a run of this test alone writes its own
@@ -1275,21 +1253,22 @@ async function pagedInto(page: Page, asked: string): Promise<void> {
 test("aHeldPressOnACollapsedPanelsOptionAnswersItWhileJohnWrites", async ({ fresh }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a mouse");
   test.setTimeout(LONG_TEST_MS);
-  openForm(MENU);
+  const declared = await declareAtADialog();
   const { page, seen } = await ownDevice(fresh, 0);
+  await asksAlone(page, MENU, declared);
   const menu = await openMenusChat(page);
+  atItsPrompt();
+  const typed = typedIn(MENU);
   const panel = await writesUnder(page, menu);
 
-  const collapsed = await heldPress(page, pinnedOption(page, menu, "1"), panel);
+  const collapsed = await heldPress(page, pinnedOption(page, menu, "A"), panel);
   await expect.poll(() => seen.responses("POST", "/answer").map((answer) => answer.status), { message: "the held press answered", timeout: WRITE_WAIT_MS }).toEqual([202]);
   expect(collapsed, "the panel was collapsed still between the press's down and its up").toBe("true");
-  expect(seen.bodies("POST", "/answer").map((body) => [member(body, "choice"), member(body, "path")])).toEqual([["1", "screen"]]);
-  // The session took the answer in its pane, once: it has left its menu and says what it took.
-  await expect.poll(() => paneText(MENU), { message: "dev-menu's pane has left its menu", timeout: RECORDED_WAIT_MS }).not.toContain(MENU_OPEN);
-  await paneHolds(MENU, STRICT_TAKEN);
+  expect(seen.bodies("POST", "/answer").map((body) => [member(body, "choice"), member(body, "path")])).toEqual([["A", "screen"]]);
+  // The session took the answer in its pane, once.
+  await typedOnce(MENU, typed, "> Keep");
   await page.waitForTimeout(NOTHING_SENT_MS);
   expect(itemWrites(seen), "one press, one write").toHaveLength(1);
-  expect(times(paneText(MENU), STRICT_TAKEN), "the pane says once what it took").toBe(1);
 });
 
 test("aHeldPressOnAChipSendsItOnceWhileJohnWrites", async ({ fresh }, info) => {
@@ -1344,8 +1323,9 @@ test("aHeldPressOnAChipSendsItOnceWhileJohnWrites", async ({ fresh }, info) => {
 test("aHeldPressOnSendAgainResendsWhileJohnWrites", async ({ fresh }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a mouse");
   test.setTimeout(LONG_TEST_MS);
-  openForm(MENU);
+  const declared = await declareAtADialog();
   const { page, seen } = await ownDevice(fresh, 0);
+  await asksAlone(page, MENU, declared);
   const menu = await openMenusChat(page);
   // A message of John's that was not sent at the menu, offering Send again: his newest, where the chat holds one
   // and it stands in the list's box, as after the tests before this one; a run of this test alone sends its own.
@@ -1357,7 +1337,7 @@ test("aHeldPressOnSendAgainResendsWhileJohnWrites", async ({ fresh }, info) => {
   const again = message(page, first).getByTestId("send-again");
   await expect(again).toBeInViewport();
   await expect(again, "Send again takes a press").toBeEnabled();
-  const pane = menusPane();
+  const pane = paneText(MENU);
 
   const collapsed = await heldPress(page, again, panel);
   await expect.poll(() => seen.responses("POST", "/resend").map((answer) => answer.status), { message: "the held press sent again", timeout: WRITE_WAIT_MS }).toEqual([202]);
@@ -1370,17 +1350,18 @@ test("aHeldPressOnSendAgainResendsWhileJohnWrites", async ({ fresh }, info) => {
   await page.waitForTimeout(NOTHING_SENT_MS);
   expect(resent(seen), "one press, one Send again").toHaveLength(1);
   expect(posted(seen), "and no message beside it").toHaveLength(before);
-  expect(paneText(MENU), "nothing was typed into dev-menu's pane: its menu stands as it stood").toBe(pane);
+  expect(paneText(MENU), "nothing was typed into dev-menu's pane").toBe(pane);
 });
 
 test("aHeldPressOnAMessagesUndoUndoesItWhileJohnWrites", async ({ fresh }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a mouse");
   test.setTimeout(LONG_TEST_MS);
-  openForm(MENU);
+  const declared = await declareAtADialog();
   const { page, seen } = await ownDevice(fresh, HOLD_S);
+  await asksAlone(page, MENU, declared);
   const menu = await openMenusChat(page);
   const panel = await writesUnder(page, menu);
-  const pane = menusPane();
+  const pane = paneText(MENU);
   const composer = page.getByTestId("composer");
   const sendKey = info.project.name.startsWith("chromium") ? "Control+Enter" : "Meta+Enter";
 
@@ -1400,7 +1381,7 @@ test("aHeldPressOnAMessagesUndoUndoesItWhileJohnWrites", async ({ fresh }, info)
   await expect(composer, "the text is the composer's again").toHaveValue(text);
   // Once the hold would have ended, nothing was typed, and the one message was never sent again.
   await page.waitForTimeout(AFTER_UNDO_MS);
-  expect(paneText(MENU), "nothing was typed into dev-menu's pane: its menu stands as it stood").toBe(pane);
+  expect(paneText(MENU), "nothing was typed into dev-menu's pane").toBe(pane);
   expect(seen.paths("DELETE").filter((path) => path.startsWith("/v1/holds/")), "one press, one Undo").toEqual(["/v1/holds/" + hold]);
   expect(posted(seen), "one message, undone").toHaveLength(1);
 });

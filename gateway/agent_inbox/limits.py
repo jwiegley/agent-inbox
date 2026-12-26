@@ -234,19 +234,14 @@ class Switches:
             pass
         return True
 
-    def check_writes(self, now: float, path: str | None = None) -> None:
+    def check_writes(self, now: float) -> None:
         """Refuse a write while a switch stands against it, in this order: `writes_disabled` while the kill switch is
-        set, `breaker_tripped` while the breaker is, and `router_drift`, with `args.path`, while `path` is paused.
-        `path` is one of C10.1's three, or None for a write that takes none of them; any other is a ValueError. None of
-        the three switches depends on `now`, the time of the write."""
-        if path is not None:
-            _check_path(path)
+        set, and `breaker_tripped` while the breaker is. Neither depends on `now`, the time of the write. A path that
+        is paused refuses none (CC-271): no write goes through the approved copy."""
         if self.kill_switch_on():
             raise GatewayError("writes_disabled")
         if self.breaker()["tripped"]:
             raise GatewayError("breaker_tripped")
-        if path is not None and path in self._paused_paths():
-            raise GatewayError("router_drift", path=path)
 
     def take_typed(self, device_id: str, risky: bool, now: float) -> None:
         """Count one typed operation of a device (§13.9): an answer, a reply, a chat message or a steward send. It

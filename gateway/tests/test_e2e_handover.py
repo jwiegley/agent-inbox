@@ -14,7 +14,7 @@ import pytest
 
 from agent_inbox.devfleet import fleet, panes
 from agent_inbox.launch import _development_path, data_dir, development_env
-from agent_inbox.readers.discussions import find_turn
+from agent_inbox.readers.discussions import read_discussions
 from agent_inbox.routercopy import current
 from agent_inbox.store import open_store
 from tests.helpers import dialog_config, fake_home, only_the_stand_in_posted, recorded
@@ -73,18 +73,22 @@ def test_the_dialog_commits_own_copy_opens_no_socket_and_never_the_settings_file
                                                    **handover})
         assert (saved["status"], saved["state"]) == ("saved", "received")
         store = data_dir(cfg) / "direct-threads.sqlite3"
-        assert caps.handover or find_turn(store, event).created - opened < INBOX_SHOWN_AFTER, "too slow for the 20 s rule"
+
+        def its_turn():
+            return next(turn for turn in read_discussions(store)[1] if turn.event == event)
+
+        assert caps.handover or its_turn().created - opened < INBOX_SHOWN_AFTER, "too slow for the 20 s rule"
         for _ in range(40):
-            if find_turn(store, event).state in TURN_ENDED:
+            if its_turn().state in TURN_ENDED:
                 break
             run_recorded("dev-tick", None)
-        assert find_turn(store, event).state in TURN_ENDED
+        assert its_turn().state in TURN_ENDED
         run_recorded("dev-scan", {"questions": [], "sessions": {}})
         only_the_stand_in_posted(cfg)
         with closing(sqlite3.connect(store)) as db:
             posted = [key.split(":")[0] for (key,) in db.execute("SELECT key FROM posts")]
         assert {"surface", "later"} <= set(posted)                           # the copy's own `post` ran under the recorder
-        turn = find_turn(store, event)
+        turn = its_turn()
         assert (turn.state, turn.hold, turn.sent_at) == ("held", "not-sent", None), turn
         assert "shown" in posted                                             # and its `show_current`, after the hold
     finally:
