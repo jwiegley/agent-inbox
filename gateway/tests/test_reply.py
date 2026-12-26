@@ -50,7 +50,7 @@ def menu_ctx(tmp_path, caps=R6, router=RECORDED):
     ctx = make_ctx(tmp_path)
     set_capabilities(ctx, caps)
     sources = FakeSources(now=CTX_NOW, router_rows=[RouterRow(**MARKED)], sessions=SESSIONS,
-                          state=StateView(1, PASS, {}, {}), question=TRANSCRIPT)
+                          state=StateView(1, PASS, {}), question=TRANSCRIPT)
     run(Engine(ctx, sources).tick())
     ctx.read_row = lambda qid: RouterRow(**MARKED)
     ctx.calls = []

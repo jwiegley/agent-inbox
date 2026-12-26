@@ -110,7 +110,7 @@ def page_pass(sources, *, where, question, at):
     raw = {"timestamp": local.isoformat(timespec="seconds"), "completed_at": (local + timedelta(seconds=1)).isoformat(timespec="seconds"),
            "questions": [] if question is None else [{"where": where, "question": question, "status": "waiting"}], "stalled_sessions": [],
            "steward_alerts": [], "actions": [], "errors": [], "session_ids": {where: ARES}}
-    sources.state = StateView(int(at), parse_pass(raw, "America/Los_Angeles"), {}, {})
+    sources.state = StateView(int(at), parse_pass(raw, "America/Los_Angeles"), {})
     sources.state_changed = True
 
 def accepted_ask(tmp_path, argv=ARGV, *, fleet=False):

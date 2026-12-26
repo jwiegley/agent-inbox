@@ -2,8 +2,8 @@
 // look-and-feel addendum, 4.3, 4.5, 4.7 and 4.15): the list with its search,
 // its Recently Answered, the day's line, the model's line, every end of a
 // search, the days under their headings, each row with its kind, its asker,
-// its host, hera's reason and what it offers, the control for the page
-// after, and the reconciliation's footer; the question asked before `D-n
+// its host, hera's reason and what it offers, and the control for the page
+// after; the question asked before `D-n
 // undo`; and where the frame places the list. Vitest runs without a DOM:
 // each component here is a function of its props that calls no hook, drawn
 // through test/support/vnode.ts, over the screen core makes of the wire's
@@ -57,7 +57,7 @@ const FOUR = (): Item[] => [sample("answered"), sample("history-decision"), samp
 
 // A view of `items` as the model composes it at T0, with `more` in place of what it would say.
 function viewOf(items: Item[], more: Partial<HistoryView> = {}): HistoryView {
-  return { days: historyDays(items, T0, LA), today: null, footer: null, line: null, loading: false, hasMore: false, recent: false, search: null, typed: "", unreadable: 0, ...more };
+  return { days: historyDays(items, T0, LA), today: null, line: null, loading: false, hasMore: false, recent: false, search: null, typed: "", unreadable: 0, ...more };
 }
 
 // The test ids of `nodes`, in document order.
@@ -149,18 +149,17 @@ describe("a row of the history (S5.4; the addendum, 4.3)", () => {
 describe("the History's list (S5.4; section 8)", () => {
   it("theListIsTheScreensOneValueDrawnInItsOrder", () => {
     const today = "Today: 3 handled \u00B7 2 answered (median 9.0 s) \u00B7 0 elsewhere \u00B7 1 read";
-    const footer = "Discord pages today: 142 \u00B7 in the app: 142 \u00B7 menus not read by the scanner: 1";
-    const { nodes } = listOf(viewOf(FOUR(), { today, footer, line: "Offline \u00B7 last synced 14:20", hasMore: true, unreadable: 2 }));
+    const { nodes } = listOf(viewOf(FOUR(), { today, line: "Offline \u00B7 last synced 14:20", hasMore: true, unreadable: 2 }));
     const [root] = nodes;
     expect([nodes.length, root!.tag, root!.props.class, root!.props["data-testid"], "data-searching" in root!.props]).toEqual([1, "div", "history", "history", false]);
     // The search and the filter first, which never move; then what the rows' places count, in their order.
     expect(ids(nodes).filter((id) => !["history-kind", "history-row-title", "history-row-host", "history-reason", "row-open", "history-action"].includes(id))).toEqual([
       "history", "history-search", "history-recent", "history-today", "history-line", "history-unreadable",
       "history-day", "history-day-title", "history-row", "history-row", "history-row", "history-day", "history-day-title", "history-row",
-      "history-more", "history-footer",
+      "history-more",
     ]);
-    expect([textOf(byTestId(nodes, "history-today")), textOf(byTestId(nodes, "history-line")), textOf(byTestId(nodes, "history-unreadable")), textOf(byTestId(nodes, "history-footer"))])
-      .toEqual([today, "Offline \u00B7 last synced 14:20", "2 items could not be read", footer]);
+    expect([textOf(byTestId(nodes, "history-today")), textOf(byTestId(nodes, "history-line")), textOf(byTestId(nodes, "history-unreadable"))])
+      .toEqual([today, "Offline \u00B7 last synced 14:20", "2 items could not be read"]);
     // The model's line is the look's quote in the attention's tone, in a status that is in the page from the start.
     const line = byTestId(nodes, "history-line");
     expect([line.props.class, line.props["data-tone"]]).toEqual(["quote", "attention"]);
@@ -280,7 +279,7 @@ describe("the History's list (S5.4; section 8)", () => {
 
   it("theQuestionIsDrawnAsTheListsLastWhereTheScreenHandsOne", () => {
     const question = h("div", { "data-testid": "the-question" });
-    const { nodes } = listOf(viewOf(FOUR(), { footer: "Discord pages today: 1" }), { question });
+    const { nodes } = listOf(viewOf(FOUR(), {}), { question });
     expect((byTestId(nodes, "history").children.at(-1) as El).props["data-testid"]).toBe("the-question");
     for (const nothing of [false, null, undefined]) expect(withId(listOf(viewOf(FOUR()), { question: nothing }).nodes, "the-question"), String(nothing)).toEqual([]);
   });
@@ -388,12 +387,11 @@ describe("the decision log (J172)", () => {
 
   it("theListDrawsTheLogInTheRowsPlaceAndNoRowUnderIt", () => {
     const today = "Today: 3 handled \u00B7 2 answered (median 9.0 s) \u00B7 0 elsewhere \u00B7 1 read";
-    const footer = "Discord pages today: 142 \u00B7 in the app: 142 \u00B7 menus not read by the scanner: 1";
-    const view = viewOf(FIVE(), { today, footer, line: "Offline \u00B7 last synced 14:20", hasMore: true, unreadable: 2 });
+    const view = viewOf(FIVE(), { today, line: "Offline \u00B7 last synced 14:20", hasMore: true, unreadable: 2 });
     const { nodes, noted } = listOf(view, { decisions: decisionDays(view, T0, LA), onLog: () => undefined });
-    // The search and the two filters, the lines, the log where the days stood with its head's count, and under it the control for the page after and the footer.
+    // The search and the two filters, the lines, the log where the days stood with its head's count, and under it the control for the page after.
     expect(ids(nodes).filter((id) => !["decision-day", "decision-line", "decision-auto"].includes(id))).toEqual([
-      "history", "history-search", "history-recent", "history-log", "history-today", "history-line", "history-unreadable", "decision-log", "decision-count", "history-more", "history-footer",
+      "history", "history-search", "history-recent", "history-log", "history-today", "history-line", "history-unreadable", "decision-log", "decision-count", "history-more",
     ]);
     expect([withId(nodes, "history-day"), withId(nodes, "history-row"), withId(nodes, "row-open"), withId(nodes, "history-action")]).toEqual([[], [], [], []]);
     expect(withId(nodes, "decision-line")).toHaveLength(3);

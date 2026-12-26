@@ -116,8 +116,7 @@ export interface HistoryDayView { startMs: number; at: string; title: string; ro
 // the order the rows' places are counted in (historyPlaces of model.ts): the
 // day's line; the model's line; what a search says before its rows, or that
 // items of the pages could not be read; each day's title and rows; why a
-// later page of a search did not come; the control for the page after; and
-// the reconciliation's footer. A part that is null is not drawn.
+// later page of a search did not come; and the control for the page after. A part that is null is not drawn.
 export interface HistoryScreenModel {
   // A search is on: the field holds words to search for.
   searching: boolean;
@@ -144,8 +143,6 @@ export interface HistoryScreenModel {
   more: boolean;
   // A page is on its way.
   loading: boolean;
-  // The day's reconciliation of Discord pages against the app's items.
-  footer: string | null;
   // The ids of the items whose rows are drawn, in the order drawn: what the keys move over.
   ids: string[];
 }
@@ -183,10 +180,7 @@ export function historyScreen(view: HistoryView, nowMs: number, timeZone: string
     // screen stood with its field and no word. While a read is out, and before the first has ended, nothing is said.
     nothing: results !== null ? (hasNothing(results) ? L.searchFoundNothing : null)
       : search === null && days.length === 0 && view.today !== null && !view.loading && !view.hasMore && unreadable === 0 && view.line === null && !idle ? L.nothingAnsweredInThreeDays : null,
-    // The footer stands under the rows: while the first read is out, no row held yet and the day's line not known, it is not drawn where the rows
-    // will come, to be moved down by them. Once a read has ended it stands through every later one, with rows over it or with none.
     days, pageLine: results?.pageLine ?? null, more: view.hasMore, loading: view.loading,
-    footer: view.loading && days.length === 0 && view.today === null ? null : view.footer,
     ids: days.flatMap((day) => day.rows.map((row) => row.id)),
   };
 }

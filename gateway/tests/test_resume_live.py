@@ -135,7 +135,7 @@ class Lab(Whole):
         raw = {**RAW, "timestamp": stamps[0], "completed_at": stamps[1], "stalled_sessions": [], "steward_alerts": [],
                "errors": [], "actions": [], "session_ids": {"local/pi-work": SID},
                "questions": [{"where": "local/pi-work", "question": text, "status": "waiting"}]}
-        self.ctx.sources.state, self.ctx.sources.state_changed = StateView(1, parse_pass(raw, PROSE_TZ), {}, {}), True
+        self.ctx.sources.state, self.ctx.sources.state_changed = StateView(1, parse_pass(raw, PROSE_TZ), {}), True
         run(self.ctx.engine.tick())
         self.ctx.sources.state_changed = False
 

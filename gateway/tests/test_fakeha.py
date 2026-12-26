@@ -432,7 +432,7 @@ def test_the_packages_answer_and_its_reports_are_taken_by_the_gateways_own_intak
     cfg = ctx.cfg
     (cfg.state_dir / "ha-secret").write_text(HA_SECRET)                     # the secret whose hash `ha_ctx` configured
     path = urlsplit(fakeha.prepare(cfg)[1]).path
-    item = Notices(ctx).once("reconcile", ctx.clock.now(), n=2)
+    item = Notices(ctx).once("host-clio", ctx.clock.now(), host="clio", n=2)
     ha_due(ctx)
     tag = item["tag"]
     reported = []
@@ -728,7 +728,7 @@ def test_a_body_of_the_notifiers_own_that_the_served_fake_refuses_ends_failed(tm
     monkeypatch.setattr(fakeha, "PORT", free_port())
     address = fakeha.prepare(ctx.cfg)[1]
     hook = parse_webhook(address)
-    item = Notices(ctx).once("reconcile", ctx.clock.now(), n=2)
+    item = Notices(ctx).once("host-clio", ctx.clock.now(), host="clio", n=2)
     tag = item["tag"]
 
     async def drifted(body):                                                # the notifier's body, one key out of form

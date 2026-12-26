@@ -37,7 +37,7 @@ def nix4_row(files, **changes):
 def fixture_pass(mtime_ns=1):
     """The scanner's state holding the fixture pass, whose third question is nix-4's line."""
     return StateView(mtime_ns, parse_pass(json.loads((FIXTURES / "state_pass.json").read_text())["last_full_monitor_pass"],
-                                          "America/Los_Angeles"), {}, {})
+                                          "America/Los_Angeles"), {})
 
 def registered(tmp, record, *, pages=False):
     """One engine tick at CTX_NOW over a copy of the fixture steward whose topic began at TOPIC, `record` written by
@@ -182,7 +182,7 @@ def test_the_last_responses_line_stands_before_the_records_and_the_records_befor
         "pin nixpkgs to 24.11", [("pin", "hosts rebuild once and stay on 24.11", True),
                                  ("follow unstable", "a rebuild each week on every host", False)])
     # the next turn's response ends with another question's line, and no page shows: the record's line, not the stored
-    sources.now, sources.state, sources.state_changed = CTX_NOW + 5, StateView(2, None, {}, {}), True
+    sources.now, sources.state, sources.state_changed = CTX_NOW + 5, StateView(2, None, {}), True
     sources.last_responses = {NIX: "nix-6 opened.\n\nQ nix-6: drop the overlay: A drop, B keep?"}
     run(engine.tick())
     item = get_item(ctx.db, "stq:nix-steward:nix-4")

@@ -5,7 +5,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfoNotFoundError
 import pytest
 from agent_inbox.readers.scanstate import (dedupe_key, parse_pass, parse_view, host_clean, host_of, location_clean,
-                                           location_read, names_a_session, Receipt, StateReader, StateView)
+                                           location_read, names_a_session, StateReader, StateView)
 
 TZ = "America/Los_Angeles"
 RAW = json.loads((Path(__file__).parent / "fixtures/state_pass.json").read_text())
@@ -37,8 +37,7 @@ def test_reader_keeps_the_last_good_read(tmp_path):
     r = StateReader(path, TZ)
     view = r.read()
     assert view.pass_result is not None and r.status == "ok" and r.read() is None
-    (key,) = view.receipts
-    assert view.receipts[key].kind == "stall" and view.progress["local/ares-pipeline"] == 1794088100.0
+    assert view.progress["local/ares-pipeline"] == 1794088100.0
     whole = json.dumps(RAW)
     path.write_text(whole[: len(whole) // 2])
     assert r.read() is None and r.status == "stale" and r.last_good is view
@@ -297,14 +296,14 @@ def test_a_malformed_pass_is_a_failed_read_that_keeps_the_last_good_view(tmp_pat
     assert r.read() is not None and r.status == "ok"
 
 def test_a_file_without_a_pass_is_a_view_without_one(tmp_path):
-    for n, content in enumerate(({}, {"attention_delivery": {}, "progress_watch": {}})):
+    for n, content in enumerate(({}, {"progress_watch": {}})):
         view = StateReader(put(tmp_path / f"state{n}.json", content, 2), TZ).read()
-        assert (view.mtime_ns, view.pass_result, view.receipts, view.progress) == (2, None, {}, {})
+        assert (view.mtime_ns, view.pass_result, view.progress) == (2, None, {})
 
 @pytest.mark.parametrize("content", [
     "", "null", "[]", "42", '"state"', "{", '{"a": ', '{"last_full_monitor_pass": null}',
-    '{"last_full_monitor_pass": []}', '{"last_full_monitor_pass": {}}', '{"attention_delivery": []}',
-    '{"attention_delivery": "none"}', '{"progress_watch": 5}', pytest.param("[" * 1_000_000, id="nested too deep"),
+    '{"last_full_monitor_pass": []}', '{"last_full_monitor_pass": {}}', '{"progress_watch": []}',
+    '{"progress_watch": 5}', pytest.param("[" * 1_000_000, id="nested too deep"),
     pytest.param('{"a": ' + "9" * 5_000 + "}", id="an integer of 5000 digits")])
 def test_content_that_cannot_be_used_is_a_failed_read_not_an_exception(tmp_path, content):
     r = StateReader(put(tmp_path / "state.json", content, 2), TZ)
@@ -334,35 +333,6 @@ def test_reading_changes_nothing(tmp_path):
     r = StateReader(path, TZ)
     assert r.read() is not None and r.read() is None
     assert (path.read_bytes(), path.stat().st_mtime_ns, sorted(os.listdir(tmp_path))) == before
-
-def test_a_receipt_keeps_five_fields_and_never_the_detail(tmp_path):
-    view = StateReader(put(tmp_path / "state.json", RAW, 2), TZ).read()
-    (key,) = view.receipts
-    assert view.receipts[key] == Receipt(key, "stall", "local/ares-pipeline", None, None, 1794090004.0)
-    assert [field.name for field in dataclasses.fields(Receipt)] == [
-        "key", "kind", "where", "question_id", "discussion_id", "sent_at"]
-    assert "No meaningful" not in repr(view.receipts) and "1435990000000000042" not in repr(view.receipts)
-
-def test_a_receipt_carries_the_ids_of_a_card_and_of_a_discussion():
-    raw = {"attention_delivery": {
-        "a" * 64: {**GOOD_RECEIPT, "question_id": "2b3b5c56de32", "message_id": "1", "mentions": ["1"]},
-        "b" * 64: {**GOOD_RECEIPT, "discussion_id": "9a8b7c6d5e4f3a2b1c0d9e8f", "thread_id": "5",
-                   "sent_at": "2026-11-07T14:21:04"}}}
-    receipts = parse_view(raw, 1, TZ).receipts
-    assert receipts["a" * 64] == Receipt("a" * 64, "question", "local/x", "2b3b5c56de32", None, 1794090004.0)
-    assert receipts["b" * 64] == Receipt(
-        "b" * 64, "question", "local/x", None, "9a8b7c6d5e4f3a2b1c0d9e8f", 1794090064.0)
-
-@pytest.mark.parametrize("entry", [
-    {"kind": "question", "where": "local/x", "delivery_method": "manual"},  # a live one, by hand: no sent_at
-    {**GOOD_RECEIPT, "sent_at": None}, {**GOOD_RECEIPT, "sent_at": "soon"}, {**GOOD_RECEIPT, "sent_at": 1794090004},
-    {**GOOD_RECEIPT, "kind": None}, {**GOOD_RECEIPT, "kind": 5},
-    {**GOOD_RECEIPT, "where": None}, {**GOOD_RECEIPT, "where": ["x"]},
-    {**GOOD_RECEIPT, "question_id": 7}, {**GOOD_RECEIPT, "discussion_id": ["d"]},
-    "text", 7, None, ["x"]], ids=repr)
-def test_a_receipt_that_cannot_be_read_is_left_out_and_the_others_kept(entry):
-    view = parse_view({"attention_delivery": {"f" * 64: entry, "e" * 64: GOOD_RECEIPT}}, 1, TZ)
-    assert set(view.receipts) == {"e" * 64}
 
 def test_progress_keeps_when_each_pane_last_changed():
     raw = {"progress_watch": {
@@ -415,15 +385,15 @@ def test_a_limit_jobs_time_is_read_as_the_catalog_reads_a_time_and_the_view_stan
     assert jobs == {"local/a": (1794021161.0, 1794021308.0, 1794021308.61824), "remote/b": (1794021161.0,)}
     assert all(type(at) is float for times in jobs.values() for at in times)
     assert parse_view({"session_limit_continue_jobs": None}, 1, TZ).limit_jobs == {}  # Go's and Python's "no section"
-    assert StateView(1, None, {}, {}).limit_jobs == {}  # every earlier construction stands
-    assert [f.name for f in dataclasses.fields(StateView)] == ["mtime_ns", "pass_result", "receipts", "progress",
+    assert StateView(1, None, {}).limit_jobs == {}  # every earlier construction stands
+    assert [f.name for f in dataclasses.fields(StateView)] == ["mtime_ns", "pass_result", "progress",
                                                                "limit_jobs"]
     assert parse_view(RAW, 1, TZ).limit_jobs == {}  # the fixture's file holds no such section
 
 
 def test_the_records_are_frozen():
     p = parse_pass(PASS, TZ)
-    for record in (p, p.pages[0], Receipt("k", "stall", "local/x", None, None, 1.0), StateView(1, p, {}, {})):
+    for record in (p, p.pages[0], StateView(1, p, {})):
         with pytest.raises(dataclasses.FrozenInstanceError):
             record.mtime_ns = 5
 

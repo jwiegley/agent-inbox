@@ -158,7 +158,7 @@ function health(): Health {
   return {
     at: "2026-11-07T22:20:05.000Z",
     gateway: { env: "prod", commit: hex("1", 40), started_at: "2026-11-07T08:00:00.000Z" },
-    scanner: { last_pass_at: "2026-11-07T22:19:25.000Z", last_pass_ok: true, silent_s: 40, hosts_ok: ["hera", "andoria-08"],
+    scanner: { last_pass_at: "2026-11-07T22:19:25.000Z", last_pass_ok: true, silent_s: 40, missed_menus: null, hosts_ok: ["hera", "andoria-08"],
       hosts_failed: ["clio"] },
     hosts: [{ host: "clio", reachable: false, since: "2026-11-07T21:02:00.000Z", open_items: 11, blocking_items: 9 }],
     sources: { router_store: "ok", discussion_store: "unreadable", state_json: "stale", catalog: "ok", stewards: "locked" },
@@ -170,7 +170,6 @@ function health(): Health {
       capabilities: null },
     notifier: { state: "down", since: "2026-11-07T22:02:00.000Z", sent_today: 301, limit: 500, mode: "summaries", device: null, push: null },
     executors: { router: 1, discussion: 2, conductor: 3 },
-    reconciliation: { date: "2026-11-07", discord_pages: 142, app_items: 141, missing: 1, app_only: 2, missed_menus: 3 },
     web: null, proxy: null, auto_approve: null, auto_approve_protected: null, session_flags: false,
   };
 }
@@ -178,7 +177,7 @@ function health(): Health {
 // A snapshot with nothing in it: every block null.
 function noHealth(): Health {
   return { at: null, gateway: null, scanner: null, hosts: null, sources: null, unread_sessions: null, writes: null, router_copy: null, notifier: null,
-    executors: null, reconciliation: null, web: null, proxy: null, auto_approve: null, auto_approve_protected: null, session_flags: false };
+    executors: null, web: null, proxy: null, auto_approve: null, auto_approve_protected: null, session_flags: false };
 }
 
 describe("WireModelsTests.swift", () => {
@@ -196,7 +195,6 @@ describe("WireModelsTests.swift", () => {
     expect(h.scanner?.silent_s).toBe(40);
     expect(h.hosts?.[0]?.reachable).toBe(false);
     expect(h.writes?.breaker.tripped).toBe(false);
-    expect(h.reconciliation?.missed_menus).toBe(1);
     expect(h.notifier).toBeNull();
     expect(h.sources?.["router_store"]).toBe("ok");
   });
@@ -417,7 +415,6 @@ describe("WireModelsContractTests.swift", () => {
     expect(h).toEqual(health());
     expect(h.writes?.breaker.tripped).toBe(true);
     expect(h.writes?.paused[0]?.cause).toBe("router_drift");
-    expect(h.reconciliation?.app_only).toBe(2);
     expect(h.router_copy?.drift).toBe(true);
   });
 
@@ -434,7 +431,7 @@ describe("WireModelsContractTests.swift", () => {
        "builds": [{"device_id": "7c1e2b9a40d3", "name": "iPhone", "commit": "dev", "profile_expires_at": null, "approved": false,
                    "last_refresh": null}]}
       `));
-    expect([h.at, h.sources, h.executors, h.reconciliation]).toEqual([null, null, null, null]);
+    expect([h.at, h.sources, h.executors]).toEqual([null, null, null]);
     expect([h.gateway?.started_at, h.scanner?.last_pass_at, h.hosts?.[0]?.since]).toEqual([null, null, null]);
     expect(h.writes?.paused).toEqual([{ path: "conductor", cause: null, since: null }]);
     expect(h.writes?.breaker.since).toBeNull();
@@ -1120,7 +1117,7 @@ describe("health in the web mode (C10.1, CC-81)", () => {
     {
       "at": "2026-11-07T22:20:05.000Z",
       "gateway": {"env": "prod", "commit": "${hex("1", 40)}", "started_at": "2026-11-07T08:00:00.000Z"},
-      "scanner": {"last_pass_at": "2026-11-07T22:19:05.000Z", "last_pass_ok": false, "silent_s": 60, "hosts_ok": ["andoria-08", "hera"], "hosts_failed": ["clio"]},
+      "scanner": {"last_pass_at": "2026-11-07T22:19:05.000Z", "last_pass_ok": false, "silent_s": 60, "hosts_ok": ["andoria-08", "hera"], "hosts_failed": ["clio"], "missed_menus": 1},
       "hosts": [{"host": "clio", "reachable": false, "since": "2026-11-07T21:02:00.000Z", "open_items": 11, "blocking_items": 9}],
       "sources": {"router_store": "ok", "discussion_store": "ok", "state_json": "ok", "catalog": "ok", "stewards": "ok",
                   "channels": "ok", "mail_doctor": "ok", "session_output": "ok"},
@@ -1132,7 +1129,6 @@ describe("health in the web mode (C10.1, CC-81)", () => {
       "executors": {"router": 0, "discussion": 0, "conductor": 0},
       "builds": [{"device_id": "7c1e2b9a40d3", "name": "iPhone", "commit": "${hex("3", 40)}", "profile_expires_at": "2026-11-12T22:00:00.000Z", "approved": true,
                   "last_refresh": {"at": "2026-11-07T03:00:00.000Z", "status": "ok", "cause": null}}],
-      "reconciliation": {"date": "2026-11-07", "discord_pages": 142, "app_items": 142, "missing": 0, "app_only": 0, "missed_menus": 1},
       "auto_approve": {"enabled": true, "changed_at": "2026-11-07T22:00:00.000Z", "changed_by": "7c1e2b9a40d3"},
       "auto_approve_protected": {"enabled": false, "changed_at": null, "changed_by": null},
       "session_flags": true,
@@ -1146,7 +1142,7 @@ describe("health in the web mode (C10.1, CC-81)", () => {
     // `auto_approve` before `web`, so that `web` and `proxy` are the last two (CC-120), and its second box after it (CC-222); and after
     // both whether she takes a flag on a session (CC-248).
     expect(Object.keys(h)).toEqual(["at", "gateway", "scanner", "hosts", "sources", "unread_sessions", "writes", "router_copy", "notifier", "executors",
-      "reconciliation", "auto_approve", "auto_approve_protected", "session_flags", "web", "proxy"]);
+      "auto_approve", "auto_approve_protected", "session_flags", "web", "proxy"]);
     expect(h.unread_sessions).toEqual([{ session_id: "1f2a3b4c-1793950000", host: "clio", cause: "host_unread", since: "2026-11-07T21:02:00.000Z" }]);
     expect(h.auto_approve).toEqual({ enabled: true, changed_at: "2026-11-07T22:00:00.000Z", changed_by: "7c1e2b9a40d3" });
     expect(h.auto_approve_protected).toEqual({ enabled: false, changed_at: null, changed_by: null });

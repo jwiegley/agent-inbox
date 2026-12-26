@@ -358,7 +358,7 @@ def test_each_carrier_withdraws_its_own_card_once_and_the_device_gets_no_clear(t
 def out_for_135_s(ctx):
     """One time-sensitive notice falls due and goes unaccepted, by whichever carrier refuses, through 135 s: that
     carrier's outage is open, and its queue still holds the notice."""
-    notice = Notices(ctx).once("reconcile", ctx.clock.now(), n=2)
+    notice = Notices(ctx).once("host-clio", ctx.clock.now(), host="clio", n=2)
     ha_due(ctx)
     for dt in (5, 10, 20, 40, 60):
         ha_step(ctx, dt)

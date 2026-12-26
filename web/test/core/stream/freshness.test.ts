@@ -503,10 +503,7 @@ describe("FreshnessAndBuildContractTests.swift", () => {
     expect(freshnessText([])).toBe("");
   });
 
-  // The Swift's second line, on the day's reconciliation, is read as Health
-  // draws it (W5, Task 11): the first row of its section `reconciliation`,
-  // where the Swift calls `HealthLines.reconciliation`. Health's own line
-  // over the same connection is the first line whole.
+  // Health's own line over the same connection is this line whole.
   it("theFixtureReadsAsTheDesignShowsIt", () => {
     const health = decodeHealth(BASIC.health), counts = decodeCounts(BASIC.counts);
     const line = freshnessText(segmentsOf({ health, counts }));
@@ -514,8 +511,6 @@ describe("FreshnessAndBuildContractTests.swift", () => {
     const [state, connection] = liveSince(T0 - 4_000);
     const shown = healthScreen({ state, connection, health, counts, alarms: [], acknowledged: [], updateReady: false, nowMs: T0, timeZone: LA });
     expect(shown.freshness).toBe(line);
-    expect(shown.sections.find((section) => section.key === "reconciliation")?.rows[0]?.value)
-      .toBe("Discord pages today: 142 \u00B7 in the app: 142 \u00B7 menus not read by the scanner: 1");
   });
 });
 

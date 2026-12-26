@@ -1,8 +1,6 @@
 # gateway/tests/test_health.py
 import json
-from datetime import date
-from agent_inbox.health import Notices, Health, reconcile_day
-from agent_inbox.readers.scanstate import Receipt
+from agent_inbox.health import Notices, Health
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.store import get_item
 from agent_inbox.cli import main
@@ -24,15 +22,6 @@ def test_episodes_open_update_and_clear(tmp_path):
     host = n.open("host-clio", T0, host="clio", n=11)
     assert (host["id"], host["ask"]) == ("pipe:host-clio:1", "clio unreachable 15 min with 11 open items")
 
-def test_reconciliation_counts_and_notice(tmp_path):
-    receipts = {"k1": Receipt("k1", "question", "local/ares-pipeline", "2b3b5c56de32", None, T0),
-                "43d7c292c192d038f8dc63e7bc0d86d97d9ae5b7017f7b3c03ab4b9a0a7143ae":
-                    Receipt("43d7c292c192d038f8dc63e7bc0d86d97d9ae5b7017f7b3c03ab4b9a0a7143ae", "stall", "local/ares-pipeline", None, None, T0),
-                "e" * 64: Receipt("e" * 64, "error", "local/x", None, None, T0)}
-    got = reconcile_day(receipts, {"qna:2b3b5c56de32", "page:43d7c292c192d038f8dc63e7bc0d86d9"}, {"2b3b5c56de32": "qna:2b3b5c56de32"},
-                        {}, {"f" * 64}, 1, date(2026, 11, 7), "America/Los_Angeles")
-    assert got == {"date": "2026-11-07", "discord_pages": 3, "app_items": 2, "missing": 1, "app_only": 1, "missed_menus": 1}
-
 def test_unsigned_app_answer_raises_a_notice(tmp_path):
     ctx = make_ctx(tmp_path)
     ghost = router_row(id="eeeeeeeeeeee", status="recorded", reply="app:7c1e2b9a40d3:screen:0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10")
@@ -45,7 +34,7 @@ def test_snapshot_shape(tmp_path):
     ctx = make_ctx(tmp_path)
     snap = Health(ctx).snapshot(T0)
     assert set(snap) == {"at", "gateway", "scanner", "hosts", "sources", "unread_sessions", "writes", "router_copy",
-                         "notifier", "executors", "reconciliation", "auto_approve", "auto_approve_protected",
+                         "notifier", "executors", "auto_approve", "auto_approve_protected",
                          "session_flags", "web", "proxy"}
     assert snap["notifier"]["state"] == "off" and snap["writes"]["kill_switch"] is False
 
@@ -53,11 +42,11 @@ def test_report_command(tmp_path, capsys):
     ctx = make_ctx(tmp_path)
     assert main(["--env", "prod", "--state-dir", str(ctx.cfg.state_dir), "report", "--json"]) == 0
     # amended for phase 2D: the decision-89 signal's section, `steward_lines` (C8.11)
-    assert {"resolve_times", "prose_waits", "noise", "missed_menus", "risk", "reconciliation", "steward_lines"} <= set(json.loads(capsys.readouterr().out))
+    assert {"resolve_times", "prose_waits", "noise", "missed_menus", "risk", "steward_lines"} <= set(json.loads(capsys.readouterr().out))
 
 
-# The brief's five tests end here. The ones below cover the rest of the notices, the checks, the snapshot, the
-# reconciliation and the report.
+# The brief's five tests end here. The ones below cover the rest of the notices, the checks, the snapshot
+# and the report.
 
 import dataclasses
 import hashlib
@@ -65,9 +54,7 @@ import logging
 import types
 import re
 import sqlite3
-from datetime import datetime
 from types import SimpleNamespace
-from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -76,7 +63,7 @@ from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.bus import Bus
 from agent_inbox.clock import ts
 from agent_inbox.engine import Engine
-from agent_inbox.health import DAY_KEY, NOTIFIER_OFF, RECONCILE_FROM, gateway_commit, measurements
+from agent_inbox.health import NOTIFIER_OFF, gateway_commit, measurements
 from agent_inbox.lifecycle import close, mark_read, stream_of
 from agent_inbox.limits import UNTRIPPED, make_kill_switch
 from agent_inbox.model import blank_item, blank_message
@@ -131,7 +118,7 @@ def closed(ctx, item_id, since, left, **fields):
 def check(health, now, **fields):
     """One run of every check over a snapshot of `fields` taken at `now`: no steward, and a pass that has just
     completed, so that the scanner is not silent, unless the test gives others."""
-    fresh = StateView(1, dataclasses.replace(PASS, completed_at=now), {}, {})
+    fresh = StateView(1, dataclasses.replace(PASS, completed_at=now), {})
     run(health.evaluate(FakeSources(now=now, **{"stewards": {}, "state": fresh, **fields}).snapshot_now(), now))
 
 
@@ -195,21 +182,21 @@ def test_a_condition_settled_ends_its_episode_and_leaves_its_notice_until_john_r
     ctx = make_ctx(tmp_path)
     ctx.bus = CountingBus()
     n = Notices(ctx)
-    raised = n.open("reconcile", T0, n=1)
-    settled = n.settle("reconcile", T0 + 60, n=2)  # its ask brought up to date, its since and its state kept
+    raised = n.open("ha-limit", T0, n=1)
+    settled = n.settle("ha-limit", T0 + 60, n=2)  # its ask brought up to date, its since and its state kept
     assert (settled["id"], settled["ask"], settled["since"], settled["state"], settled["stream"]) == (
-        "pipe:reconcile:1", "Reconciliation: 2 pages reached Discord but not the app", raised["since"], "open", "rest")
-    assert (n.open_checks(), n.opened_at("reconcile"), ctx.bus.words) == (set(), None, 2)
-    n.clear("reconcile", T0 + 120)  # no episode is open: the notice stays
-    assert notices(ctx) == {"pipe:reconcile:1": "Reconciliation: 2 pages reached Discord but not the app"}
-    assert n.open("reconcile", T0 + 180, n=1)["id"] == "pipe:reconcile:2" and n.opened_at("reconcile") == T0 + 180
-    put_item(ctx.db, mark_read(get_item(ctx.db, "pipe:reconcile:2"), T0 + 185, TZ, noise=False)[0], T0 + 185,
+        "pipe:ha-limit:1", "Home Assistant's limit: 2 of 500 today", raised["since"], "open", "rest")
+    assert (n.open_checks(), ctx.bus.words) == (set(), 2)
+    n.clear("ha-limit", T0 + 120)  # no episode is open: the notice stays
+    assert notices(ctx) == {"pipe:ha-limit:1": "Home Assistant's limit: 2 of 500 today"}
+    assert n.open("ha-limit", T0 + 180, n=1)["id"] == "pipe:ha-limit:2"
+    put_item(ctx.db, mark_read(get_item(ctx.db, "pipe:ha-limit:2"), T0 + 185, TZ, noise=False)[0], T0 + 185,
              ctx.tag_key)
-    assert n.settle("reconcile", T0 + 190, n=1)["state"] == "marked_read"  # one John read stays read
-    assert n.settle("reconcile", T0 + 200, n=3)["id"] == "pipe:reconcile:3"  # with none open, an event's notice
-    assert n.open_checks() == set() and list(notices(ctx)) == ["pipe:reconcile:1", "pipe:reconcile:3"]
+    assert n.settle("ha-limit", T0 + 190, n=1)["state"] == "marked_read"  # one John read stays read
+    assert n.settle("ha-limit", T0 + 200, n=3)["id"] == "pipe:ha-limit:3"  # with none open, an event's notice
+    assert n.open_checks() == set() and list(notices(ctx)) == ["pipe:ha-limit:1", "pipe:ha-limit:3"]
     with pytest.raises(KeyError):
-        n.settle("reconcile", T0 + 210)  # its number missing
+        n.settle("ha-limit", T0 + 210)  # its number missing
 
 
 def test_a_check_outside_c11_8_or_whose_id_is_not_c0_5s_writes_nothing(tmp_path):
@@ -241,7 +228,7 @@ def test_the_scanner_is_silent_five_minutes_after_its_last_pass_or_the_gateways_
     assert notices(ctx) == {}
     check(h, T0 + 300, state=None)
     assert notices(ctx) == {"pipe:scanner-silent:1": "Scanner has not completed a pass for 5 min"}
-    fresh = StateView(2, dataclasses.replace(PASS, completed_at=T0 + 400), {}, {})
+    fresh = StateView(2, dataclasses.replace(PASS, completed_at=T0 + 400), {})
     check(h, T0 + 401, state=fresh)
     assert notices(ctx) == {} and get_item(ctx.db, "pipe:scanner-silent:1")["reason"]["text"] == "Running again 14:26"
     check(h, T0 + 699, state=fresh)
@@ -529,7 +516,7 @@ def test_the_snapshot_emits_every_key_of_c10_1_with_null_where_nothing_is_known_
     ctx = make_ctx(tmp_path)
     snap = Health(ctx).snapshot(T0)
     assert list(snap) == ["at", "gateway", "scanner", "hosts", "sources", "unread_sessions", "writes", "router_copy",
-                          "notifier", "executors", "reconciliation", "auto_approve", "auto_approve_protected",
+                          "notifier", "executors", "auto_approve", "auto_approve_protected",
                           "session_flags", "web", "proxy"]
     assert snap["session_flags"] is True                                                 # CC-248
     assert snap["unread_sessions"] == []                                                 # no reader, and so none
@@ -538,7 +525,7 @@ def test_the_snapshot_emits_every_key_of_c10_1_with_null_where_nothing_is_known_
     assert snap["auto_approve_protected"] == json.loads(contract_blocks("10.1")[0])["auto_approve_protected"]  # CC-222
     assert (snap["at"], snap["gateway"]) == (ts(T0), {"env": "prod", "commit": None, "started_at": ts(T0)})
     assert snap["scanner"] == {"last_pass_at": None, "last_pass_ok": None, "silent_s": None, "hosts_ok": [],
-                               "hosts_failed": []}
+                               "hosts_failed": [], "missed_menus": 0}
     assert snap["hosts"] == [] and snap["sources"] == {
         "router_store": "unreadable", "discussion_store": "unreadable", "state_json": "unreadable",
         "catalog": "unreadable", "stewards": "unreadable",
@@ -554,7 +541,7 @@ def test_the_snapshot_emits_every_key_of_c10_1_with_null_where_nothing_is_known_
                                                                         "r8": False, "no_then_chat": False,
                                                                         "handover": False}
     assert snap["executors"] == {"router": 0, "discussion": 0, "conductor": 0}
-    assert snap["reconciliation"] is None and floats(snap) == []
+    assert floats(snap) == []
     assert (snap["web"], snap["proxy"]) == ({"bundle": None, "origin": WEB_ORIGIN}, "ok")   # before the app is built
 
 
@@ -629,12 +616,12 @@ def test_the_snapshot_reads_the_scanner_the_sources_and_the_hosts(tmp_path):
     stored(ctx, "qna:" + "d" * 12, host="clio", blocking={"value": True, "how": "modal", "blocks": None})
     h = Health(ctx)
     nix = FakeSources(now=T0).steward_files["nix-steward"]
-    check(h, T0 + 130, state=StateView(1, PASS, {}, {}), router_source="locked", state_source="stale",
+    check(h, T0 + 130, state=StateView(1, PASS, {}), router_source="locked", state_source="stale",
           stewards={"nix-steward": dataclasses.replace(nix, ledger=None)})
     got = h.snapshot(T0 + 130)
     assert got["gateway"]["commit"] == gateway_commit()
     assert got["scanner"] == {"last_pass_at": "2026-11-07T22:20:05.000Z", "last_pass_ok": False, "silent_s": 120,
-                              "hosts_ok": ["andoria-08", "hera"], "hosts_failed": ["clio"]}
+                              "hosts_ok": ["andoria-08", "hera"], "hosts_failed": ["clio"], "missed_menus": 0}
     assert got["sources"] == {"router_store": "locked", "discussion_store": "ok", "state_json": "stale",
                               "catalog": "ok", "stewards": "unreadable",
                               "channels": "unreadable", "mail_doctor": "unreadable", "session_output": "ok"}
@@ -704,165 +691,12 @@ def test_health_reports_maintenance_marker(tmp_path):
 def test_the_snapshot_changes_with_what_it_reports_and_not_with_the_clock_alone(tmp_path):
     ctx = make_ctx(tmp_path)
     h = Health(ctx)
-    check(h, T0, state=StateView(1, PASS, {}, {}))  # the pass completed at T0 - 5
+    check(h, T0, state=StateView(1, PASS, {}))  # the pass completed at T0 - 5
 
     def without_at(now):
         return {key: value for key, value in h.snapshot(now).items() if key != "at"}
     assert without_at(T0 + 10) == without_at(T0 + 54)
     assert without_at(T0 + 55)["scanner"]["silent_s"] == 60
-
-
-# The reconciliation.
-
-def receipt(key, kind="error", question_id=None, discussion_id=None, sent_at=T0 + 30):
-    return Receipt(key, kind, "local/x", question_id, discussion_id, sent_at)
-
-
-def test_a_day_is_reconciled_by_the_local_date_its_receipts_were_sent(tmp_path):
-    midnight = datetime(2026, 11, 8, tzinfo=ZoneInfo(TZ)).timestamp()
-    receipts = {"a" * 64: receipt("a" * 64, sent_at=midnight - 1), "b" * 64: receipt("b" * 64, sent_at=midnight),
-                "c" * 64: receipt("c" * 64, discussion_id="d-1", sent_at=midnight + 5),
-                "d" * 64: receipt("d" * 64, kind="question", sent_at=midnight + 6)}
-    items = {"page:" + "b" * 32, CHAT, "stq:nix-steward:nix-4"}
-    assert reconcile_day(receipts, items, {}, {"d-1": CHAT}, {"a" * 64, "e" * 64}, 2, date(2026, 11, 8), TZ,
-                         page_items={"d" * 64: "stq:nix-steward:nix-4"}) == {
-        "date": "2026-11-08", "discord_pages": 3, "app_items": 3, "missing": 0, "app_only": 1, "missed_menus": 2}
-    assert reconcile_day(receipts, items, {}, {}, set(), 0, date(2026, 11, 7), TZ)["discord_pages"] == 1
-
-
-def test_the_reconciliation_runs_on_a_new_state_and_raises_its_notice_while_pages_are_missing(tmp_path):
-    ctx = make_ctx(tmp_path)
-    h = Health(ctx)
-    check(h, T0)  # the first check: receipts count from here
-    assert meta_get(ctx.db, RECONCILE_FROM) == repr(T0)
-    key = "a" * 64
-    view = StateView(1, PASS, {key: receipt(key)}, {})
-    check(h, T0 + 60, state=view, state_changed=True)
-    day = {"date": "2026-11-07", "discord_pages": 1, "app_items": 0, "missing": 1, "app_only": 0, "missed_menus": 0}
-    assert notices(ctx) == {"pipe:reconcile:1": "Reconciliation: 1 pages reached Discord but not the app"}
-    assert json.loads(meta_get(ctx.db, DAY_KEY + "2026-11-07")) == day == h.snapshot(T0 + 60)["reconciliation"]
-    native = {**blank_item("page:x", "notice", "page")["native"], "dedupe_key": key}
-    stored(ctx, "page:" + key[:32], kind="notice", source="page", since=T0 + 62, native=native)
-    check(h, T0 + 65, state=view)  # no new state.json: nothing is reconciled
-    assert "pipe:reconcile:1" in notices(ctx)
-    check(h, T0 + 70, state=view, state_changed=True)
-    assert notices(ctx) == {} and h.snapshot(T0 + 70)["reconciliation"] == {**day, "app_items": 1, "missing": 0}
-
-
-def test_receipts_sent_before_the_first_check_are_never_the_apps_to_hold(tmp_path):
-    ctx = make_ctx(tmp_path)
-    h = Health(ctx)
-    check(h, T0 + 100)
-    early, late = "a" * 64, "b" * 64
-    native = {**blank_item("page:x", "notice", "page")["native"], "dedupe_key": early}
-    stored(ctx, "page:" + early[:32], kind="notice", source="page", since=T0 + 100, native=native)
-    view = StateView(1, PASS, {early: receipt(early, sent_at=T0 + 30), late: receipt(late, sent_at=T0 + 130)}, {})
-    check(h, T0 + 140, state=view, state_changed=True)
-    assert h.snapshot(T0 + 140)["reconciliation"] == {
-        "date": "2026-11-07", "discord_pages": 1, "app_items": 0, "missing": 1, "app_only": 0, "missed_menus": 0}
-
-
-def test_the_day_that_ended_is_reconciled_once_more_at_the_first_check_after_midnight(tmp_path):
-    ctx = make_ctx(tmp_path)
-    h = Health(ctx)
-    check(h, T0)
-    key = "a" * 64
-    view = StateView(1, PASS, {key: receipt(key)}, {})
-    check(h, T0 + 60, state=view, state_changed=True)
-    native = {**blank_item("page:x", "notice", "page")["native"], "dedupe_key": key}
-    stored(ctx, "page:" + key[:32], kind="notice", source="page", since=T0 + 3600, native=native)
-    stored(ctx, "menu:48d63b54-1793914207", since=T0 + 3700)
-    check(h, MIDNIGHT + 5, state=view)
-    assert json.loads(meta_get(ctx.db, DAY_KEY + "2026-11-07")) == {
-        "date": "2026-11-07", "discord_pages": 1, "app_items": 1, "missing": 0, "app_only": 0, "missed_menus": 1}
-    today = {"date": "2026-11-08", "discord_pages": 0, "app_items": 0, "missing": 0, "app_only": 0, "missed_menus": 0}
-    assert json.loads(meta_get(ctx.db, DAY_KEY + "2026-11-08")) == today == h.snapshot(MIDNIGHT + 5)["reconciliation"]
-    assert [item_id for item_id in open_ids(ctx) if item_id.startswith("pipe:reconcile:")] == []
-
-
-def page_item(ctx, key, since):
-    native = {**blank_item("page:x", "notice", "page")["native"], "dedupe_key": key}
-    return stored(ctx, "page:" + key[:32], kind="notice", source="page", since=since, native=native)
-
-
-def reconciles(ctx):
-    """The open `reconcile` notices, by id: the views of these tests keep one pass, so the scanner falls silent."""
-    return {item_id: ask for item_id, ask in notices(ctx).items() if item_id.startswith("pipe:reconcile:")}
-
-
-def test_a_day_that_ends_with_pages_still_missing_leaves_its_notice_until_john_reads_it(tmp_path):
-    ctx = make_ctx(tmp_path)
-    h = Health(ctx)
-    check(h, T0)
-    lost, later = "a" * 64, "b" * 64
-    view = StateView(1, PASS, {lost: receipt(lost, sent_at=MIDNIGHT - 600)}, {})  # Discord took it at 23:50
-    check(h, MIDNIGHT - 590, state=view, state_changed=True)
-    first = "Reconciliation: 1 pages reached Discord but not the app"
-    assert reconciles(ctx) == {"pipe:reconcile:1": first}
-    check(h, MIDNIGHT + 5, state=view)  # the day is reconciled no more, so its count is final
-    assert reconciles(ctx) == {"pipe:reconcile:1": first} and get_item(ctx.db, "pipe:reconcile:1")["state"] == "open"
-    assert "reconcile" not in h.notices.open_checks()
-    assert json.loads(meta_get(ctx.db, DAY_KEY + "2026-11-07"))["missing"] == 1
-    assert h.snapshot(MIDNIGHT + 5)["reconciliation"]["missing"] == 0
-    view = StateView(1, PASS, {**view.receipts, later: receipt(later, sent_at=MIDNIGHT + 60)}, {})
-    check(h, MIDNIGHT + 70, state=view, state_changed=True)  # a page missing the next day is a notice of its own
-    assert reconciles(ctx) == {"pipe:reconcile:1": first, "pipe:reconcile:2": first}
-    page_item(ctx, later, MIDNIGHT + 80)
-    check(h, MIDNIGHT + 90, state=view, state_changed=True)  # and only its own condition clears it
-    assert reconciles(ctx) == {"pipe:reconcile:1": first}
-    assert get_item(ctx.db, "pipe:reconcile:2")["state"] == "cleared"
-
-
-def test_a_page_of_the_day_that_ended_first_read_after_its_midnight_raises_a_notice_of_its_own(tmp_path):
-    ctx = make_ctx(tmp_path)
-    h = Health(ctx)
-    check(h, T0)
-    key = "a" * 64
-    view = StateView(1, PASS, {key: receipt(key, sent_at=MIDNIGHT - 1)}, {})
-    check(h, MIDNIGHT + 5, state=view, state_changed=True)
-    assert reconciles(ctx) == {"pipe:reconcile:1": "Reconciliation: 1 pages reached Discord but not the app"}
-    assert "reconcile" not in h.notices.open_checks() and h.snapshot(MIDNIGHT + 5)["reconciliation"]["missing"] == 0
-    check(h, MIDNIGHT + 10, state=view, state_changed=True)
-    assert list(reconciles(ctx)) == ["pipe:reconcile:1"]
-
-
-def test_an_episode_raised_before_a_restart_that_missed_its_midnight_has_its_day_reconciled_once_more(tmp_path):
-    ctx = make_ctx(tmp_path)
-    check(Health(ctx), T0)
-    lost, found = "a" * 64, "b" * 64
-    view = StateView(1, PASS, {lost: receipt(lost)}, {})
-    check(Health(ctx), T0 + 60, state=view, state_changed=True)
-    check(Health(ctx), MIDNIGHT + 3600, state=view)  # a gateway started the next day, its midnight missed
-    assert list(reconciles(ctx)) == ["pipe:reconcile:1"] and "reconcile" not in Notices(ctx).open_checks()
-    view = StateView(1, PASS, {**view.receipts, found: receipt(found, sent_at=MIDNIGHT + 3700)}, {})
-    check(Health(ctx), MIDNIGHT + 3710, state=view, state_changed=True)
-    assert list(reconciles(ctx)) == ["pipe:reconcile:1", "pipe:reconcile:2"]
-    page_item(ctx, found, MIDNIGHT + 3720)  # its page reaches the app after the gateway's last reconciliation
-    check(Health(ctx), MIDNIGHT + DAY + 60, state=view)  # and it starts again the day after
-    assert list(reconciles(ctx)) == ["pipe:reconcile:1"]
-    assert get_item(ctx.db, "pipe:reconcile:2")["reason"]["code"] == "cleared"
-    assert json.loads(meta_get(ctx.db, DAY_KEY + "2026-11-08"))["missing"] == 0
-
-
-def test_a_forms_middle_tab_a_stewards_q_line_and_a_discussion_count_as_their_items(tmp_path):
-    ctx = make_ctx(tmp_path)
-    h = Health(ctx)
-    check(h, T0)
-    form = stored(ctx, "qna:" + "a" * 12, native={**blank_item("qna:x", "poll", "menu")["native"],
-                                                  "router_id": "a" * 12})
-    for step in ("b" * 12, "c" * 12):  # the form moves on, its item naming only its current step
-        form = put_item(ctx.db, {**form, "native": {**form["native"], "router_id": step}}, T0, ctx.tag_key)
-    steward = stored(ctx, "stq:nix-steward:nix-4", native={**form["native"], "router_id": None, "dedupe_key": "k" * 64})
-    put_item(ctx.db, {**steward, "native": {**steward["native"], "dedupe_key": "m" * 64}}, T0, ctx.tag_key)
-    stored(ctx, CHAT, kind="chat", source="discussion", native={**form["native"], "router_id": None,
-                                                              "discussion_ids": ["d-1"]})
-    receipts = {**{c * 64: receipt(c * 64, kind="question", question_id=c * 12) for c in "abc"},
-                **{c * 64: receipt(c * 64, kind="question") for c in "km"},
-                "d" * 64: receipt("d" * 64, kind="question", discussion_id="d-1"),
-                "f" * 64: receipt("f" * 64, kind="question", question_id="f" * 12)}
-    check(h, T0 + 60, state=StateView(1, PASS, receipts, {}), state_changed=True)
-    assert h.snapshot(T0 + 60)["reconciliation"] == {
-        "date": "2026-11-07", "discord_pages": 7, "app_items": 6, "missing": 1, "app_only": 0, "missed_menus": 0}
 
 
 # The report.
@@ -875,7 +709,7 @@ def test_the_resolve_times_by_source_of_the_items_closed_in_the_window(tmp_path)
     closed(ctx, f"qna:{9:012x}", T0, T0 + 30, source="review")
     closed(ctx, f"qna:{10:012x}", T0 - 20 * DAY, T0 - 20 * DAY + 5)  # left before the window
     stored(ctx, f"qna:{11:012x}")  # still open
-    assert measurements(ctx.db, TZ, now, 14)["resolve_times"] == {
+    assert measurements(ctx.db, now, 14)["resolve_times"] == {
         "menu": {"count": 4, "median_s": 120, "p90_s": 900}, "review": {"count": 1, "median_s": 30, "p90_s": 30}}
 
 
@@ -889,9 +723,20 @@ def test_the_waits_at_idle_prose_questions_the_noise_and_the_missed_menus(tmp_pa
         ctx.db.execute("INSERT INTO noise VALUES (?, NULL, 'local/x', '7c1e2b9a40d3', ?)", ("page:" + "a" * 32, at))
     stored(ctx, "menu:48d63b54-1793914207", since=T0)
     stored(ctx, "menu:98b49bcc-1792520694", since=now - 20 * DAY)
-    got = measurements(ctx.db, TZ, now, 14)
+    got = measurements(ctx.db, now, 14)
     assert got["prose_waits"] == {"count": 1, "median_s": 900, "p90_s": 900, "waiting": 1}
     assert (got["noise"], got["missed_menus"]) == ({"count": 1}, 1)
+
+
+def test_the_snapshots_scanner_counts_the_menus_it_missed_today_by_johns_day(tmp_path):
+    ctx = make_ctx(tmp_path)
+    for n, since in enumerate((MIDNIGHT - 600, MIDNIGHT + 5, MIDNIGHT + 600)):
+        stored(ctx, f"menu:{n}", kind="notice", source="page", since=since)
+    h = Health(ctx)
+    assert h.snapshot(MIDNIGHT + 700)["scanner"]["missed_menus"] == 2 and h.snapshot(MIDNIGHT - 5)["scanner"][
+        "missed_menus"] == 3
+    check(h, MIDNIGHT + 700)
+    assert h.snapshot(MIDNIGHT + 701)["scanner"]["missed_menus"] == 2    # served from the tick
 
 
 def test_the_risk_rules_that_fired_and_the_protected_share_of_the_items_that_ask(tmp_path):
@@ -901,18 +746,9 @@ def test_the_risk_rules_that_fired_and_the_protected_share_of_the_items_that_ask
                                        ("routine", None), ("routine", None)), 1):
         stored(ctx, f"qna:{n:012x}", risk={"level": level, "rule": rule, "context_word": None})
     stored(ctx, "pipe:breaker:1", kind="notice", source="pipeline")
-    assert measurements(ctx.db, TZ, T0 + DAY, 14)["risk"] == {
+    assert measurements(ctx.db, T0 + DAY, 14)["risk"] == {
         "items": 6, "protected": 3, "risky": 1, "share_protected": "50%",
         "by_rule": {"vocab:git push": 2, "permission-dialog": 1, "vocab:rm -rf": 1}}
-
-
-def test_the_reconciliation_of_each_kept_day_in_the_window(tmp_path):
-    ctx = make_ctx(tmp_path)
-    with txn(ctx.db):
-        for day in ("2026-10-01", "2026-11-07", "2026-11-08"):
-            meta_set(ctx.db, DAY_KEY + day, json.dumps({"date": day, "discord_pages": 1}))
-    assert [d["date"] for d in measurements(ctx.db, TZ, MIDNIGHT + DAY, 14)["reconciliation"]] == [
-        "2026-11-07", "2026-11-08"]
 
 
 def test_the_report_prints_counts_and_times_and_never_a_title(tmp_path, capsys, monkeypatch):
@@ -920,10 +756,6 @@ def test_the_report_prints_counts_and_times_and_never_a_title(tmp_path, capsys, 
     secret = {**blank_item("qna:x", "poll", "menu")["asker"], "title": "Secret Positron work"}
     closed(ctx, "qna:" + "a" * 12, T0, T0 + 60, positron=True, asker=secret,
            risk={"level": "protected", "rule": "vocab:git push", "context_word": None})
-    with txn(ctx.db):
-        meta_set(ctx.db, DAY_KEY + "2026-11-07", json.dumps({"date": "2026-11-07", "discord_pages": 142,
-                                                             "app_items": 141, "missing": 1, "app_only": 0,
-                                                             "missed_menus": 1}))
     monkeypatch.setattr("agent_inbox.cli.time", SimpleNamespace(time=lambda: T0 + DAY))
     argv = ["--env", "prod", "--state-dir", str(ctx.cfg.state_dir), "report"]
     assert main(argv) == 0
@@ -936,9 +768,6 @@ def test_the_report_prints_counts_and_times_and_never_a_title(tmp_path, capsys, 
         "Menus the scanner missed: 0",
         "Risk: 100% protected, 1 of 1 items, 0 risky",
         "      1 vocab:git push",
-        "Reconciliation, by day:",
-        ("  2026-11-07: Discord pages 142 · in the app 141 · missing 1 · in the app only 0 · "
-         "menus not read by the scanner 1"),
         # amended for phase 2D: the decision-89 signal's line, last (C8.11)
         "Steward lines: 0 from 0 stewards · missed 0 · paged twice 0 · undecided 0"]
     assert main([*argv, "--json", "--days", "1"]) == 0
@@ -957,12 +786,10 @@ def test_the_report_says_when_the_store_cannot_be_read_and_makes_none(tmp_path, 
 
 
 # Task 40c: the coordinator's rulings on Task 36. An `app:` reply is signed only by an answer accepted for its own
-# row's item and not undone since; the replies checked and the day the reconciliation is on are kept in `meta`, so that
-# a restart raises nothing twice and a day that ended while the gateway was down is reconciled at the next check; and
-# the ended day's settlement and the day's advance are one transaction.
+# row's item and not undone since; and the replies checked are kept in `meta`, so that a restart raises nothing twice.
 
 from agent_inbox import health as health_module
-from agent_inbox.health import CHECKED_KEY, RECONCILED_DAY
+from agent_inbox.health import CHECKED_KEY
 
 COPIED, CANCELLED, DROPPED, STEP = ("0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e",
                                     "2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f", "3d4e5f6a-7b8c-4d9e-8f1a-2b3c4d5e6f7a")
@@ -1023,43 +850,6 @@ def test_a_restart_raises_nothing_twice_for_a_reply_already_checked_and_the_pair
     assert json.loads(meta_get(ctx.db, CHECKED_KEY)) == [["eeeeeeeeeeee", ghost.reply]]
 
 
-def test_a_day_that_ended_while_no_health_ran_is_reconciled_at_the_next_check(tmp_path):
-    ctx = make_ctx(tmp_path)
-    check(Health(ctx), T0)  # the gateway's last check of 2026-11-07 finds nothing missing, and it stops
-    assert meta_get(ctx.db, RECONCILED_DAY) == "2026-11-07"
-    lost = "a" * 64
-    view = StateView(1, PASS, {lost: receipt(lost, sent_at=MIDNIGHT - 600)}, {})  # Discord took a page at 23:50
-    check(Health(ctx), MIDNIGHT + 3600, state=view, state_changed=True)  # a gateway started the next day
-    assert reconciles(ctx) == {"pipe:reconcile:1": "Reconciliation: 1 pages reached Discord but not the app"}
-    assert json.loads(meta_get(ctx.db, DAY_KEY + "2026-11-07"))["missing"] == 1
-    assert meta_get(ctx.db, RECONCILED_DAY) == "2026-11-08"
-    check(Health(ctx), MIDNIGHT + 3700, state=view, state_changed=True)  # and once only
-    assert list(reconciles(ctx)) == ["pipe:reconcile:1"]
-
-
-def test_the_ended_days_settlement_and_the_days_advance_commit_together(tmp_path, monkeypatch):
-    # The reviewer's N2: today's reconciliation failing after the ended day's settlement leaves the next check
-    # nothing of that day to settle again, and no second notice of it.
-    ctx = make_ctx(tmp_path)
-    h = Health(ctx)
-    check(h, T0)
-    lost = "a" * 64
-    view = StateView(1, PASS, {lost: receipt(lost, sent_at=MIDNIGHT - 600)}, {})
-    real, failed = health_module._reconciled, []
-
-    def fails_once_for_today(db, state, day, tz):
-        if day.isoformat() == "2026-11-08" and not failed:
-            failed.append(day)
-            raise sqlite3.OperationalError("database is locked")
-        return real(db, state, day, tz)
-    monkeypatch.setattr(health_module, "_reconciled", fails_once_for_today)
-    check(h, MIDNIGHT + 5, state=view, state_changed=True)
-    assert failed and list(reconciles(ctx)) == ["pipe:reconcile:1"]
-    check(h, MIDNIGHT + 10, state=view)
-    assert list(reconciles(ctx)) == ["pipe:reconcile:1"]
-    assert h.snapshot(MIDNIGHT + 10)["reconciliation"]["date"] == "2026-11-08"  # today's, once it could be made
-
-
 # Task 40c, the notices: a host's notice clears once its rows leave the stream; a host that makes no id is logged once
 # a process; a notice cleared under a pending Mark read is given back cleared by an Undo; and the steward Q-line pages
 # that the app holds as `stq:` items count in the day's `app_only` (§12.10).
@@ -1104,20 +894,6 @@ def test_a_notice_cleared_under_a_pending_mark_read_is_cleared_and_an_undo_leave
     assert json.loads(prior) == {item["id"]: {"state": "cleared", "reason": cleared["reason"]}}
     ctx.holds.cancel(hold["hold_id"], device, T0 + 61)  # John's Undo
     assert (get_item(ctx.db, item["id"])["state"], notices(ctx)) == ("cleared", {})
-
-
-def test_a_steward_q_line_page_the_app_holds_and_discord_never_confirmed_counts_in_app_only(tmp_path):
-    ctx = make_ctx(tmp_path)
-    h = Health(ctx)
-    check(h, T0)
-    native = {**blank_item("stq:x", "poll", "steward")["native"], "steward": "nix-steward", "q_id": "nix-4"}
-    question = stored(ctx, "stq:nix-steward:nix-4", source="steward", since=T0 + 10,
-                      native={**native, "dedupe_key": "k" * 64})
-    put_item(ctx.db, {**question, "native": {**question["native"], "dedupe_key": "m" * 64}}, T0 + 20, ctx.tag_key)
-    confirmed = {"k" * 64: receipt("k" * 64, kind="question", sent_at=T0 + 15)}  # Discord confirmed the first page
-    check(h, T0 + 60, state=StateView(1, PASS, confirmed, {}), state_changed=True)
-    assert h.snapshot(T0 + 60)["reconciliation"] == {
-        "date": "2026-11-07", "discord_pages": 1, "app_items": 1, "missing": 0, "app_only": 1, "missed_menus": 0}
 
 
 # Task 40c, the snapshot's cost (the coordinator's ruling on Task 36): what the snapshot reads of the store at every
@@ -1201,51 +977,6 @@ def test_an_answer_the_gateway_applied_signs_its_reply_and_one_applied_then_drop
             for row_id, answer_id in (("aaaaaaaaaaaa", COPIED), ("bbbbbbbbbbbb", DROPPED))]
     check(Health(ctx), T0, router_rows=rows)
     assert unsigned(ctx) == ["pipe:answer-unsigned:1"]  # the dropped one's alone
-
-
-# M15 of the whole-branch review (the coordinator's ruling): a gateway down across several midnights reconciles every
-# day from the one it was on to yesterday, the seven before today at most, in one transaction, with one notice that
-# carries the gap's total.
-
-def test_a_gateway_down_across_midnights_reconciles_each_day_between_with_one_notice_of_their_total(tmp_path):
-    ctx = make_ctx(tmp_path)
-    check(Health(ctx), T0)  # its last check, of 2026-11-07, finds nothing missing, and it stops
-    lost = {c * 64: receipt(c * 64, sent_at=sent) for c, sent in (("a", MIDNIGHT - 600), ("b", MIDNIGHT + 3600),
-                                                                   ("c", MIDNIGHT + DAY + 3600))}
-    view = StateView(1, PASS, lost, {})  # Discord took a page each day, 11-07, 11-08 and 11-09, none of them the app's
-    check(Health(ctx), MIDNIGHT + 2 * DAY + 60, state=view, state_changed=True)  # a gateway started on 11-10
-    assert [json.loads(meta_get(ctx.db, DAY_KEY + day))["missing"] for day in ("2026-11-07", "2026-11-08",
-                                                                               "2026-11-09")] == [1, 1, 1]
-    assert reconciles(ctx) == {"pipe:reconcile:1": "Reconciliation: 3 pages reached Discord but not the app"}
-    assert meta_get(ctx.db, RECONCILED_DAY) == "2026-11-10"
-
-def test_the_days_between_are_reconciled_seven_before_today_at_most(tmp_path):
-    ctx = make_ctx(tmp_path)
-    check(Health(ctx), T0)  # 2026-11-07
-    view = StateView(1, PASS, {"a" * 64: receipt("a" * 64, sent_at=MIDNIGHT + 9 * DAY + 60)}, {})  # on 11-17
-    check(Health(ctx), MIDNIGHT + 12 * DAY + 60, state=view, state_changed=True)  # back on 11-20
-    kept = [row["key"].removeprefix(DAY_KEY) for row in ctx.db.execute(
-        "SELECT key FROM meta WHERE key LIKE ? ORDER BY key", (DAY_KEY + "%",))]
-    assert kept == ["2026-11-07", "2026-11-13", "2026-11-14", "2026-11-15", "2026-11-16", "2026-11-17",
-                    "2026-11-18", "2026-11-19", "2026-11-20"]  # 11-07 by its own check; 11-08 to 11-12 lie past seven
-    assert reconciles(ctx) == {"pipe:reconcile:1": "Reconciliation: 1 pages reached Discord but not the app"}
-
-
-# 40c's ruling: the first showing of a steward's Q-line page is looked for within the reconciliation's window alone,
-# RECONCILE_DAYS before the day, never in every event the log keeps; a page shown before the window counts on the day
-# of its first showing within it, as one whose first event the compaction took does (accepted).
-
-def test_a_pages_first_showing_is_looked_for_within_the_reconciliations_window(tmp_path):
-    ctx = make_ctx(tmp_path)
-    native = {**blank_item("stq:x", "poll", "steward")["native"], "steward": "nix-steward", "q_id": "nix-4"}
-    early = stored(ctx, "stq:nix-steward:nix-4", source="steward", since=T0 - 8 * DAY,
-                   native={**native, "dedupe_key": "k" * 64})  # first shown eight days before the day
-    put_item(ctx.db, {**early, "ask": "Ship it now?"}, T0, ctx.tag_key)  # and shown again on it
-    recent = stored(ctx, "stq:nix-steward:nix-5", source="steward", since=T0 - 6 * DAY,
-                    native={**native, "q_id": "nix-5", "dedupe_key": "m" * 64})  # first shown within the window
-    put_item(ctx.db, {**recent, "ask": "Ship it later?"}, T0, ctx.tag_key)
-    start, end = health_module._day_bounds(date(2026, 11, 7), TZ)
-    assert health_module._held_first_in(ctx.db, start, end) == {"k" * 64}
 
 
 # F6's extras (the residual round's ruling on the final fix wave's re-review of slice B, with standing F7's verifier):
@@ -1361,33 +1092,5 @@ def test_the_snapshots_notifier_is_the_notifiers_own(tmp_path):
 
 # Phase 2D, Task 1: a held page's receipt (C8.10).
 
-def test_a_held_receipt_reconciles_with_its_page(tmp_path):
-    ctx = make_ctx(tmp_path); h = Health(ctx); check(h, T0)
-    key = "a" * 64
-    page = page_item(ctx, key, T0 + 10)
-    put_item(ctx.db, {**page, "native": {**page["native"], "kind": "held"}}, T0 + 10, ctx.tag_key)
-    check(h, T0 + 60, state=StateView(1, PASS, {key: receipt(key, kind="held")}, {}), state_changed=True)
-    day = h.snapshot(T0 + 60)["reconciliation"]
-    assert (day["discord_pages"], day["app_items"], day["missing"], day["app_only"]) == (1, 1, 0, 0)   # by its key, as any page's (C8.10)
-
-
 # Phase 2D, Task 8: the page that a declared question's `ask:` item took (C8.12, "One wait, one row"; C10.1).
 
-def test_a_receipt_for_the_page_an_ask_item_took_reconciles_with_it(tmp_path):
-    ctx = make_ctx(tmp_path); h = Health(ctx); check(h, T0)
-    key = "a" * 64
-    native = {**blank_item("ask:x", "poll", "declared")["native"], "dedupe_key": key, "location": "local/ares-pipeline", "kind": "question"}
-    stored(ctx, "ask:3f2b8c1d-6a4e-4f70-9b21-5c8d7e6f0a14", source="declared", since=T0 + 10, native=native)
-    check(h, T0 + 60, state=StateView(1, PASS, {key: receipt(key, kind="question")}, {}), state_changed=True)
-    day = h.snapshot(T0 + 60)["reconciliation"]
-    assert (day["discord_pages"], day["missing"], day["app_only"]) == (1, 0, 0) and notices(ctx) == {}    # no `reconcile` notice
-
-def test_a_page_that_an_ask_item_showed_before_its_newest_is_the_items_still(tmp_path):
-    ctx = make_ctx(tmp_path); h = Health(ctx); check(h, T0)
-    old, new = "a" * 64, "b" * 64
-    native = {**blank_item("ask:x", "poll", "declared")["native"], "dedupe_key": old, "location": "local/ares-pipeline", "kind": "question"}
-    item = stored(ctx, "ask:3f2b8c1d-6a4e-4f70-9b21-5c8d7e6f0a14", source="declared", since=T0 + 10, native=native)
-    put_item(ctx.db, {**item, "native": {**native, "dedupe_key": new}}, T0 + 20, ctx.tag_key)    # a newer page of the question took its place
-    check(h, T0 + 60, state=StateView(1, PASS, {old: receipt(old, kind="question")}, {}), state_changed=True)
-    day = h.snapshot(T0 + 60)["reconciliation"]
-    assert (day["discord_pages"], day["missing"], day["app_only"]) == (1, 0, 1) and notices(ctx) == {}    # `new` is the app's alone so far

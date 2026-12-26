@@ -84,7 +84,7 @@ def test_presence_holds_a_blocking_item_and_never_a_time_sensitive_one(tmp_path)
     ctx.presence["7c1e2b9a40d3"] = touched(0)
     step(); step(20)
     assert posts == [] and ctx.db.execute("SELECT held FROM ha_arrivals").fetchone()["held"] == 1
-    Notices(ctx).once("reconcile", ctx.clock.now(), n=2)                    # a time-sensitive notice, John still present
+    Notices(ctx).once("host-clio", ctx.clock.now(), host="clio", n=2)                    # a time-sensitive notice, John still present
     ctx.presence["7c1e2b9a40d3"] = touched(0)
     step(); step(20)
     assert [p["level"] for p in posts] == ["time-sensitive"]
@@ -109,7 +109,7 @@ def test_nothing_already_in_the_stream_notifies_when_the_notifier_turns_on(tmp_p
     with txn(ctx.db):
         ctx.db.execute("DELETE FROM meta WHERE key = 'ha_on_since'")       # as at a first start with the keys written
     old = poll(ctx)
-    Notices(ctx).once("reconcile", ctx.clock.now(), n=2)
+    Notices(ctx).once("host-clio", ctx.clock.now(), host="clio", n=2)
     step(); step(30)
     assert posts == [] and meta_get(ctx.db, "ha_on_since") is not None
     assert {r["state"] for r in ctx.db.execute("SELECT state FROM ha_arrivals")} == {"settled"}
@@ -278,7 +278,7 @@ def test_a_window_is_a_groups_own_and_lasts_180_s_from_its_first_place(tmp_path)
 def test_a_time_sensitive_item_takes_no_place_and_never_joins(tmp_path):
     ctx, posts = ha_ctx(tmp_path)
     burst, due = partial(ha_burst, ctx), partial(ha_due, ctx)
-    burst(5); Notices(ctx).once("reconcile", ctx.clock.now(), n=2)
+    burst(5); Notices(ctx).once("host-clio", ctx.clock.now(), host="clio", n=2)
     due()
     assert sorted(p["level"] for p in posts) == ["active"] + ["passive"] * 4 + ["time-sensitive"]
     # no window but the session's, and its five places the polls': the notice took none and opened none (M16)
@@ -294,7 +294,7 @@ def test_a_time_sensitive_item_that_falls_due_during_an_outage_is_queued_as_its_
     for dt in (5, 10, 20, 40, 45):
         step(dt)                                                            # 120 s of unaccepted posts: the outage
     assert ctx.notifier.ha.outage() and [r["what"] for r in ctx.notifier.sender.queued()] == ["summary"]
-    notice = Notices(ctx).once("reconcile", ctx.clock.now(), n=2)           # a notice arises while it is open
+    notice = Notices(ctx).once("host-clio", ctx.clock.now(), host="clio", n=2)           # a notice arises while it is open
     step(); step(20)
     assert [(r["what"], r["tag"], r["level"]) for r in ctx.notifier.sender.queued()] == [
         ("summary", "52594a91128aeb51", None), ("item", notice["tag"], "time-sensitive")]
@@ -320,7 +320,7 @@ def test_from_300_a_window_holds_one_card_and_from_450_only_the_hourly_summary(t
     del posts[:]
     burst(2, start=50); due()
     assert posts == []                                                      # a summary went under 3,600 s ago: one is owed
-    Notices(ctx).once("reconcile", ctx.clock.now(), n=2); due()
+    Notices(ctx).once("host-clio", ctx.clock.now(), host="clio", n=2); due()
     assert [p["level"] for p in posts] == ["time-sensitive"]                # what the limit is kept for
     step(3600)
     assert posts[-1]["tag"] == "52594a91128aeb51" and posts[-1]["body"] == "4 blocking items from hera"
@@ -365,7 +365,7 @@ def test_an_outage_turns_queued_cards_into_one_summary_and_clears_on_the_first_a
     ctx, posts = ha_ctx(tmp_path)
     step, burst, due = partial(ha_step, ctx), partial(ha_burst, ctx), partial(ha_due, ctx)
     ctx.notifier.ha.post = refuse
-    burst(3); Notices(ctx).once("reconcile", ctx.clock.now(), n=2)
+    burst(3); Notices(ctx).once("host-clio", ctx.clock.now(), host="clio", n=2)
     due()
     for dt in (5, 10, 20, 40, 45):
         step(dt)                                                            # 120 s of unaccepted posts
@@ -1120,7 +1120,7 @@ def test_a_start_that_finds_cards_unsent_turns_them_into_the_summary(tmp_path):
     ctx, posts = ha_ctx(tmp_path)
     step, burst, due = partial(ha_step, ctx), partial(ha_burst, ctx), partial(ha_due, ctx)
     accept, ctx.notifier.ha.post = ctx.notifier.ha.post, refuse
-    burst(2); notice = Notices(ctx).once("reconcile", ctx.clock.now(), n=2)
+    burst(2); notice = Notices(ctx).once("host-clio", ctx.clock.now(), host="clio", n=2)
     due()                                                                   # two cards and a notice's, each unsent
     ctx.notifier = Notifier(ctx, ctx.notifier.hook, post=accept)            # a restart: the store is all it has
     ctx.notifier.at_start(ctx.clock.now())
@@ -1408,7 +1408,7 @@ def test_the_iphone_the_notifier_is_on_with_is_kept_and_outlasts_its_turning_off
 def test_turning_on_drops_what_the_queue_held_and_audits_each_row(tmp_path):
     ctx, posts = ha_ctx(tmp_path)
     ctx.notifier.ha.post = refuse
-    (card,) = ha_burst(ctx, 1); notice = Notices(ctx).once("reconcile", ctx.clock.now(), n=2)
+    (card,) = ha_burst(ctx, 1); notice = Notices(ctx).once("host-clio", ctx.clock.now(), host="clio", n=2)
     ha_due(ctx)                                                             # a card and a notice's, each refused
     assert queue(ctx) == [("item", card["tag"], "active"), ("item", notice["tag"], "time-sensitive")]
     assert nonce_states(ctx, card["tag"]) == {"unused": 3}                  # its one attempt's

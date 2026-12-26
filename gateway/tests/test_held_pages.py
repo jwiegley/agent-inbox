@@ -44,7 +44,7 @@ def tick_pass(engine, raw):
     """One tick over `raw` as a new pass, the engine's k-th, 5 s after the one before."""
     k = engine.passes = getattr(engine, "passes", 0) + 1
     engine.sources = FakeSources(now=T0 + 5 * k, sessions=SESSIONS, hosts={"hera": HostState(True, 0.0, T0)},
-                                 state=StateView(k, parse_pass(raw, TZ), {}, {}), state_changed=True)
+                                 state=StateView(k, parse_pass(raw, TZ), {}), state_changed=True)
     run(engine.tick())
 
 def ticked(tmp_path, *passes):

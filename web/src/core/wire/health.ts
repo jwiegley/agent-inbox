@@ -29,7 +29,6 @@ export interface Health {
   notifier: NotifierInfo | null;
   // The calls in flight on each path (`router`, `discussion`, `conductor`).
   executors: { [path: string]: number } | null;
-  reconciliation: Reconciliation | null;
   // Whether hera approves by herself a question that only asks for approval,
   // and who last said so (C10.1 `auto_approve`, C3.9, CC-120;
   // wire/settings.ts): with every sync's health, and in a `health` frame
@@ -70,6 +69,8 @@ export interface ScannerInfo {
   silent_s: number | null;
   hosts_ok: string[];
   hosts_failed: string[];
+  // The menus in a pane that the scanner missed today (CC-271); null from a gateway before it.
+  missed_menus: number | null;
 }
 
 // One host the scanner watches (C10.1 `hosts`).
@@ -173,17 +174,6 @@ export interface PushCarrier {
   devices: number;
 }
 
-// The day's check of Discord pages against the inbox's items (C10.1 `reconciliation`), for the history's footer.
-export interface Reconciliation {
-  // The local day, `2026-11-07`.
-  date: string;
-  discord_pages: number;
-  app_items: number;
-  missing: number;
-  app_only: number;
-  missed_menus: number;
-}
-
 // The web client as the gateway serves it (C10.1 `web`, CC-81; the design's 5.6, row 11).
 export interface WebInfo {
   // The bundle id, 64 lowercase hex (the design's 9.3): the page learns of an
@@ -206,6 +196,7 @@ const decodeScanner: Read<ScannerInfo> = (raw, at) => ({
   silent_s: intOrNull(raw, "silent_s", at),
   hosts_ok: strArr(raw, "hosts_ok", at),
   hosts_failed: strArr(raw, "hosts_failed", at),
+  missed_menus: raw["missed_menus"] === undefined ? null : int(raw, "missed_menus", at),
 });
 
 const decodeHost: Read<HostHealth> = (raw, at) => ({
@@ -280,15 +271,6 @@ const decodeUnreadSession: Read<UnreadSession> = (raw, at) => ({
   since: timeOrNull(raw, "since", at),
 });
 
-const decodeReconciliation: Read<Reconciliation> = (raw, at) => ({
-  date: str(raw, "date", at),
-  discord_pages: int(raw, "discord_pages", at),
-  app_items: int(raw, "app_items", at),
-  missing: int(raw, "missing", at),
-  app_only: int(raw, "app_only", at),
-  missed_menus: int(raw, "missed_menus", at),
-});
-
 // The bundle's id, which is one when it is there: another text would read as an update that is none.
 function bundleOrNull(raw: JsonObject, at: string): string | null {
   const bundle = strOrNull(raw, "bundle", at);
@@ -318,7 +300,6 @@ export function decodeHealth(raw: JsonValue, path: string = ""): Health {
     router_copy: partOrNull(health, "router_copy", path, decodeRouterCopy),
     notifier: partOrNull(health, "notifier", path, decodeNotifier),
     executors: partOrNull(health, "executors", path, (executors, at) => dict(executors, at, int)),
-    reconciliation: partOrNull(health, "reconciliation", path, decodeReconciliation),
     auto_approve: partOrNull(health, "auto_approve", path, decodeAutoApprove),
     auto_approve_protected: partOrNull(health, "auto_approve_protected", path, decodeAutoApprove),
     session_flags: health["session_flags"] === true,

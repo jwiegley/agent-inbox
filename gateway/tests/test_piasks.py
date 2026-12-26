@@ -927,7 +927,7 @@ def paged(number, *questions):
     raw = {**RAW_PASS, "timestamp": f"2026-11-07T14:{20 + number}:40", "questions": list(questions),
            "completed_at": f"2026-11-07T14:{20 + number}:50", "stalled_sessions": [], "steward_alerts": [],
            "errors": [], "actions": [], "session_ids": {"local/pi-work": SID}}
-    return StateView(number, parse_pass(raw, "America/Los_Angeles"), {}, {})
+    return StateView(number, parse_pass(raw, "America/Los_Angeles"), {})
 
 
 PROSE = dataclasses.replace(PI, substate=None)  # as agent-deck lists a Pi session at its box: no menu's substate
@@ -1037,7 +1037,7 @@ def test_withdrawals_own_rule_of_the_scanners_pages_never_takes_it(tmp_path):
              "errors": []}  # a clean pass, begun after the item, that lists no question anywhere
     ctx, engine = engine_of(tmp_path)
     tick(ctx, engine, T0, pending())
-    tick(ctx, engine, T0 + 90, pending(), state=StateView(2, parse_pass(clean, "America/Los_Angeles"), {}, {}),
+    tick(ctx, engine, T0 + 90, pending(), state=StateView(2, parse_pass(clean, "America/Los_Angeles"), {}),
          state_changed=True)
     assert state_of(ctx) == ("open", "blocking", None)
 

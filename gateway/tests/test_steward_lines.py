@@ -51,7 +51,7 @@ def a_pass(now, pages=(), *, pass_started=None, clean=True, where=WHERE, kind="q
     made = tuple(Page(key, "page:" + key[:32], where, "hera", kind, detail, NIX, None, None) for detail, key in pages)
     p = PassResult(started, started + 20, made, frozenset(), frozenset() if clean else frozenset({WHERE}),
                    frozenset(), {WHERE if monitored else WHERE + "-2": NIX})
-    return StateView(1, p, {}, {})
+    return StateView(1, p, {})
 
 def tick(ctx, now, pages=(), *, stewards=None, **how):
     """`observe` over a snapshot at `now`: the steward's files as they stand, or `stewards`, and the pass of `a_pass`."""
@@ -201,7 +201,7 @@ def test_missed_needs_600_s_and_a_clean_pass_begun_after_the_first_read(tmp_path
 def test_no_line_is_judged_while_the_snapshot_holds_no_pass(tmp_path):
     ctx = scene(tmp_path); tick(ctx, T0)
     observe(ctx.db, FakeSources(now=T0 + 700, stewards=ctx.reader.scan(), state=None).snapshot_now(), ctx.passed)
-    observe(ctx.db, FakeSources(now=T0 + 700, stewards=ctx.reader.scan(), state=StateView(1, None, {}, {})).snapshot_now(),
+    observe(ctx.db, FakeSources(now=T0 + 700, stewards=ctx.reader.scan(), state=StateView(1, None, {})).snapshot_now(),
             ctx.passed)
     assert report(ctx.db, 0)["undecided"] == 1
 
@@ -271,8 +271,8 @@ def test_the_report_counts_each_kind_of_row_and_the_distinct_stewards(tmp_path):
 def test_the_report_counts_the_lines_first_read_in_its_days_and_prints_c8_11s_line(tmp_path, capsys):
     ctx = scene(tmp_path); tick(ctx, T0); tick(ctx, T0 + 600)                # one line, judged missed
     counts = {"stewards": 1, "lines": 1, "missed": 1, "paged_twice": 0, "undecided": 0}
-    assert measurements(ctx.db, ctx.cfg.tz, T0 + 700, 1)["steward_lines"] == counts
-    assert measurements(ctx.db, ctx.cfg.tz, T0 + 3 * 86400, 1)["steward_lines"]["lines"] == 0    # first read before its days
+    assert measurements(ctx.db, T0 + 700, 1)["steward_lines"] == counts
+    assert measurements(ctx.db, T0 + 3 * 86400, 1)["steward_lines"]["lines"] == 0    # first read before its days
     assert json.loads(report_out(ctx, capsys, "--json"))["steward_lines"] == counts
     assert report_out(ctx, capsys).splitlines()[-1] == "Steward lines: 1 from 1 stewards · missed 1 · paged twice 0 · undecided 0"
 

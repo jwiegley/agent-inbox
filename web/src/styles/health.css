@@ -83,8 +83,7 @@
   row-gap: var(--s-3);
 }
 
-/* A row of a section: its label over its value, and its note under them. A
-   row that is a line by itself has the row to itself. */
+/* A row of a section: its label over its value, and its note under them. */
 .health-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -135,8 +134,7 @@
 
 /* In a detail of 28rem or more the line's part keeps no room beyond what it
    holds, and the label stands beside its value, in a column of one width
-   through every section; a note stands under the value, and a row that is a
-   line by itself keeps the whole row. The width asked is the pane's own: at
+   through every section; a note stands under the value. The width asked is the pane's own: at
    a window of 700 the detail beside the list is 19rem, and the label's
    column left a value 36 px there while this was the window's to say. */
 @container detail (min-width: 28rem) {
@@ -148,10 +146,6 @@
     grid-template-columns: minmax(8rem, 14rem) minmax(0, 1fr);
     column-gap: var(--s-5);
     align-items: baseline;
-  }
-
-  .health-row > .health-value:first-child {
-    grid-column: 1 / -1;
   }
 
   .health-row > .health-note {

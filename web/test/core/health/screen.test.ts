@@ -3,9 +3,7 @@
 // device's alarms that stand, and one section for each block the snapshot
 // holds, in C10.1's order.
 //
-// The reconciliation's line is read as Health draws it, the row `line` of
-// the section `reconciliation`, and a snapshot without the block has no such
-// section. A router copy is read by decodeHealth from C10.1's JSON, and its
+// A router copy is read by decodeHealth from C10.1's JSON, and its
 // capabilities besides as Health's row `capabilities` shows them.
 //
 // The clock is T0, 2026-11-07T22:20:05.000Z: 14:20:05 on Saturday 7 November
@@ -74,12 +72,6 @@ function sampleWith(name: string, over: { [block: string]: unknown } = {}): Heal
 const withWrites = (writes: unknown): Health => sampleWith("stream-basic", { writes });
 const withSources = (sources: unknown): Health => sampleWith("stream-basic", { sources });
 
-// A reconciliation block of these numbers, on the day of T0.
-function reconciliationOf(discordPages: number, appItems: number, missing: number, appOnly: number, missedMenus: number): string {
-  return '"reconciliation": {"date": "2026-11-07", "discord_pages": ' + discordPages + ', "app_items": ' + appItems + ', "missing": ' + missing
-    + ', "app_only": ' + appOnly + ', "missed_menus": ' + missedMenus + "}";
-}
-
 // A router copy with `capabilities`, the block's JSON, or without the key when null: the Swift tests' own copy.
 function copyWith(capabilities: string | null): Health {
   return only('"router_copy": {"commit": null, "approved_at": null, "commits_since": 0, "files_changed": 0, "drift": false'
@@ -100,19 +92,18 @@ describe("what Health draws of the snapshot (C10.1, S12.10; the design, section 
   // test/core/stream/freshness.test.ts, with its line on the reconciliation.
   it("everyBlockOfTheFixtureReadsAsTheDesignShowsIt", () => {
     const s = screen(HEALTH);
-    expect(s.sections.map((x) => x.key)).toEqual(["gateway", "scanner", "hosts", "sources", "writes", "router", "notifier", "executors", "reconciliation"]);
+    expect(s.sections.map((x) => x.key)).toEqual(["gateway", "scanner", "hosts", "sources", "writes", "router", "notifier", "executors"]);
     expect(row(s, "hosts", "host:clio")).toEqual({ key: "host:clio", label: "clio", value: "unreachable since 13:02 \u00B7 2 open \u00B7 1 blocking", note: null });
     expect(row(s, "writes", "breaker")).toMatchObject({ value: "not tripped", note: null });
     expect([row(s, "router", "commit").value, row(s, "router", "approved").value, row(s, "notifier", "state").value]).toEqual(["5c7dd70", "12:00", "off"]);
     expect(s.asOf).toBe("as of 14:20:05");
-    expect(row(s, "reconciliation", "line").value).toBe("Discord pages today: 142 \u00B7 in the app: 142 \u00B7 menus not read by the scanner: 1");
   });
 
   // Every section of the same sample, whole: its title and each row's key,
   // label, value and note. The sample's `builds` draw nothing: the builds are
   // not carried over (the design, section 8).
   it("eachSectionOfTheFixtureWhole", () => {
-    const r = (key: string, label: string | null, value: string): HealthRow => ({ key, label, value, note: null });
+    const r = (key: string, label: string, value: string): HealthRow => ({ key, label, value, note: null });
     expect(screen(HEALTH).sections).toEqual([
       { key: "gateway", title: "Gateway", rows: [r("env", "Environment", "dev"), r("commit", "Commit", "9d1f3a5"), r("started", "Started", "07:00")] },
       { key: "scanner", title: "Scanner", rows: [r("last_pass", "Last pass", "14:19:25"), r("ok", "Last pass succeeded", "Yes"), r("silent", "Silent for", "40 s"),
@@ -127,9 +118,6 @@ describe("what Health draws of the snapshot (C10.1, S12.10; the design, section 
         r("mode", "Mode", "normal")] },
       { key: "executors", title: "Executors", rows: [r("executor:conductor", "conductor", "0"), r("executor:discussion", "discussion", "0"),
         r("executor:router", "router", "0")] },
-      { key: "reconciliation", title: "Reconciliation", rows: [
-        r("line", null, "Discord pages today: 142 \u00B7 in the app: 142 \u00B7 menus not read by the scanner: 1"), r("date", "Date", "2026-11-07"),
-        r("missing", "Missing", "0"), r("app_only", "Only in the app", "0")] },
     ]);
   });
 
@@ -280,7 +268,6 @@ describe("what Health draws of the snapshot (C10.1, S12.10; the design, section 
       ["router", '"router_copy": {"commit": null, "approved_at": null, "commits_since": 0, "files_changed": 0, "drift": false}'],
       ["notifier", '"notifier": {"state": "off", "since": null, "sent_today": 0, "limit": 500, "mode": "normal"}'],
       ["executors", '"executors": {"router": 2}'],
-      ["reconciliation", reconciliationOf(1, 2, 3, 4, 5)],
     ];
     for (const [key, block] of blocks) expect(screen(only(block)).sections.map((one) => one.key), key).toEqual([key]);
     // A block that names nothing has no section: no host, no source, no path.
@@ -289,6 +276,9 @@ describe("what Health draws of the snapshot (C10.1, S12.10; the design, section 
     expect(section(screen(only(blocks[0]?.[1] ?? "")), "gateway").rows.map((one) => [one.key, one.value]))
       .toEqual([["env", "prod"], ["commit", "\u2014"], ["started", "\u2014"]]);
     expect(rowKeys(screen(only(blocks[1]?.[1] ?? "")), "scanner")).toEqual(["last_pass", "ok", "silent"]);
+    // The menus it missed today, from a gateway that counts them (CC-271).
+    expect(row(screen(only('"scanner": {"last_pass_at": null, "last_pass_ok": null, "silent_s": null, "hosts_ok": [], "hosts_failed": [], "missed_menus": 2}')), "scanner", "missed_menus"))
+      .toEqual({ key: "missed_menus", label: "Menus missed today", value: "2", note: null });
     // A reachable host names no time, whatever the snapshot gives.
     expect(row(screen(only(blocks[2]?.[1] ?? "")), "hosts", "host:hera").value).toBe("reachable \u00B7 3 open \u00B7 1 blocking");
     expect(section(screen(only(blocks[7]?.[1] ?? "")), "executors").rows).toEqual([{ key: "executor:router", label: "router", value: "2", note: null }]);
@@ -391,25 +381,8 @@ describe("FreshnessAndBuildContractTests.swift", () => {
     expect([L.yesOrNo(null), L.yesOrNo(true), L.yesOrNo(false)]).toEqual(["\u2014", "Yes", "No"]);
   });
 
-  it("reconciliationShowsTheThreeNumbersEachInItsSlot", () => {
-    expect(screen(only()).sections.some((one) => one.key === "reconciliation")).toBe(false);
-    const r = screen(only(reconciliationOf(142, 140, 2, 1, 7)));
-    expect(row(r, "reconciliation", "line")).toEqual({ key: "line", label: null,
-      value: "Discord pages today: 142 \u00B7 in the app: 140 \u00B7 menus not read by the scanner: 7", note: null });
-    const zero = screen(only(reconciliationOf(0, 0, 0, 0, 0)));
-    expect(row(zero, "reconciliation", "line").value).toBe("Discord pages today: 0 \u00B7 in the app: 0 \u00B7 menus not read by the scanner: 0");
-    // What else the block counts, each in its own row: the numbers the line leaves out.
-    expect(section(r, "reconciliation").rows.slice(1).map((one) => [one.key, one.label, one.value]))
-      .toEqual([["date", "Date", "2026-11-07"], ["missing", "Missing", "2"], ["app_only", "Only in the app", "1"]]);
-  });
 });
 
-describe("FreshnessAndBuildTests.swift", () => {
-  it("reconciliation", () => {
-    const s = screen(only('"reconciliation": {"date": "2026-11-07", "discord_pages": 142, "app_items": 142, "missing": 0, "app_only": 0, "missed_menus": 1}'));
-    expect(row(s, "reconciliation", "line").value).toBe("Discord pages today: 142 \u00B7 in the app: 142 \u00B7 menus not read by the scanner: 1");
-  });
-});
 
 describe("HandoverWireContractTests.swift", () => {
   // The Swift's `Lines.handover` is no member here: the word is held by the

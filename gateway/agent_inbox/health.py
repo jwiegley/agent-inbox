@@ -1,6 +1,5 @@
 """The gateway's health (design §8.1, §12.9, §12.10, §16.1; contracts C0.5, C10.1, C11.8): its own notices, the checks
-that raise and clear them at each engine tick, the daily reconciliation of the scanner's delivery receipts with the
-items, C10.1's health snapshot, which sync, the event streams and the freshness line take (C10.2), and the measurements
+that raise and clear them at each engine tick, C10.1's health snapshot, which sync, the event streams and the freshness line take (C10.2), and the measurements
 that `agent-inbox report` prints.
 
 A notice is an item, `pipe:<check>:<episode>` (C0.5), shaped by `shape.pages.shape_pipe`, whose ask is C11.8's line
@@ -10,9 +9,7 @@ agrees and a restart keeps them. Most checks watch a condition: its notice is ra
 ask kept up to date while it lasts, and it is cleared, `Running again`, once the condition has gone (§8.3); the next
 time it arises is the next episode. Two watch events, `not-applied` and `answer-unsigned`: each event is an episode
 of its own, which ends as it begins, so that a second event never rewrites the first one's notice (`Notices.once`).
-The reconciliation's `reconcile` watches a day's missing pages, which can clear only while the day is reconciled: once
-the day has ended with pages still missing, its notice stays, as an event's does, until John reads it, for a day
-at most from then (`Notices.settle`; C1.8's rule 12). Every health notice is time-sensitive but `router-changed` and
+Every health notice is time-sensitive but `router-changed` and
 `pi-unread-<host>` (§8.1, C8.13; `shape_pipe`).
 
 `Health` runs the checks over each tick's snapshot (`evaluate`), raises the events that others report through the
@@ -22,15 +19,8 @@ which send a health frame only when it differs from the last one but for its `at
 27), so it changes only when something it reports does: the scanner's silence is given in whole minutes, as the
 freshness line shows it.
 
-The reconciliation (§12.10) compares the receipts of the pages that Discord confirmed on a local day with the items
-the gateway holds, after each new `state.json` and once more at local midnight for the day that ended, or at the first
-check after it when the gateway was down at midnight, each day between too, the seven before today at most, since the
-day it is on is kept in `meta`; each day's
-result is kept in `meta`, where the report reads it, and a day with pages that reached Discord but not the app raises
-the `reconcile` notice, which a day that ends with pages still missing leaves in the stream until John reads it. The
-scanner never prunes its receipts, so each day counts only the receipts sent that day, and only those sent since the
-gateway first checked its health: the first start imports only what is still open (§12.11), and a page that Discord
-took before it was never the app's to hold.
+The scanner may miss a menu that stands in a pane (§4.3 row 19); how many it missed today is in the snapshot's `scanner`,
+and the report counts those of its days.
 
 Nothing here serves a session's words but through `shape_pipe`, which sanitizes each ask, and the measurements report
 counts and times, never an item's text or a session's title (C1.6)."""
@@ -41,7 +31,7 @@ import math
 import os
 import sqlite3
 from collections import Counter
-from datetime import date, datetime, time, timedelta
+from datetime import datetime, time
 from pathlib import Path
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
@@ -59,7 +49,7 @@ from agent_inbox.model import CLOSED_STATES
 from agent_inbox.readers.catalog import HostState
 from agent_inbox.readers.pinative import DIALOG_UNREAD, UNREAD_AFTER_S
 from agent_inbox.readers.routerstore import winner_of
-from agent_inbox.readers.scanstate import Receipt, StateView, host_of
+from agent_inbox.readers.scanstate import StateView, host_of
 from agent_inbox.readers.stewards import StewardFiles
 from agent_inbox.receipts import HA_DEVICE
 from agent_inbox.routercopy import NO_COPY
@@ -82,10 +72,6 @@ PUSH_OFF = {"state": "off", "devices": 0}
 # Its `device` is null, Home Assistant's path naming none while it is off, and its `push` a copy of PUSH_OFF.
 NOTIFIER_OFF = {"state": "off", "since": None, "sent_today": 0, "limit": 500, "mode": "normal", "device": None,
                 "push": dict(PUSH_OFF)}
-RECONCILE_FROM = "reconcile_from"  # meta: when the gateway first checked its health, from which receipts count
-DAY_KEY = "reconciliation:"  # meta: a day's reconciliation, under this and its local date, `YYYY-MM-DD`
-RECONCILED_DAY = "reconcile_day"  # meta: the local day the reconciliation is on, each day before it settled
-RECONCILE_DAYS = 7  # the reconciliation's window: the ended days a check reconciles at most, those before today
 CHECKED_KEY = "unsigned_checked"  # meta: the router rows' `app:` replies checked, as `[row, reply]` pairs
 _UNDONE_OPS = ("hold-cancel", "hold-drop")  # the records that end an answer's hold untaken (`_judged`)
 # The records of an answer kept for another try, or whose tries ended, with nothing sent (`redelivery`; C8.21)
@@ -232,11 +218,6 @@ class Notices:
         """The checks whose episode is open."""
         return {row["name"] for row in self.ctx.db.execute("SELECT name FROM checks WHERE open = 1")}
 
-    def opened_at(self, check: str) -> float | None:
-        """When `check`'s open episode was raised, in Unix seconds; None while none is open."""
-        row = self.ctx.db.execute("SELECT opened_at FROM checks WHERE name = ? AND open = 1", (check,)).fetchone()
-        return None if row is None else row["opened_at"]
-
     def _row(self, check: str) -> sqlite3.Row | None:
         return self.ctx.db.execute("SELECT episode, open FROM checks WHERE name = ?", (check,)).fetchone()
 
@@ -255,58 +236,6 @@ class Notices:
                             "ON CONFLICT (name) DO UPDATE SET episode = excluded.episode, open = 1, "
                             "opened_at = excluded.opened_at, cleared_at = NULL", (check, episode, now))
         return written
-
-
-# The daily reconciliation (§12.10).
-
-def reconcile_day(receipts: dict[str, Receipt], item_ids: set[str], qna_ids: dict[str, str], chat_ids: dict[str, str],
-                  page_keys_today: set[str], menu_items_today: int, day: date, tz: str, *,
-                  page_items: dict[str, str] | None = None) -> dict:
-    """C10.1's `reconciliation` of the local `day` in `tz`: `discord_pages`, the receipts sent that day; `app_items`,
-    those whose page has an item among `item_ids`: a page with a `question_id` the item that `qna_ids` names for it
-    (a router card's own, or its form's, the form's first id included), one with a `discussion_id` the chat that
-    `chat_ids` names, and any other the item that `page_items` names for its key, a steward's question whose Q line it
-    paged or a declared question's `ask:` item that took it (C8.12), else its own, `page:` and the key's first 32
-    hex; `missing`, the rest; `app_only`, the keys of `page_keys_today`, the day's pages that the app holds, that no
-    receipt names; and `missed_menus`, as given."""
-    zone = ZoneInfo(tz)
-    held = page_items or {}
-    sent = [receipt for receipt in receipts.values() if datetime.fromtimestamp(receipt.sent_at, zone).date() == day]
-
-    def item_of(receipt: Receipt) -> str | None:
-        if receipt.question_id:
-            return qna_ids.get(receipt.question_id)
-        if receipt.discussion_id:
-            return chat_ids.get(receipt.discussion_id)
-        return held.get(receipt.key, "page:" + receipt.key[:32])
-
-    reached = sum(1 for receipt in sent if item_of(receipt) in item_ids)
-    return {"date": day.isoformat(), "discord_pages": len(sent), "app_items": reached, "missing": len(sent) - reached,
-            "app_only": len(page_keys_today - receipts.keys()), "missed_menus": menu_items_today}
-
-
-def _day_bounds(day: date, tz: str) -> tuple[float, float]:
-    """The first instant of the local `day` and of the next, in Unix seconds."""
-    zone = ZoneInfo(tz)
-    return (datetime.combine(day, time(), zone).timestamp(),
-            datetime.combine(day + timedelta(days=1), time(), zone).timestamp())
-
-
-def _local_day(t: float, tz: str) -> date:
-    return datetime.fromtimestamp(t, ZoneInfo(tz)).date()
-
-
-def _ended_days(kept: date | None, own: date | None, today: date) -> list[date]:
-    """The ended days that the first check of `today` reconciles, oldest first (`Health._reconcile`): each from `kept`,
-    the day the reconciliation was on, to yesterday, the RECONCILE_DAYS before today at most; and `own`, the day of a
-    `reconcile` episode still open from before, when it is before today."""
-    days = set()
-    if kept is not None:
-        first = max(kept, today - timedelta(days=RECONCILE_DAYS))
-        days |= {first + timedelta(days=n) for n in range((today - first).days)}
-    if own is not None and own < today:
-        days.add(own)
-    return sorted(days)
 
 
 def _in_range(db: sqlite3.Connection, query: str, prefix: str, *params: object) -> list[sqlite3.Row]:
@@ -332,81 +261,15 @@ def _qna_ids(db: sqlite3.Connection, since: float) -> dict[str, str]:
     return ids
 
 
-def _chat_ids(db: sqlite3.Connection) -> dict[str, str]:
-    """The chats, by each discussion that one binds (C1.2's `native.discussion_ids`)."""
-    rows = db.execute("SELECT items.id AS chat, bound.value AS discussion FROM items, "
-                      "json_each(items.data, '$.native.discussion_ids') AS bound "
-                      "WHERE items.id >= 'chat:' AND items.id < 'chat;'")
-    return {row["discussion"]: row["chat"] for row in rows}
+def _day_began(now: float, tz: str) -> float:
+    """The first instant of the local day in `tz` that `now` falls in, in Unix seconds."""
+    zone = ZoneInfo(tz)
+    return datetime.combine(datetime.fromtimestamp(now, zone).date(), time(), zone).timestamp()
 
 
-# The items that hold a page of the scanner's which is no `page:` item, by their ids' prefixes: a steward's question,
-# whose Q line the page paged, and a declared question's `ask:` item, which took the page of its prose question
-# (C8.12, "One wait, one row"); and the events of those items, as a condition on an event's target.
-_HOLDERS = ("stq:", "ask:")
-_HOLDER_EVENTS = "(" + " OR ".join(f"(target >= '{prefix}' AND target < '{prefix[:-1]};')" for prefix in _HOLDERS) + ")"
-
-
-def _held_pages(db: sqlite3.Connection, since: float) -> dict[str, str]:
-    """The pages that a steward's question or a declared question's `ask:` item holds (`_HOLDERS`), by the page's
-    key: the one each `stq:` and each `ask:` item shows now, and each that an event of the item since `since`
-    showed, since a newer page of the question takes the place of the last. So a Discord receipt for the page that
-    an `ask:` item took is matched to that item, and counts neither as `missing` nor toward the `reconcile` notice
-    (C8.12, C10.1)."""
-    held: dict[str, str] = {}
-    for prefix in _HOLDERS:
-        for row in _in_range(db, "SELECT id, json_extract(data, '$.native.dedupe_key') AS key FROM items WHERE {ids}",
-                             prefix):
-            if row["key"]:
-                held[row["key"]] = row["id"]
-    for row in db.execute("SELECT DISTINCT target, json_extract(data, '$.native.dedupe_key') AS key FROM events "
-                          f"WHERE type = 'item' AND {_HOLDER_EVENTS} AND at >= ?", (ts(since),)):
-        if row["key"]:
-            held.setdefault(row["key"], row["target"])
-    return held
-
-
-def _held_first_in(db: sqlite3.Connection, start: float, end: float) -> set[str]:
-    """The keys of the pages that a steward's question or a declared question's `ask:` item holds (`_HOLDERS`) whose
-    first showing falls between `start` and `end`: each key that an `stq:` or an `ask:` item's events show, by the
-    first event that showed it, so that a question's page counts on the day the app first held it, and a newer page
-    of the question on the day it took the place of the last. The events are read from the reconciliation's window,
-    the RECONCILE_DAYS before `start`, to `end`, and never all that the log keeps, so a page shown before the window
-    counts on the day it was first shown within it, as one whose first event compaction deleted counts on the day of
-    its first event kept (the coordinator's ruling on Task 40c)."""
-    rows = db.execute("SELECT json_extract(data, '$.native.dedupe_key') AS key, MIN(at) AS first FROM events "
-                      f"WHERE type = 'item' AND {_HOLDER_EVENTS} AND at >= ? AND at < ? "
-                      "GROUP BY key", (ts(start - RECONCILE_DAYS * DAY), ts(end)))
-    return {row["key"] for row in rows if row["key"] and ts(start) <= row["first"] < ts(end)}
-
-
-def _since_in(db: sqlite3.Connection, prefix: str, start: float, end: float, what: str) -> list[sqlite3.Row]:
-    """`what` of each item with `prefix` whose `since` falls between `start` and `end`."""
-    return _in_range(db, f"SELECT {what} FROM items WHERE {{ids}} AND since >= ? AND since < ?", prefix, ts(start),
-                     ts(end))
-
-
-def _reconciled(db: sqlite3.Connection, state: StateView, day: date, tz: str) -> dict:
-    """The reconciliation of the local `day` (`reconcile_day`), from `state`'s receipts and what the store holds, kept
-    in `meta` as that day's, in its own transaction, and returned. Only the receipts sent since `meta.reconcile_from`
-    count, and a page key that an earlier receipt names is no page of the app's alone. The day's pages that the app
-    holds are the `page:` items that began waiting that day, the steward Q-line pages that its `stq:` items first held
-    that day, and the pages of declared questions that its `ask:` items first held that day (`_held_first_in`; the
-    coordinator's ruling on Task 36, in 40c; C8.12)."""
-    start, end = _day_bounds(day, tz)
-    since = meta_get(db, RECONCILE_FROM)
-    counted = {key: receipt for key, receipt in state.receipts.items()
-               if since is None or receipt.sent_at >= float(since)}
-    earlier = state.receipts.keys() - counted.keys()
-    pages = {row["key"] for row in _since_in(db, "page:", start, end,
-                                             "json_extract(data, '$.native.dedupe_key') AS key") if row["key"]}
-    pages |= _held_first_in(db, start, end)
-    (menus,) = _since_in(db, "menu:", start, end, "COUNT(*)")[0]
-    got = reconcile_day(counted, {row["id"] for row in db.execute("SELECT id FROM items")}, _qna_ids(db, start - DAY),
-                        _chat_ids(db), pages - earlier, menus, day, tz, page_items=_held_pages(db, start - DAY))
-    with txn(db):
-        meta_set(db, DAY_KEY + got["date"], json.dumps(got, separators=(",", ":")))
-    return got
+def _missed_menus(db: sqlite3.Connection, start: float) -> int:
+    """The menus that the scanner missed (`menu:`, §4.3 row 19) and that began waiting at `start` or since."""
+    return _in_range(db, "SELECT COUNT(*) FROM items WHERE {ids} AND since >= ?", "menu:", ts(start))[0][0]
 
 
 # The snapshot (C10.1).
@@ -416,17 +279,18 @@ def _whole_minutes(seconds: float) -> int:
     return 60 * int(max(0.0, seconds) // 60)
 
 
-def _scanner(state: StateView | None, now: float) -> dict:
+def _scanner(state: StateView | None, now: float, missed_menus: int) -> dict:
     """C10.1's `scanner`, from the latest good view of `state.json`: its last pass's completion, whether that pass
-    listed every host it tried, its silence at `now` in whole minutes, and the hosts it listed and failed; null and
-    empty before any pass is known (CC-3)."""
+    listed every host it tried, its silence at `now` in whole minutes, and the hosts it listed and failed, null and
+    empty before any pass is known (CC-3); and `missed_menus`, as given (`_missed_menus`)."""
     p = None if state is None else state.pass_result
     if p is None:
-        return {"last_pass_at": None, "last_pass_ok": None, "silent_s": None, "hosts_ok": [], "hosts_failed": []}
+        return {"last_pass_at": None, "last_pass_ok": None, "silent_s": None, "hosts_ok": [], "hosts_failed": [],
+                "missed_menus": missed_menus}
     covered = {host_of(where) for where in p.session_ids} | p.failed_hosts
     return {"last_pass_at": ts(p.completed_at), "last_pass_ok": not p.failed_hosts,
             "silent_s": _whole_minutes(now - p.completed_at), "hosts_ok": sorted(covered - p.failed_hosts),
-            "hosts_failed": sorted(p.failed_hosts)}
+            "hosts_failed": sorted(p.failed_hosts), "missed_menus": missed_menus}
 
 
 def _open_by_host(db: sqlite3.Connection) -> dict[str, tuple[int, int]]:
@@ -537,26 +401,22 @@ class Health:
         self._hosts: dict[str, HostState] = {}  # the hosts as the last check read them, while there is no catalog
         self._confirmed: set[str] = set()  # the devices whose `pair-confirm` record has been found
         self._unnamed: set[str] = set()  # the hosts logged as `health.host_unnamed`, once each
-        self._reconciliation: dict | None = None  # C10.1's `reconciliation`, as it last ran
+        self._missed: int | None = None  # the menus that the scanner missed today, at the last tick
         self._counts: dict[str, tuple[int, int]] | None = None  # each host's rows of the stream at the last tick
         self._executors: dict | None = None  # C10.1's `executors` at the last tick
 
     async def evaluate(self, snapshot: Snapshot, now: float) -> None:
         """Run every check over `snapshot`, read at `now`, each in a guard of its own, so that one that fails is logged
         as `health.check_failed` and keeps no other from its turn, after the reads that the snapshot serves until the
-        next tick (`_read_for_snapshot`). The first run reads the gateway's commit, off the event loop, and records in
-        `meta` when the reconciliation's receipts begin (`RECONCILE_FROM`)."""
+        next tick (`_read_for_snapshot`). The first run reads the gateway's commit, off the event loop."""
         if not self._commit_read:
             self._commit, self._commit_read = await asyncio.to_thread(gateway_commit), True
-        if meta_get(self.ctx.db, RECONCILE_FROM) is None:
-            with txn(self.ctx.db):
-                meta_set(self.ctx.db, RECONCILE_FROM, repr(now))
         self._state, self._hosts = snapshot.state, dict(snapshot.hosts)
         self._sources = {"router_store": snapshot.router_source, "discussion_store": snapshot.discussion_source,
                          "state_json": snapshot.state_source, "stewards": _stewards_source(snapshot.stewards)}
         for name, check in (("snapshot", self._read_for_snapshot), ("scanner-silent", self._scanner_silent),
                             ("host", self._unreachable_hosts), ("pi-unread", self._pi_unread),
-                            ("router", self._router_copy), ("breaker", self._breaker), ("reconcile", self._reconcile),
+                            ("router", self._router_copy), ("breaker", self._breaker),
                             ("answer-unsigned", self._unsigned_answers), ("roster-unseen", self._unseen_devices)):
             try:
                 check(snapshot, now)
@@ -584,15 +444,14 @@ class Health:
         the Pi sessions whose own record cannot be read (`_unread_sessions`), from the reader's memory; each host's
         state, the catalog's as it stands, and its rows of the stream; the write switches; the router copy as its
         guard reports it (`CopyGuard.status`); the notifier as it reports itself (`Notifier.health`), off where the
-        context has none; the executors' writes in hand; the latest reconciliation,
-        null before the first; Auto-approve as the store holds it (`settings.auto_approve`; C8.22), and its second
+        context has none; the executors' writes in hand; Auto-approve as the store holds it (`settings.auto_approve`; C8.22), and its second
         box (`settings.auto_approve_protected`; CC-222), each one read by the store's key, so that every page hears a
         change of either by its next health frame; `session_flags`, true, that this gateway has the flag on a
         session (CC-248); and, last, the web
         mode's two, `web`, the bundle served and its origin (`_web`), and
         `proxy`, whether every request came with its forwarded address (`_proxy`).
         It is read for every sync and every round of each stream, so what it reads of the store is index-backed
-        or served from the engine's last tick: the hosts' rows and
+        or served from the engine's last tick: the hosts' rows, the missed menus and
         the executors' writes, the messages' scan among them, as the last check read them (`_read_for_snapshot`), and
         read here only before the first (the coordinator's ruling on Task 36, in 40c)."""
         db, switches = self.ctx.db, self.ctx.switches
@@ -600,10 +459,11 @@ class Health:
         read = self._sources or {}
         kill, breaker = switches.kill_switch_on(), switches.breaker()
         counts = _open_by_host(db) if self._counts is None else self._counts
+        missed = _missed_menus(db, _day_began(now, self.ctx.cfg.tz)) if self._missed is None else self._missed
         return {
             "at": ts(now),
             "gateway": {"env": self.ctx.cfg.env, "commit": self._commit, "started_at": ts(self._started)},
-            "scanner": _scanner(self._state, now),
+            "scanner": _scanner(self._state, now, missed),
             "hosts": _hosts(self._hosts if catalog is None else catalog.hosts(), counts),
             "sources": {"router_store": read.get("router_store", _NOT_READ),
                         "discussion_store": read.get("discussion_store", _NOT_READ),
@@ -619,7 +479,6 @@ class Health:
             "notifier": ({**NOTIFIER_OFF, "push": dict(PUSH_OFF)} if self.ctx.notifier is None
                          else self.ctx.notifier.health(now)),
             "executors": _executors(db) if self._executors is None else dict(self._executors),
-            "reconciliation": self._reconciliation,
             "auto_approve": settings.auto_approve(db),
             "auto_approve_protected": settings.auto_approve_protected(db),
             "session_flags": True,  # this gateway flags sessions (C8.31; CC-248): a page hides no row by a flag without it
@@ -629,8 +488,10 @@ class Health:
 
     def _read_for_snapshot(self, snap: Snapshot, now: float) -> None:
         """The reads of the store that the snapshot serves until the next tick (`snapshot`): each host's rows of the
-        stream, which the host check reads too, and the executors' writes in hand."""
+        stream, which the host check reads too, the executors' writes in hand, and the menus that the scanner missed
+        today."""
         self._counts, self._executors = _open_by_host(self.ctx.db), _executors(self.ctx.db)
+        self._missed = _missed_menus(self.ctx.db, _day_began(now, self.ctx.cfg.tz))
 
     def _scanner_silent(self, snap: Snapshot, now: float) -> None:
         """`scanner-silent` while the scanner's last pass completed 300 s or more ago, or, with no pass known, while the
@@ -717,57 +578,6 @@ class Health:
             self.notices.open("breaker", now, cause=breaker["cause"])
         else:
             self.notices.clear("breaker", now)
-
-    def _reconcile(self, snap: Snapshot, now: float) -> None:
-        """The reconciliation of the local day, after each new `state.json`, and at the first check of a new day, once
-        more for each day that has ended since (`_ended_days`): every day from the one the reconciliation was on, which
-        `meta.reconcile_day` keeps (RECONCILED_DAY), to yesterday, the RECONCILE_DAYS before today at most, so that the
-        days that ended while the gateway was down, across one midnight or several, are reconciled at the next check
-        (M15 of the whole-branch review), and the day of a `reconcile` episode still open from before (the coordinator's
-        ruling on Task 36, in 40c). The ended days are settled and the day advanced in one transaction, so that a check
-        that fails after them settles none of them twice (the reviewer's N2): the episode's own day as `_day_ended`
-        says, and the pages missing on the days with no episode of their own told by one notice, which carries their
-        total and ends as it begins (`Notices.once`). `reconcile` while today's has pages missing from the app, with
-        their number, today's reconciliation made again at each check until it has been made once. A day's notice
-        outlives its day while its pages are still missing. Nothing is reconciled before `state.json` has been read
-        once."""
-        if snap.state is None:
-            return
-        db, tz = self.ctx.db, self.ctx.cfg.tz
-        today = _local_day(now, tz)
-        kept = meta_get(db, RECONCILED_DAY)
-        if kept != today.isoformat():
-            raised = self.notices.opened_at("reconcile")
-            own = None if raised is None else _local_day(raised, tz)
-            with txn(db):
-                gap = 0
-                for day in _ended_days(None if kept is None else date.fromisoformat(kept), own, today):
-                    final = _reconciled(db, snap.state, day, tz)
-                    if day == own:
-                        self._day_ended(final, now)
-                    else:
-                        gap += final["missing"]
-                if gap > 0:
-                    self.notices.once("reconcile", now, n=gap)
-                meta_set(db, RECONCILED_DAY, today.isoformat())
-        if (snap.state_changed or self._reconciliation is None
-                or self._reconciliation["date"] != today.isoformat()):
-            self._reconciliation = _reconciled(db, snap.state, today, tz)
-            if self._reconciliation["missing"] > 0:
-                self.notices.open("reconcile", now, n=self._reconciliation["missing"])
-            else:
-                self.notices.clear("reconcile", now)
-
-    def _day_ended(self, final: dict, now: float) -> None:
-        """The `reconcile` notice of the day that has ended on which its open episode was raised, `final` the day's
-        last reconciliation: the day is reconciled no more, so its count is final and its condition can no longer clear
-        (§8.3, §12.10). The episode is kept, with the final number, until John reads it (`Notices.settle`) while pages
-        are still missing, and cleared once none is. A day with no episode of its own, its receipts first read after
-        its midnight or the gateway down across it, is told by the one notice of the days between (`_reconcile`)."""
-        if final["missing"] > 0:
-            self.notices.settle("reconcile", now, n=final["missing"])
-        else:
-            self.notices.clear("reconcile", now)
 
     def _unsigned_answers(self, snap: Snapshot, now: float) -> None:
         """An `answer-unsigned` notice for each router row whose reply names the app (§12.9, SEC-8) and that no answer
@@ -1024,14 +834,13 @@ def _prose_waits(db: sqlite3.Connection, start: str) -> tuple[list[int], int]:
     return ended, waiting
 
 
-def measurements(db: sqlite3.Connection, tz: str, now: float, days: int) -> dict:
+def measurements(db: sqlite3.Connection, now: float, days: int) -> dict:
     """What `agent-inbox report` prints (§16.1), over the last `days` days before `now`: `resolve_times`, for each
     source the closed items (C1.4) that left the stream in that time, their number and the median and p90 of the
     seconds from `since` to `reason.at`; `prose_waits`, the waits of the idle prose questions that began waiting in
     it and wait no more, with how many still wait (`_prose_waits`); `noise`, the Not a question reports made in it;
     `missed_menus`, the menus the scanner missed that began in it; `risk`, the items that began in it and ask something
-    (all but notices), with each level's count, the protected share and the rules that fired, the most frequent first;
-    `reconciliation`, each kept day's reconciliation from the local day the time began, oldest first; and
+    (all but notices), with each level's count, the protected share and the rules that fired, the most frequent first; and
     `steward_lines`, the decision-89 signal's counts of the stewards' lines first read in it (`stewardlines.report`,
     C8.11). Counts and times only: no item's text and no session's title."""
     start = now - days * DAY
@@ -1043,7 +852,6 @@ def measurements(db: sqlite3.Connection, tz: str, now: float, days: int) -> dict
         by_source.setdefault(row["source"], []).append(_wait(row["since"], row["left_at"]))
     prose_ended, prose_waiting = _prose_waits(db, ts(start))
     (noise,) = db.execute("SELECT COUNT(*) FROM noise WHERE at >= ?", (start,)).fetchone()
-    (menus,) = _in_range(db, "SELECT COUNT(*) FROM items WHERE {ids} AND since >= ?", "menu:", ts(start))[0]
     levels: Counter[str] = Counter()
     rules: Counter[str] = Counter()
     for row in db.execute("SELECT json_extract(data, '$.risk.level') AS level, "
@@ -1053,16 +861,13 @@ def measurements(db: sqlite3.Connection, tz: str, now: float, days: int) -> dict
         if row["rule"] is not None:
             rules[row["rule"]] += 1
     asking = sum(levels.values())
-    kept = db.execute("SELECT value FROM meta WHERE key >= ? AND key <= ? ORDER BY key",
-                      (DAY_KEY + _local_day(start, tz).isoformat(), DAY_KEY + _local_day(now, tz).isoformat()))
     return {
         "resolve_times": {source: _spread(waits) for source, waits in sorted(by_source.items())},
         "prose_waits": {**_spread(prose_ended), "waiting": prose_waiting},
         "noise": {"count": noise},
-        "missed_menus": menus,
+        "missed_menus": _missed_menus(db, start),
         "risk": {"items": asking, "protected": levels["protected"], "risky": levels["risky"],
                  "share_protected": percent(levels["protected"], asking),
                  "by_rule": dict(sorted(rules.items(), key=lambda item: (-item[1], item[0])))},
-        "reconciliation": [json.loads(row["value"]) for row in kept],
         "steward_lines": stewardlines.report(db, start),
     }

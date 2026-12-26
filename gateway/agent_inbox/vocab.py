@@ -509,7 +509,6 @@ NOTICE_ASKS: dict[str, str] = {
     "router-drift": ("The director's router copy on hera is not approved, so {what} are answered at the terminal. "
                      "To approve it, at hera's terminal: agent-inbox approve-router"),
     "router-changed": "Router changed: {n} files, {m} commits · Review",
-    "reconcile": "Reconciliation: {n} pages reached Discord but not the app",
     "answer-unsigned": "An answer was recorded in your {name}'s name that it did not send",
     "not-applied": "Default applied after your answer: {q_id}, your {key} was not applied",
     "not-delivered": "Your answer {key} to {title} was not delivered: {reason}",  # C8.21 (J90)

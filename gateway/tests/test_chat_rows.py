@@ -479,7 +479,7 @@ def paged(ctx, engine, store, now, number, *questions):
     ctx.clock.t = now
     engine.sources = FakeSources(now=now, router_rows=[], discussions=read_discussions(store), stewards={},
                                  sessions=sessions, hosts=ctx.catalog.hosts(), state_changed=True,
-                                 state=StateView(number, parse_pass(raw, "America/Los_Angeles"), {}, {}))
+                                 state=StateView(number, parse_pass(raw, "America/Los_Angeles"), {}))
     run(engine.tick())
 
 

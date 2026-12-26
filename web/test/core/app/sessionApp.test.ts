@@ -1042,11 +1042,6 @@ describe("the history and the router review of a pairing (S5.4, S12.1; 7.3)", ()
     await settle();
     expect([sentTo(b.f, "GET", "/v1/history").map((request) => request.query), days(b), b.session.history.view.get().line])
       .toEqual([[firstPage(at), firstPage(at), firstPage(at)], [["Today", [POLL, ANSWERED]]], null]);
-    // The footer is the reconciliation of the health last heard.
-    expect(b.session.history.view.get().footer).toBe(L.reconciliation(142, 142, 1));
-    const later = { ...HEALTH, reconciliation: { ...HEALTH.reconciliation!, discord_pages: 143 } };
-    await b.session.changed(change({ health: later }));
-    expect(b.session.history.view.get().footer).toBe(L.reconciliation(143, 142, 1));
   });
 
   // The fix wave's X9 (S5, m4, m18, m41), on the real session. The S5

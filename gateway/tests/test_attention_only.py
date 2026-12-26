@@ -456,8 +456,8 @@ def test_a_pass_under_the_setting_pages_what_it_paged_before_though_discord_took
         ("error", "local/ares-pipeline/restart", "exit 1")]
     assert pages[0].key == dedupe_key(session, {"where": "local/ares-pipeline", "kind": "question",
                                                 "detail": "Shall I rebase onto main?"})
-    view = parse_view({"last_full_monitor_pass": raw, "attention_delivery": {}}, 1, TZ)
-    assert view.receipts == {} and view.pass_result.pages == pages
+    view = parse_view({"last_full_monitor_pass": raw}, 1, TZ)
+    assert view.pass_result.pages == pages
 
 
 # Question 4: the store's schema (C8.1, C8.7).

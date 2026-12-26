@@ -452,13 +452,13 @@ def test_the_rule_is_total_and_deterministic():
             assert got == word_of(session, around, TZ)
 
 def test_a_sessions_location_and_its_limits_reset():
-    state = StateView(0, PassResult(0.0, 0.0, (), frozenset(), frozenset(), frozenset(), {"local/renamed": ARES}), {}, {},
+    state = StateView(0, PassResult(0.0, 0.0, (), frozenset(), frozenset(), frozenset(), {"local/renamed": ARES}), {},
                       {"local/renamed": (10.0, 20.0, 30.0)})
     assert location(S(), state) == "local/renamed" and location(S(), None) == "local/ares-pipeline"
     assert location(S("clio"), None) == "clio/ares-pipeline" and location(S(title=None), None) is None
     assert [limit_at(state, "local/renamed", now) for now in (5.0, 20.0, 20.5, 31.0)] == [10.0, 20.0, 30.0, None]
     assert limit_at(state, None, 5.0) is None and limit_at(None, "local/renamed", 5.0) is None
-    assert location(S(), StateView(0, None, {}, {})) == "local/ares-pipeline" and location(S(title=""), None) is None
+    assert location(S(), StateView(0, None, {})) == "local/ares-pipeline" and location(S(title=""), None) is None
     assert limit_at(state, "local/ares-pipeline", 5.0) is None
 
 # The said line and the last response (C3.7, CC-24).

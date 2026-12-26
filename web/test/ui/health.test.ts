@@ -135,11 +135,10 @@ describe("Health's view (section 8; C10.1)", () => {
     expect([nodes.length, root!.tag, root!.props.class, root!.props["data-testid"]]).toEqual([1, "div", "health", "health"]);
     // The line, when hera's snapshot was made, Reload; the alarms first of what follows; the sections; this device.
     expect((root!.children as El[]).map((el) => el.props["data-testid"] ?? el.props.class)).toEqual(["health-head", "alarms",
-      ...Array.from({ length: 9 }, () => "health-section"), "the-device"]);
+      ...Array.from({ length: 8 }, () => "health-section"), "the-device"]);
     const [head] = all(nodes, (el) => el.props.class === "health-head");
     expect(ids([head!])).toEqual(["health-freshness", "health-as-of", "review-open", "the-reload"]);
-    expect(withId(nodes, "health-section").map((section) => section.props["data-section"])).toEqual(["gateway", "scanner", "hosts", "sources", "writes", "router", "notifier", "executors",
-      "reconciliation"]);
+    expect(withId(nodes, "health-section").map((section) => section.props["data-section"])).toEqual(["gateway", "scanner", "hosts", "sources", "writes", "router", "notifier", "executors"]);
   });
 
   // Reload is drawn only while an update is ready, over the alarms, whose Acknowledge takes a press at once: so
@@ -218,7 +217,7 @@ describe("Health's view (section 8; C10.1)", () => {
     expect([gateway.tag, gateway.props.class]).toEqual(["section", "card"]);
     const title = byTestId([gateway], "health-section-title");
     expect([title.tag, title.props.class, textOf(title)]).toEqual(["h2", "label", "Gateway"]);
-    expect(withId(nodes, "health-section-title").map((one) => textOf(one))).toEqual(["Gateway", "Scanner", "Hosts", "Sources", "Writes", "Router copy", "Notifier", "Executors", "Reconciliation"]);
+    expect(withId(nodes, "health-section-title").map((one) => textOf(one))).toEqual(["Gateway", "Scanner", "Hosts", "Sources", "Writes", "Router copy", "Notifier", "Executors"]);
     const rows = withId(gateway, "health-row");
     expect(rows.map((row) => [row.tag, row.props.class, row.props["data-row"], ids([row]), textOf(byTestId([row], "health-label")), textOf(byTestId([row], "health-value"))])).toEqual([
       ["div", "health-row", "env", ["health-row", "health-label", "health-value"], "Environment", "dev"],
@@ -228,10 +227,6 @@ describe("Health's view (section 8; C10.1)", () => {
     expect(byTestId([rows[0]!], "health-label").props.class).toBe("field-label");
     expect(withId(nodes, "health-value").filter((value) => value.props.class === "health-value mono").map((value) => textOf(value))).toEqual(["9d1f3a5", "5c7dd70"]);
     expect(new Set(withId(nodes, "health-value").map((value) => value.props.class))).toEqual(new Set(["health-value", "health-value mono"]));
-    // A row that is a line by itself has no label, and no element for one.
-    const line = withId(section("reconciliation"), "health-row")[0]!;
-    expect([line.props["data-row"], ids([line]), textOf(line)]).toEqual(["line", ["health-row", "health-value"],
-      "Discord pages today: 142 \u00B7 in the app: 142 \u00B7 menus not read by the scanner: 1"]);
     // No row of the sample has a note, and none is drawn.
     expect(withId(nodes, "health-note")).toEqual([]);
   });
@@ -263,7 +258,7 @@ describe("Health's view (section 8; C10.1)", () => {
     const nodes = drawn(withList([{ session_id: "1f2a3b4c-1793950000", host: "clio", cause: "host_unread", since: "2026-11-07T21:02:00.000Z" },
       { session_id: "9b8a7c6d-1794005000", host: "hera", cause: "no_record", since: "2026-11-07T22:19:00.000Z" }]));
     const sections = withId(nodes, "health-section");
-    expect(sections.map((section) => section.props["data-section"])).toEqual(["gateway", "scanner", "hosts", "sources", "writes", "router", "notifier", "executors", "reconciliation",
+    expect(sections.map((section) => section.props["data-section"])).toEqual(["gateway", "scanner", "hosts", "sources", "writes", "router", "notifier", "executors",
       "unread_sessions"]);
     const block = sections.at(-1)!;
     expect([block.tag, block.props.class, textOf(byTestId([block], "health-section-title"))]).toEqual(["section", "card", "Sessions whose questions hera cannot read"]);
@@ -311,7 +306,7 @@ describe("Health's view (section 8; C10.1)", () => {
     expect(order.indexOf("review-open")).toBeLessThan(order.indexOf("acknowledged-alarms"));
     expect(order.indexOf("review-open")).toBeLessThan(order.indexOf("health-section"));
     // Nothing in a section takes a press: the rows that come and go there move no control.
-    expect(withId(nodes, "health-section")).toHaveLength(9);
+    expect(withId(nodes, "health-section")).toHaveLength(8);
     expect(all(withId(nodes, "health-section"), (el) => el.tag === "button" || el.tag === "a" || el.tag === "input" || el.props.onClick !== undefined)).toEqual([]);
     (open.props.onClick as (event: unknown) => void)({});
     expect(noted.reviews).toBe(1);
@@ -348,7 +343,7 @@ describe("Health's view (section 8; C10.1)", () => {
     const { nodes } = viewOf(model(HEALTH, TWO, false, ACKNOWLEDGED));
     // Directly under the alarms, and above every section; `Review router` stands over both, in the head.
     expect((byTestId(nodes, "health").children as El[]).map((el) => el.props["data-testid"] ?? el.props.class)).toEqual(["health-head", "alarms", "acknowledged-alarms",
-      ...Array.from({ length: 9 }, () => "health-section")]);
+      ...Array.from({ length: 8 }, () => "health-section")]);
     const order = ids(nodes);
     expect(order.indexOf("alarms")).toBeLessThan(order.indexOf("acknowledged-alarms"));
     expect(order.indexOf("review-open")).toBeLessThan(order.indexOf("alarms"));
@@ -544,10 +539,9 @@ describe("Health's sheet (section 8; the addendum, 12.2)", () => {
   it("aRowsLabelStandsOverItsValueAndBesideItInADetailOf28Rem", () => {
     // In a narrow detail one column: the label, the value and the note one under another.
     expectDecls(sheet, ".health-row", { "display": "grid", "grid-template-columns": "minmax(0, 1fr)" });
-    // From 28rem two: the label beside its value, the note under the value, and a row that is a line by itself across both.
+    // From 28rem two: the label beside its value, the note under the value.
     expectDecls(sheet, ".health-row", { "grid-template-columns": "minmax(8rem, 14rem) minmax(0, 1fr)", "column-gap": "var(--s-5)", "align-items": "baseline" }, TWO);
     expectDecls(sheet, ".health-row > .health-note", { "grid-column": "2" }, TWO);
-    expectDecls(sheet, ".health-row > .health-value:first-child", { "grid-column": "1 / -1" }, TWO);
     // The one condition of the sheet is that width, written from the narrow up, and the pane it is asked of is a container by the base's word.
     expect([...new Set(rules(sheet).map((rule) => rule.media))]).toEqual([null, TWO]);
     const base = readText("src/styles/base.css");
@@ -573,8 +567,7 @@ describe("Health's sheet (section 8; the addendum, 12.2)", () => {
     // Every class it lays out is one the screen's own files draw, and each of those that is no class of the base has its rule here.
     const drawn = ["src/ui/health/HealthScreen.tsx", "src/ui/health/Alarms.tsx"].map((file) => readText(file)).join("\n");
     const laid = [...new Set(rules(sheet).flatMap((rule) => [...rule.selector.matchAll(/\.(health[\w-]*)/g)].map((match) => match[1]!)))].sort();
-    expect(laid).toEqual(["health", "health-acts", "health-alarm", "health-alarm-list", "health-freshness", "health-head", "health-name", "health-note", "health-row",
-      "health-value"]);
+    expect(laid).toEqual(["health", "health-acts", "health-alarm", "health-alarm-list", "health-freshness", "health-head", "health-name", "health-note", "health-row"]);
     for (const name of laid) expect(drawn, name).toMatch(new RegExp("[\"\\s]" + name + "[\"\\s]"));
     // The commit's face is the base's class, not a face named here.
     expect(decl(sheet, ".health-value", "font-family")).toBeNull();

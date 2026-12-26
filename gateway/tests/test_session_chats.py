@@ -814,7 +814,7 @@ def a_pass(number, *questions):
     raw = {**RAW_PASS, "timestamp": f"2026-11-07T14:{20 + number}:40", "questions": list(questions),
            "completed_at": f"2026-11-07T14:{20 + number}:50", "stalled_sessions": [], "steward_alerts": [],
            "errors": [], "actions": [], "session_ids": RECORDED}
-    return StateView(number, parse_pass(raw, "America/Los_Angeles"), {}, {})
+    return StateView(number, parse_pass(raw, "America/Los_Angeles"), {})
 
 
 def tick(ctx, engine, at, *, state=None, sessions=None, hosts=BOTH_LISTED):

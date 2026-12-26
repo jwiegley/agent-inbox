@@ -1886,7 +1886,7 @@ def test_a_pass_in_which_nothing_asks_still_names_every_session_for_the_health_a
         assert [(page.where, page.kind, page.question_id, page.session_id) for page in result.pages] == [
             ("local/dev-stalled", "stall", None, "de0e001b-1794100000")]
         assert result.session_ids == wheres
-        scanner = _scanner(StateView(0, result, {}, {}), time.time())
+        scanner = _scanner(StateView(0, result, {}), time.time(), 0)
         assert (scanner["hosts_ok"], scanner["hosts_failed"], scanner["last_pass_ok"]) == (["hera"], [], True)
         assert _noted_clean({}, result) == dict.fromkeys(wheres, result.started_at)
     finally:

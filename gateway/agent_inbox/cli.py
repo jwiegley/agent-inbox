@@ -930,14 +930,14 @@ def report(args: argparse.Namespace, cfg: Config) -> int:
     """The measurements of design §16.1 over the last --days days (`health.measurements`), read from the store in one
     read transaction on a connection that cannot write: the resolve times by source, the waits at idle prose questions,
     the Not a question reports, the menus the scanner missed, the risk rules that fired with the protected share,
-    each day's reconciliation, and the decision-89 signal's count of the stewards' lines that were never paged, or
+    and the decision-89 signal's count of the stewards' lines that were never paged, or
     paged twice (C8.11). Counts and times only, so that no item's text and no session's title is printed. Print
     them as one line of JSON with --json, otherwise a few lines for each, and return 0; when the store cannot be read,
     say why on stderr and return 1."""
     try:
         with closing(open_ro(cfg.store_path)) as db:
             db.execute("BEGIN")
-            got = measurements(db, cfg.tz, time.time(), args.days)
+            got = measurements(db, time.time(), args.days)
     except sqlite3.Error as err:  # no store yet, or one that cannot be opened or read
         print(f"cannot read {cfg.store_path}: {_why(err)}", file=sys.stderr)
         return 1
@@ -970,11 +970,6 @@ def _show_report(got: dict, days: int) -> None:
           f"{risk['risky']} risky")
     for rule, count in risk["by_rule"].items():
         print(f"{count:>7} {rule}")
-    print("Reconciliation, by day:")
-    for day in got["reconciliation"]:
-        print(f"  {day['date']}: Discord pages {day['discord_pages']} · in the app {day['app_items']} · "
-              f"missing {day['missing']} · in the app only {day['app_only']} · "
-              f"menus not read by the scanner {day['missed_menus']}")
     print(REPORT_LINES["steward_lines"].format(**got["steward_lines"]))
 
 

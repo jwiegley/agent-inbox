@@ -36,7 +36,7 @@ EXAMPLE = json.loads(contract_blocks("7.3")[0])  # C7.3's body, read where it st
 def card(ctx, posts):
     """A time-sensitive notice stored and run due, so that its card stands: the item as stored, and the id of the
     posted `read` button."""
-    item = Notices(ctx).once("reconcile", ctx.clock.now(), n=2)
+    item = Notices(ctx).once("host-clio", ctx.clock.now(), host="clio", n=2)
     ha_due(ctx)
     return item, button_of(posts[-1], "read")
 

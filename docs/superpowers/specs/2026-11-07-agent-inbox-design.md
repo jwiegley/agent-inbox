@@ -34,7 +34,7 @@ What he needs: "I usually only need to read the content of the message before I'
 2. Once John is in the stream, a question costs one tap, and the next item appears by itself.
 3. A shaped poll, its brief context read, takes a median of under 30 s, measured on the device; one the ask alone settles, under 12 s. r2's model puts a shaped poll with a context of about 60 words at about 27 s, and today's, read whole, at about 86 s (UX-5; §6.12).
 4. Nothing leaves the unread stream without a recorded reason, and the stream always says how fresh it is.
-5. Every page that reached Discord also reached the app, and a daily reconciliation shows no gap (d3).
+5. Every page that the scanner makes reaches the app (d3; the daily comparison with Discord is retired, CC-271).
 6. Only blocking or time-sensitive items ring his phone.
 7. Within weeks, John stops answering questions in Discord.
 
@@ -367,7 +367,6 @@ At the default text size a row is about 64 pt tall, so a 6.1-inch iPhone shows a
 The clock button opens the history: every item that left the stream, newest first, grouped by day, each with its reason (§4.7). It is the answer to "did I miss one", and it is searchable by session, host, text and id; a Positron item's text is searched on hera (§13.13).
 - **Mark unread** puts an item back. An answered question cannot be unanswered, so the history offers Chat, to send a correction, where the item's own Chat is enabled, and for a steward decision **Undo D-3**, which types `D-3 undo`, one of John's own steward controls (my call; J2 gap 8; u1 F3).
 - **One line at the top** gives the day so far, from the time-per-item log the device keeps: `Today: 63 handled · 41 answered (median 9.8 s) · 15 elsewhere · 7 read`. There are no charts and no streaks.
-- **The footer** shows the daily reconciliation: `Discord pages today: 142 · in the app: 142 · menus not read by the scanner: 1` (d3; UX-3; §12.10).
 - **Recently Answered**, a filter of the history, is the untimed alternative to the undo strip (r2, Undo).
 - **Three days.** In the web app the list holds what left the stream in the last three days, 72 hours before now, newest first: its page reads name that bound (`since`), an older item is not kept, and one that passes the bound leaves the list within the minute (John, 2026-12-14: "It should always show me today first and then go into the past in that order ... It should also age items out of this list once they're more than three days past."). The search is over everything hera keeps. A showing asks hera for its first page at once, whatever the sync is doing.
 
@@ -719,7 +718,6 @@ From slice 1:
   - `Router store changed: answers paused on <path> until you approve the refresh` (§12.1);
   - `Refresh failed on hera: <cause> · the iPhone's build expires <date>`, and `Installed build matches no approved commit` (§14.3, §14.4);
   - `Notifications down: Home Assistant unreachable since <time>`, `Home Assistant's limit: <n> of 500 today`, `Notification answer refused: <secret, host or user>` and `Gateway restarted with <n> unsent notifications`, `1 unsent notification` for one (slice 2), shown in the app. The last three also go through Home Assistant, as any health notice does; the first cannot, and no second path carries it (§9.5, §14.1). `Notification answer refused` is one notice for an episode: any answer refused for its secret, its source host or its user raises it, and the episode closes after 24 hours without one, the notice itself staying in the stream until John reads it, since it is the one sign of a forged call (the coordinator's ruling, 2026-11-13; contracts C7.4);
-  - `Reconciliation: <n> pages reached Discord but not the app` (§12.10);
 - `Router changed: <n> files, <m> commits · Review`, which is not time-sensitive: answers go on through the approved copy meanwhile (§12.1).
 
 Not notices: a prose question, which is a chat even before the app can deliver one (§4.3 row 10; UX-1); a menu the scanner missed, which is a poll (row 19); a steward's `applied` line, which is a receipt on its item; a conductor's reply, which belongs in its chat; a session's change of status, which is the dashboard's.
@@ -1041,7 +1039,7 @@ The drafter's call (d1 §12.1, d3 §12.1):
 6. **Notifier**, from slice 2: Home Assistant's webhook for interrupting items, with their tags, buttons and nonces, the withdrawals and the daily count (§9, §14.1). It is off until `gateway.toml` carries its whole configuration.
 7. **API**: HTTPS on hera's LAN and WireGuard addresses (§13.1), plus server-sent events, and the answer intake for Home Assistant on the LAN address (§14.2).
 8. **Fleet collector**: §10.7. It builds one snapshot from agent-deck's listings and `conductor status`, the steward files, `state.json`, the store's open items, `agent-mail channels` and hera's `agent-mail doctor`; derives each session's status word and its reason (§10.2); keeps a revision that moves only when the snapshot's content does; and keeps the cache of last responses that the on-screen reads and the details are served from, each session read at most once a minute for the rows on screen.
-9. **Health and reconciliation**: §12.10.
+9. **Health**: §12.10.
 10. **Audit**: §12.9.
 11. **Command-line tools**, run by John in his own terminal: `agent-inbox pair` (which needs a factor no johnw process can produce, §13.3) and `pair --rekey`, `revoke`, `disable` and `enable`, `approve-router`, `approve-build`, which names the commit hera's refresh may install (§14.3), `audit verify`, and `noise`.
 
@@ -1192,11 +1190,10 @@ The drafter's call (d2 §12.10, with d3 §12.7):
 - **The router** keeps writing its own `task-log.md` line for each answer, now naming the principal and carrying the device's signature material, and the gateway reconciles every `app:` row of `discord-qna.sqlite3` with its audit (SEC-8).
 - **Operational logs** hold ids and hashes only: no item, chat or pane text, credentials, pairing codes, nonces, signatures, Home Assistant's secret or its webhook's address, and subprocess output only as its length and sha256, through one log handler, unlike the bridge's log, which keeps 100 characters of each message twice (u2 F8; SEC-11).
 
-### 12.10 Health and reconciliation
+### 12.10 Health
 
 - **Health**: the scanner's last pass and the hosts it covered and failed (`last_full_monitor_pass`), whether each source can be read, the notifier's failures and the day's count against Home Assistant's limit, each device build's expiry and the last refresh's result (§14.3), the executors' queues, and the router copy: its commit, the director's commits since, and whether the live stores still match it (§12.1). It feeds the freshness line and the health notices.
-- **The daily reconciliation**, from slice 1 (the drafter's call: d3 §16.2, brought forward). The gateway compares the scanner's delivery receipts with its own items. A page that reached Discord without an item becomes a time-sensitive notice, and the history's footer shows the day's counts. Since the gateway takes pages from the pass result (§8.2), the footer also counts the pages the app holds that Discord never confirmed. This is the evidence for "did I miss one" across the two surfaces.
-- **The missed-menu rows** (§4.3 row 19) are the net under the scanner itself, which the reconciliation cannot see past: the director's own documentation says "A healthy scan or successful Discord receipt does not prove every question was found" (DISCORD-QNA.md:82-83), and commit 297b4c2 fixed menus the parser had missed. The footer counts them, as evidence for the director (UX-3).
+- **The missed-menu rows** (§4.3 row 19) are the net under the scanner itself: the director's own documentation says "A healthy scan or successful Discord receipt does not prove every question was found" (DISCORD-QNA.md:82-83), and commit 297b4c2 fixed menus the parser had missed. Health counts the day's, as evidence for the director (UX-3).
 
 ### 12.11 Living beside Discord, and rolling back
 
@@ -1466,7 +1463,7 @@ That is a first build on John's phone four to six working days after his acts, a
 - **The notifier** with its webhook, its fixed script and the tags; the answer intake with its checks and nonces (§12.7); the levels, bursts, summaries and the daily count; withdrawal by replacement and clear; the health notices about Home Assistant, in the app. A Positron item's notification says only "Positron item" (§13.13).
 - The transcript watch (§4.8), and the scanner's withheld keys as notices (§8.1). R3 and R4, and with R4 the catalog watch's call to `recheck`, are deferred (§16.6); D1 to D3 and R5 stay the director's own, since the gateway's direct route made prose questions chats without them (§7.4 step 6).
 - G1, the gateway's nix-config unit, with its activation on John's word.
-- John's switch: he turns off Discord's notifications on his iPhone, which is his own setting and no code. Discord keeps ringing on his desktop as a safety net, and the reconciliation keeps counting (d3 §16.2).
+- John's switch: he turns off Discord's notifications on his iPhone, which is his own setting and no code. Discord keeps ringing on his desktop as a safety net (d3 §16.2).
 - Notifications ship once the tests pass and John has the two weeks of figures on idle prose questions (§17.4). That gate is John's to keep or to waive, and the build does not wait for it (the coordinator's ruling, 2026-11-13): the notifier is built whole and stays off until `gateway.toml` carries its whole configuration (§14.1), which John writes when he turns it on, and the gateway's README says what he does first.
 
 ### 16.3 Slice 3: shape, and the rest of the answer paths (about 1 to 2 weeks, mostly others' changes)

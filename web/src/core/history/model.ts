@@ -1,7 +1,7 @@
 // The read history as its screen holds it (S5.4; the design, 7.3; C3.2,
 // C3.3, C3.4): hera's pages of the items that left the stream, kept in
 // memory; what leaves the stream while the page is open, joined with no
-// read; the day's line and the reconciliation's footer; the search of hera
+// read; the day's line; the search of hera
 // and the words John typed for it; Recently Answered; Mark unread and
 // `D-n undo`; and, last in this file, the stillness of the rows a screen
 // draws of it. What HistoryView.swift decided, carried: which items are
@@ -137,7 +137,6 @@ import * as L from "../lines";
 import { history } from "../net/endpoints";
 import { Cell } from "../observe";
 import type { PlacedRow } from "../stream/stillness";
-import type { Health } from "../wire/health";
 import type { HistoryResponse } from "../wire/history";
 import { keptForm } from "../wire/item";
 import type { Item } from "../wire/item";
@@ -170,8 +169,6 @@ export interface HistoryView {
   days: HistoryDay[];
   // The day so far, of the held pages; null until they reach before today's start.
   today: string | null;
-  // The day's reconciliation of Discord pages against the app's items; null while the health has none.
-  footer: string | null;
   // Why the pages are not hera's newest: the connection's line while hera
   // cannot be heard, or the line of the last read that failed; null else.
   line: string | null;
@@ -197,7 +194,6 @@ export interface HistoryView {
 //   median of the day's line (`TimingLog.todayAnswerDurationsMs`).
 // - corrected: the session's way of noting that John corrected his answer
 //   to an item, which is what a decision undone is (S5.6).
-// - health: the health as last served, null before any.
 // - offline: whether the sync engine does not hear hera now, which decides
 //   the view's line and no read.
 // - mayRead: whether the page may show text now, and so ask hera for rows
@@ -215,7 +211,6 @@ export interface HistoryDeps {
   flow: Pick<AnswerFlow, "write">;
   timing: { todayAnswerDurationsMs(nowMs: number, timeZone: string): Promise<number[]> };
   corrected: (itemId: string) => Promise<void>;
-  health: () => Health | null;
   offline: () => boolean;
   mayRead: () => boolean;
   offlineLine: () => string;
@@ -234,7 +229,7 @@ export interface HistoryPlace { selected: string | null; offset: number }
 type Failed = Exclude<CallResult<never>, { type: "accepted" | "unsent" | "dropped" }>;
 
 // The view of a model that holds nothing.
-const NOTHING: HistoryView = { days: [], today: null, footer: null, line: null, loading: false, hasMore: false, recent: false, search: null, typed: "",
+const NOTHING: HistoryView = { days: [], today: null, line: null, loading: false, hasMore: false, recent: false, search: null, typed: "",
   unreadable: 0 };
 
 // What a write resolves to for an item that does not offer it: nothing was sent, and there is no line to show.
@@ -604,12 +599,10 @@ export class HistoryModel {
     const search = phaseFor(this.#search, this.#typed);
     const listed = search === null ? held : search.type === "found" ? eachOnce(search.results.items) : [];
     const whole = this.#ended || (this.#reachedMs !== null && this.#reachedMs < dayStartMs(nowMs, zone));
-    const told = this.#deps.health()?.reconciliation ?? null;
     const unheard = !this.#deps.offline() ? null : held.length > 0 || this.#answered ? this.#deps.offlineLine() : this.#onTheirWay > 0 ? null : L.nothingToShowWhileUnreachable;
     return {
       days: historyDays(this.#recent ? recentlyAnswered(listed) : listed, nowMs, zone),
       today: whole ? todayLine(held, this.#durations, nowMs, zone) : null,
-      footer: told === null ? null : L.reconciliation(told.discord_pages, told.app_items, told.missed_menus),
       line: unheard ?? this.#readLine,
       loading: this.#onTheirWay > 0 || (search?.type === "found" && search.results.paging) || this.#again !== null,
       hasMore: search === null ? this.#next !== null : search.type === "found" && search.results.next !== null,

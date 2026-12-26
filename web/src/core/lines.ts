@@ -1715,11 +1715,6 @@ export const nothingAnsweredInThreeDays = "Nothing answered in the last 3 days."
 // (`searchLine` of history/search.ts).
 export const searchFailed = "Search failed.";
 
-// C10.1. The day's reconciliation of Discord pages against the app's items, from the three numbers of C10.1's `reconciliation` that it shows.
-export function reconciliation(discordPages: number, appItems: number, missedMenus: number): string {
-  return "Discord pages today: " + discordPages + " \u00B7 in the app: " + appItems + " \u00B7 menus not read by the scanner: " + missedMenus;
-}
-
 // Health (S5.3, C10.1; the design, section 8)
 
 // Health's sections, each named for the block of C10.1 it shows.
@@ -1771,9 +1766,6 @@ export const notifier = "Notifier";
 
 export const executors = "Executors";
 
-// Lines.swift (its constant `reconciliation`, a name the footer's line has here).
-export const reconciliationHeading = "Reconciliation";
-
 export const roster = "Roster";
 
 // The section of the device's own alarms.
@@ -1807,6 +1799,9 @@ export const hostsReached = "Hosts reached";
 // The scanner's `hosts_failed`.
 export const hostsFailed = "Hosts failed";
 
+// Own (CC-271). The scanner's `missed_menus`.
+export const menusMissed = "Menus missed today";
+
 // The writes' `enabled`.
 export const writesEnabled = "Enabled";
 
@@ -1839,15 +1834,6 @@ export const limit = "Limit";
 
 // The notifier's `mode`.
 export const mode = "Mode";
-
-// The reconciliation's `date`.
-export const date = "Date";
-
-// The reconciliation's `missing`.
-export const missing = "Missing";
-
-// The reconciliation's `app_only`.
-export const appOnly = "Only in the app";
 
 // Own, 5 (the design, 10.2). The label of the notifier's `push`.
 export const webPush = "Web push";

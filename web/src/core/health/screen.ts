@@ -35,14 +35,13 @@ import type { DeviceAlarm } from "../security/alarms";
 import { fleetSourceFailure } from "../side/header";
 import { freshnessSegments, freshnessText } from "../stream/freshness";
 import type { FleetSession } from "../wire/fleet";
-import type { GatewayInfo, Health, HostHealth, NotifierInfo, Reconciliation, RouterCopy, ScannerInfo, UnreadSession, Writes } from "../wire/health";
+import type { GatewayInfo, Health, HostHealth, NotifierInfo, RouterCopy, ScannerInfo, UnreadSession, Writes } from "../wire/health";
 import type { Counts } from "../wire/sync";
 import { parseWireTime } from "../wire/time";
 
 // One line of a section. `key` names the row within its section, for the
-// screen's own use and never shown; `label` is what the value is, null for a
-// row that is a line by itself; `note` is a line under the row, null for none.
-export interface HealthRow { key: string; label: string | null; value: string; note: string | null }
+// screen's own use and never shown; `label` is what the value is; `note` is a line under the row, null for none.
+export interface HealthRow { key: string; label: string; value: string; note: string | null }
 
 // One block of the snapshot. `key` names the section, never shown; `title` is its heading.
 export interface HealthSection { key: string; title: string; rows: HealthRow[] }
@@ -73,7 +72,7 @@ function timeOf(wireTime: string | null, clock: Clock, seconds: boolean = false)
   return moment === null ? null : L.dated(moment, clock.nowMs, clock.timeZone, seconds);
 }
 
-function row(key: string, label: string | null, value: string, note: string | null = null): HealthRow {
+function row(key: string, label: string, value: string, note: string | null = null): HealthRow {
   return { key, label, value, note };
 }
 
@@ -93,7 +92,7 @@ function gatewaySection(gateway: GatewayInfo, proxy: string | null, clock: Clock
   return { key: "gateway", title: L.gateway, rows };
 }
 
-// The scanner's last pass, with its seconds, and the hosts it reached and failed, each list only when it names one.
+// The scanner's last pass, with its seconds, the hosts it reached and failed, each list only when it names one, and the menus it missed today.
 function scannerSection(scanner: ScannerInfo, clock: Clock): HealthSection {
   const rows = [
     row("last_pass", L.lastPass, timeOf(scanner.last_pass_at, clock, true) ?? L.noValue),
@@ -102,6 +101,7 @@ function scannerSection(scanner: ScannerInfo, clock: Clock): HealthSection {
   ];
   if (scanner.hosts_ok.length > 0) rows.push(row("reached", L.hostsReached, L.list(scanner.hosts_ok)));
   if (scanner.hosts_failed.length > 0) rows.push(row("failed", L.hostsFailed, L.list(scanner.hosts_failed)));
+  if (scanner.missed_menus !== null) rows.push(row("missed_menus", L.menusMissed, String(scanner.missed_menus)));
   return { key: "scanner", title: L.scanner, rows };
 }
 
@@ -181,16 +181,6 @@ function executorsSection(executors: { [path: string]: number }): HealthSection 
   return { key: "executors", title: L.executors, rows: byKey(executors).map(([path, calls]) => row("executor:" + path, path, String(calls))) };
 }
 
-// The day's reconciliation of Discord pages against the app's items (S12.10): its line, then what else it counts.
-function reconciliationSection(told: Reconciliation): HealthSection {
-  return { key: "reconciliation", title: L.reconciliationHeading, rows: [
-    row("line", null, L.reconciliation(told.discord_pages, told.app_items, told.missed_menus)),
-    row("date", L.date, told.date),
-    row("missing", L.missing, String(told.missing)),
-    row("app_only", L.appOnly, String(told.app_only)),
-  ] };
-}
-
 // The sections of `health`, in C10.1's order but for the last (the file's
 // head): a block the snapshot lacks
 // leaves its section out, and so does a block that names nothing (no host,
@@ -206,7 +196,6 @@ function sectionsOf(health: Health, clock: Clock, titleOf: (sessionId: string) =
   if (health.router_copy !== null) sections.push(routerSection(health.router_copy, clock));
   if (health.notifier !== null) sections.push(notifierSection(health.notifier, clock));
   if (health.executors !== null) sections.push(executorsSection(health.executors));
-  if (health.reconciliation !== null) sections.push(reconciliationSection(health.reconciliation));
   // Last, whatever the snapshot's own order: this one comes and goes while John reads, and under it stands nothing to press.
   if (health.unread_sessions !== null) sections.push(unreadSection(health.unread_sessions, titleOf, clock));
   return sections.filter((section) => section.rows.length > 0);

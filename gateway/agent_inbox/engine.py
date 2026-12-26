@@ -46,7 +46,7 @@ Registration is slice 1's rows of §4.3, as this module decides them; withdrawal
   it, is settled from its turn's row once R2's bound has passed since its call began, and at once when no call began
   (`executors.discussion.settle_left`), so that none waits for the next start.
 - The gateway's health checks (`health.Health.evaluate`, §8.1, §12.10), when the context has them, run last, over the
-  tick's snapshot, so that the reconciliation finds the items that the tick registered.
+  tick's snapshot, once the tick's items are registered.
 - A declared question (C8.12) is judged once the cards are registered (`declared.Declared`): each record of the
   spool that the sources read is bound to its session and waits for that session's next ask. A menu's card that
   answers it, read from the store, is decorated by it, and no item is made; else it is accepted only when the
@@ -488,8 +488,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
 
     async def _check_health(self, snap: Snapshot) -> None:
         """The gateway's health checks over the tick's snapshot (`health.Health.evaluate`, Task 36), when the context
-        has them (`Context.attach_health`), once registration and withdrawal are written, so that the reconciliation
-        finds the items that the tick registered. A failure, which the checks keep to one check where they can, is
+        has them (`Context.attach_health`), once registration and withdrawal are written. A failure, which the checks keep to one check where they can, is
         logged, and the tick ends as it would."""
         if self.ctx.health_checks is None:
             return

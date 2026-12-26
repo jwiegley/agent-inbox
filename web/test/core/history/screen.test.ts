@@ -58,7 +58,7 @@ const FOUR = (): Item[] => [sample("answered"), sample("history-decision"), samp
 
 // A view of `items` as the model composes it at T0, with `more` in place of what it would say.
 function viewOf(items: Item[], more: Partial<HistoryView> = {}): HistoryView {
-  return { days: historyDays(items, T0, LA), today: null, footer: null, line: null, loading: false, hasMore: false, recent: false, search: null, typed: "", unreadable: 0, ...more };
+  return { days: historyDays(items, T0, LA), today: null, line: null, loading: false, hasMore: false, recent: false, search: null, typed: "", unreadable: 0, ...more };
 }
 
 // A search's results as the model holds them, with `more` in place of what they would say.
@@ -228,20 +228,13 @@ describe("the History's screen as one value: the plan's own cases", () => {
     expect(screen.days.map((day) => day.startMs)).toEqual([Date.UTC(2026, 10, 7, 8), Date.UTC(2026, 10, 6, 8)]);
     expect(screen.ids).toEqual([ANSWERED, DECISION, READ, NOISE]);
     expect([screen.searching, screen.typed, screen.recent, screen.more, screen.loading]).toEqual([false, "", false, false, false]);
-    expect([screen.today, screen.line, screen.footer, screen.progress, screen.searchLine, screen.unreadable, screen.nothing, screen.pageLine]).toEqual([null, null, null, null, null, null, null, null]);
+    expect([screen.today, screen.line, screen.progress, screen.searchLine, screen.unreadable, screen.nothing, screen.pageLine]).toEqual([null, null, null, null, null, null, null]);
   });
 
-  it("theDaysLineTheModelsLineAndTheFooterAreTheViewsAsTheyStand", () => {
+  it("theDaysLineAndTheModelsLineAreTheViewsAsTheyStand", () => {
     const today = "Today: 3 handled \u00B7 2 answered (median 9.0 s) \u00B7 0 elsewhere \u00B7 1 read";
-    const footer = "Discord pages today: 142 \u00B7 in the app: 142 \u00B7 menus not read by the scanner: 1";
-    const screen = historyScreen(viewOf(FOUR(), { today, footer, line: "Offline \u00B7 last synced 14:20", hasMore: true, loading: true, recent: true }), T0, LA);
-    expect([screen.today, screen.footer, screen.line, screen.more, screen.loading, screen.recent]).toEqual([today, footer, "Offline \u00B7 last synced 14:20", true, true, true]);
-    // John's word of 2026-12-02 (things jump around when an update comes): the footer stands under the rows. While the first read is out, no row
-    // held yet and the day's line not known, it is not drawn, where the rows would come and move it down; with a row held, with no read out, and
-    // through a later read of a day that has no row, it stands.
-    expect([historyScreen(viewOf([], { footer, loading: true }), T0, LA).footer, historyScreen(viewOf([], { footer, loading: false }), T0, LA).footer,
-      historyScreen(viewOf(FOUR(), { footer, loading: true }), T0, LA).footer, historyScreen(viewOf([], { footer, today, loading: true }), T0, LA).footer])
-      .toEqual([null, footer, footer, footer]);
+    const screen = historyScreen(viewOf(FOUR(), { today, line: "Offline \u00B7 last synced 14:20", hasMore: true, loading: true, recent: true }), T0, LA);
+    expect([screen.today, screen.line, screen.more, screen.loading, screen.recent]).toEqual([today, "Offline \u00B7 last synced 14:20", true, true, true]);
   });
 
   // W7's Task 26 (W5's parked `the History stands empty after ten idle
@@ -260,8 +253,8 @@ describe("the History's screen as one value: the plan's own cases", () => {
     expect([historyScreen(viewOf([]), T0, LA, false).line, historyScreen(viewOf([]), T0, LA).line, historyScreen(viewOf([], { line: offline }), T0, LA, false).line])
       .toEqual([null, null, offline]);
     // Nothing else of the screen turns on it.
-    const { line: _idle, ...idle } = historyScreen(viewOf([], { footer: "Discord pages today: 14 \u00B7 app items: 14 \u00B7 missed menus: 0" }), T0, LA, true);
-    const { line: _shown, ...shown } = historyScreen(viewOf([], { footer: "Discord pages today: 14 \u00B7 app items: 14 \u00B7 missed menus: 0" }), T0, LA, false);
+    const { line: _idle, ...idle } = historyScreen(viewOf([]), T0, LA, true);
+    const { line: _shown, ...shown } = historyScreen(viewOf([]), T0, LA, false);
     expect([idle, _idle, _shown]).toEqual([shown, hidden, null]);
   });
 

@@ -725,7 +725,6 @@ export class InboxSession {
       // A decision undone is a correction of John's answer to its item, as Chat opened on it is (S5.6).
       corrected: (itemId) => this.#correct(itemId),
       // The last one heard, or the cache's at the start.
-      health: () => this.#health,
       // Offline is every state of the engine but `live`: what the History's line says, and no condition of its reads.
       offline: () => this.#state !== "live",
       // While the page may show text: not hidden, so that nothing is read onto a page that is put away.
@@ -818,8 +817,7 @@ export class InboxSession {
   // stream with a reason joins it, and any other leaves it (`departed`); a
   // resync's change, whose missed events were handed to nobody, has it read
   // hera's first page again (`resynced`). A
-  // change that carries a health has it compose its lines anew, the
-  // reconciliation's footer among them, and make the read a showing owed
+  // change that carries a health has it compose its lines anew, and make the read a showing owed
   // (`refresh`). Nothing of either is awaited.
   //
   // The chats are told in a `finally` of every step that follows the taking

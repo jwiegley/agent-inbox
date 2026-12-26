@@ -602,7 +602,7 @@ def test_pipe_checks_are_c0_5s_seventeen():
     listed = next(line for line in text.split("\n") if line.startswith("- **The gateway's notice checks**"))
     assert tuple(re.findall(r"`([a-z<>-]+)`", listed.split("):", 1)[1].split(". The episode")[0])) == PIPE_CHECKS
     assert (PIPE_CHECKS[-7:] == ("ha-down", "ha-limit", "ha-refused", "ha-unsent", "push-down", "pi-unread-<host>",
-                                 "not-delivered") and len(PIPE_CHECKS) == 16)  # J90: `not-delivered`
+                                 "not-delivered") and len(PIPE_CHECKS) == 15)  # J90: `not-delivered`
 
 
 def test_ha_unsent_counts_one_notification_in_the_singular():

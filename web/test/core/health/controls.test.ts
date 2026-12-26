@@ -286,6 +286,6 @@ describe("what the screen asks of core beside its rows (9.3; section 8)", () => 
     // An empty list, no list, and the sample's whole screen: no section names a session, and the screen is no view of the fleet.
     expect([shown([]), shown(null)]).toEqual([[], []]);
     const whole = healthScreen({ state: "live", connection: CONNECTION, health: HEALTH, counts: null, alarms: [], acknowledged: [], updateReady: false, nowMs: T0, timeZone: LA });
-    expect([whole.sections.length, whole.sections.some(namesSessions)]).toEqual([9, false]);
+    expect([whole.sections.length, whole.sections.some(namesSessions)]).toEqual([8, false]);
   });
 });

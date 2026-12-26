@@ -4,15 +4,13 @@ written.
 The scanner writes the file whole: it writes the text to a temporary file beside it and renames that over it
 (`write_state`, since KP4), so a read finds the file of the pass before or the new one, and never half of either. A
 read that does not parse still leaves the last good view standing, and the file's stamp is recorded only for a read
-that parsed, so the next poll reads the file again. Five parts of it are kept:
+that parsed, so the next poll reads the file again. Four parts of it are kept:
 
 - the pass result, `last_full_monitor_pass`, whose pages are the items `deliver_attention` builds from it, so a page
   that Discord failed to take is here as well as one it took, each keyed as the scanner keys it, the pages of its
   `held_keys`, the keys the scanner withheld, among them;
 - the pass's `recovery_holds`, every hold the scanner carries, paged or not, each as the key of the page it is the
   hold of (`PassResult.holds`), by which a held page stands while its hold does (C8.10);
-- `attention_delivery`, the receipts of the pages Discord confirmed, each kept to the five fields reconciliation reads
-  and its text never kept;
 - `progress_watch`, when each session's pane last changed;
 - `session_limit_continue_jobs`, when the scanner means to continue each session that met its usage limit (C3.8's
   Limited): of a job only its `where` and its `scheduled_for`.
@@ -74,20 +72,9 @@ class PassResult:
 
 
 @dataclass(frozen=True)
-class Receipt:
-    key: str  # the page's dedupe key
-    kind: str
-    where: str
-    question_id: str | None
-    discussion_id: str | None
-    sent_at: float  # Unix seconds, when Discord confirmed the page
-
-
-@dataclass(frozen=True)
 class StateView:
     mtime_ns: int  # of the file this was read from
     pass_result: PassResult | None  # None for a file that holds no pass yet
-    receipts: dict[str, Receipt]  # by dedupe key
     progress: dict[str, float]  # each `where` to its `last_change_epoch`
     # each `where` of `session_limit_continue_jobs` to its jobs' `scheduled_for` times, ascending, past ones included
     limit_jobs: dict[str, tuple[float, ...]] = field(default_factory=dict)
@@ -276,24 +263,6 @@ def parse_pass(raw: dict, tz: str) -> PassResult:
     return _pass(raw, ZoneInfo(tz))
 
 
-def _receipt(entry: object, zone: ZoneInfo, key: str) -> Receipt | None:
-    """A receipt, kept to its five fields; None for an entry that lacks one of them or has it in another shape, such as a
-    receipt written by hand, which has no `sent_at` (the live file holds one): the scanner's history is no place to fail
-    a whole read."""
-    if not isinstance(entry, dict):
-        return None
-    kind, where = entry.get("kind"), entry.get("where")
-    question_id, discussion_id = entry.get("question_id"), entry.get("discussion_id")
-    try:
-        sent_at = _epoch(entry.get("sent_at"), zone)
-    except ValueError:
-        return None
-    if not (isinstance(kind, str) and isinstance(where, str)
-            and all(page_id is None or isinstance(page_id, str) for page_id in (question_id, discussion_id))):
-        return None
-    return Receipt(key, kind, where, question_id or None, discussion_id or None, sent_at)
-
-
 def _section(raw: dict, name: str) -> dict:
     value = raw.get(name)
     if value is None:
@@ -330,20 +299,18 @@ def _limit_jobs(jobs: dict) -> dict[str, tuple[float, ...]]:
 
 
 def parse_view(raw: object, mtime_ns: int, tz: str) -> StateView:
-    """The view of a parsed state.json: its pass (None where the file holds none yet), its receipts, its progress and
+    """The view of a parsed state.json: its pass (None where the file holds none yet), its progress and
     its limit jobs. A pass that is present and cannot be read, or a section that is no object, is a ValueError; a
-    receipt, a progress entry or a limit job that cannot be read is left out, and the others are kept: a progress
+    progress entry or a limit job that cannot be read is left out, and the others are kept: a progress
     entry's `last_change_epoch` and a limit job's `scheduled_for` are kept only as times that C0.3 can carry."""
     if not isinstance(raw, dict):
         raise ValueError("state.json is a JSON object")
     zone = ZoneInfo(tz)
-    receipts = {key: receipt for key, entry in _section(raw, "attention_delivery").items()
-                if (receipt := _receipt(entry, zone, key)) is not None}
     progress = {where: seconds for where, entry in _section(raw, "progress_watch").items()
                 if isinstance(entry, dict) and (seconds := _seconds(entry.get("last_change_epoch"))) is not None}
     pass_result = _pass(raw["last_full_monitor_pass"], zone) if "last_full_monitor_pass" in raw else None
     limit_jobs = _limit_jobs(_section(raw, "session_limit_continue_jobs"))
-    return StateView(mtime_ns, pass_result, receipts, progress, limit_jobs)
+    return StateView(mtime_ns, pass_result, progress, limit_jobs)
 
 
 class StateReader:

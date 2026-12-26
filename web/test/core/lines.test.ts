@@ -259,7 +259,6 @@ const constants: [string, string][] = [
   ["routerCopy", "Router copy"],
   ["notifier", "Notifier"],
   ["executors", "Executors"],
-  ["reconciliationHeading", "Reconciliation"],
   ["roster", "Roster"],
   ["alarms", "Alarms"],
   ["environment", "Environment"],
@@ -270,6 +269,7 @@ const constants: [string, string][] = [
   ["silentFor", "Silent for"],
   ["hostsReached", "Hosts reached"],
   ["hostsFailed", "Hosts failed"],
+  ["menusMissed", "Menus missed today"],
   ["writesEnabled", "Enabled"],
   ["killSwitch", "Kill switch"],
   ["breaker", "Breaker"],
@@ -281,9 +281,6 @@ const constants: [string, string][] = [
   ["sentToday", "Sent today"],
   ["limit", "Limit"],
   ["mode", "Mode"],
-  ["date", "Date"],
-  ["missing", "Missing"],
-  ["appOnly", "Only in the app"],
   ["on", "On"],
   ["off", "Off"],
   ["tripped", "tripped"],
@@ -730,7 +727,6 @@ describe("the lines this client composes", () => {
   it("theHistorysAndTheReviewsLines", () => {
     expect([L.confirmUndoDecision("D-3"), L.undoDecision("D-3"), L.markedUnread("mail-dev"), L.decisionUndo("D-3", "nix-steward")])
       .toEqual(["Confirm: undo decision D-3.", "Undo D-3", "Marked unread \u00B7 mail-dev \u00B7 Undo", "D-3 undo \u00B7 nix-steward \u00B7 Undo"]);
-    expect(L.reconciliation(142, 142, 1)).toBe("Discord pages today: 142 \u00B7 in the app: 142 \u00B7 menus not read by the scanner: 1");
     expect(L.approveCommit("2f9b1d6")).toBe("Approve 2f9b1d6?");
     expect(L.reviewAltered).toBe("Masked or invisible content in the diff: approve it at hera's terminal.");
   });

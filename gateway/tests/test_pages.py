@@ -521,7 +521,7 @@ def test_every_form_can_be_stored_with_its_digest_whole_or_withheld(store):
 
 # The gateway's own notices.
 
-HEALTH = ("scanner-silent", "host-clio", "router-drift", "reconcile",
+HEALTH = ("scanner-silent", "host-clio", "router-drift",
           "answer-unsigned", "not-applied", "breaker", "roster-unseen", "ha-down", "ha-limit", "ha-refused",
           "ha-unsent")
 

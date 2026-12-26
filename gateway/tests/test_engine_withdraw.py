@@ -21,7 +21,7 @@ TRANSCRIPT = json.loads((FIX / "transcript_menu.json").read_text())
 def snap(rows, raw=RAW, hosts=None, changed=True, now=T0):
     return FakeSources(now=now, router_rows=None if rows is None else [RouterRow(**r) for r in rows], sessions=SESSIONS,
                        hosts=hosts or {"hera": HostState(True, 0.0, now)}, question=TRANSCRIPT,
-                       state=StateView(2, parse_pass(raw, "America/Los_Angeles"), {}, {}), state_changed=changed)
+                       state=StateView(2, parse_pass(raw, "America/Los_Angeles"), {}), state_changed=changed)
 
 def settle(tmp_path, *later):
     ctx = make_ctx(tmp_path)
@@ -940,7 +940,7 @@ def test_a_pages_kind_is_the_scanners_as_the_item_keeps_it_never_its_text(tmp_pa
     (error,) = [item for item in open_items(ctx.db) if item["native"]["kind"] == "error"]
     assert error["ask"] == "No meaningful pane progress for the policy threshold."
     engine.sources = snap([], raw=failing, changed=False, now=T0 + 150)
-    engine.sources.state = StateView(2, parse_pass(failing, TZ), {}, {"local/ares-pipeline": T0 + 100})
+    engine.sources.state = StateView(2, parse_pass(failing, TZ), {"local/ares-pipeline": T0 + 100})
     run(engine.tick())
     assert get_item(ctx.db, error["id"])["state"] == "open"
     engine.sources = snap([], raw={**RAW, "timestamp": "2026-11-07T14:22:00", "completed_at": "2026-11-07T14:22:30",
@@ -1235,7 +1235,7 @@ def prose_snap(questions, timestamp, now, errors=()):
            "session_ids": {"local/dev-prose": PROSE_SESSION}}
     return FakeSources(now=now, router_rows=[], stewards={}, sessions={PROSE_SESSION: DEV_PROSE},
                        hosts={"hera": HostState(True, 0.0, now)},
-                       state=StateView(int(now), parse_pass(raw, TZ), {}, {}), state_changed=True)
+                       state=StateView(int(now), parse_pass(raw, TZ), {}), state_changed=True)
 
 def prose_chat_then(tmp_path, later, send=None, monkeypatch=None):
     """A prose question's chat registered from a pass at T0, then a tick of `later`; with `send`, a send of the

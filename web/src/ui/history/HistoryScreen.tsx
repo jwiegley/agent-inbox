@@ -1,7 +1,7 @@
 // The History's screen (S5.4; the design, section 8): every item that left
 // the stream, newest first and grouped by day, each with hera's reason; the
-// search of hera; Recently Answered; the day's line; and the
-// reconciliation's footer. It stands in the list's pane, under the root's
+// search of hera; Recently Answered; and the day's
+// line. It stands in the list's pane, under the root's
 // heading, which is the frame's. What is drawn is core's, as one value
 // (core/history/screen.ts) of the model's view (core/history/model.ts); this
 // file keeps what only a screen has, and tells the model what the screen
@@ -113,8 +113,8 @@ export interface HistoryListProps {
 // move; the day's line; the status, in the page from the start, with the
 // model's line and what a search says before its rows; each day as a section
 // under its heading, a date that stands alone and so the look's time; why a
-// later page of a search did not come; the control for the page after; and
-// the footer. Its root hears a pointer over the rows and a focus that comes
+// later page of a search did not come; and the control for the page
+// after. Its root hears a pointer over the rows and a focus that comes
 // into the list. A function of its props, which calls no hook.
 //
 // The search's field: The browser is told to keep, complete and check nothing of
@@ -161,7 +161,6 @@ export function HistoryList({ screen, selected, timeZone, waits, root, more, que
           <Button testid="history-more" busy={screen.loading} onClick={onMore}>{L.more}</Button>
         </div>
       )}
-      {screen.footer !== null && <p class="history-line row-mark" data-testid="history-footer">{screen.footer}</p>}
       {question}
     </div>
   );
@@ -218,8 +217,7 @@ export function HistoryScreen({ session, layout, hidden, now, timeZone, push: pu
   //
   // The model is told as the screen's first drawing is committed, before the
   // browser paints it: the read it then begins says at once that pages are
-  // on their way, and the first painted list is drawn knowing so, with no
-  // footer where the rows will come to stand (core's historyScreen; John's
+  // on their way, and the first painted list is drawn knowing so (John's
   // word of 2026-12-02: things jump around when an update comes).
   useLayoutEffect(() => {
     void history.show();

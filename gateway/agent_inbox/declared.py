@@ -61,8 +61,8 @@ and at every later write of the card while that row is its current one.
 (`_standing_asks`), or a declaration stands on its chat, the scanner's own sight of the same question makes nothing
 more:
 - a prose question's page of the session that is the declared question's own, by its letters and its window, is
-  taken by the `ask:` item, which keeps its key, its location and the kind `question`, for the daily
-  reconciliation, or by the declared chat, where it is the page of the declared message, for rule 3; it adds no
+  taken by the `ask:` item, which keeps its key, its location and the kind `question`,
+  or by the declared chat, where it is the page of the declared message, for rule 3; it adds no
   message and makes no `page:` item (`Declared._takes_page`). A page of another question is any prose
   question's, and an `ask:` item whose declaration has ended takes none; but a pass begun before a declared
   question ended saw it while it stood, and its page of that question makes nothing either, whenever the pass is
@@ -1084,8 +1084,7 @@ class Declared:
 
         An `ask:` item of the session whose declaration stands, open or marked read (`_standing_asks`), the one
         last written first: the response is the item's context, said at its `since`. The item takes the page's
-        key, its location and the kind `question` in `native`, as a steward's question keeps its page's, by which
-        the daily reconciliation matches the page to it (`health._held_pages`); rule 3 never reads them of an
+        key, its location and the kind `question` in `native`, as a steward's question keeps its page's; rule 3 never reads them of an
         `ask:` item, which leaves by C8.12's evidence alone. An item marked read takes its page still, so that
         Mark read holds as for any poll: the question that John put away comes back as no chat row at the
         scanner's next pass, and as one row at its return. An item whose declaration has ended takes none.

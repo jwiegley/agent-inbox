@@ -495,7 +495,7 @@ def test_the_phones_cards_are_kept_through_push_alone_however_long_and_through_a
 
 def test_a_card_closed_by_its_own_tap_before_the_revocation_is_not_withdrawn_at_the_pairing_made_again(tmp_path):
     ctx, posts, the_phone = named(tmp_path, push=True)
-    notice = Notices(ctx).once("reconcile", ctx.clock.now(), n=2)       # a card with Mark read
+    notice = Notices(ctx).once("host-clio", ctx.clock.now(), host="clio", n=2)       # a card with Mark read
     waits = poll(ctx)
     ha_due(ctx)
     read = next(button["id"] for post in posts if post["tag"] == notice["tag"]

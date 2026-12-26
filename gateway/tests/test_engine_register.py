@@ -45,7 +45,7 @@ LISTED_HOSTS = {"hera": HostState(True, 0.0, T0), "andoria-08": HostState(True, 
 
 def sources(rows, state_changed=False):
     return FakeSources(now=T0, router_rows=[RouterRow(**r) for r in rows], sessions=SESSIONS,
-                       state=StateView(1, PASS, {}, {}), state_changed=state_changed, question=TRANSCRIPT)
+                       state=StateView(1, PASS, {}), state_changed=state_changed, question=TRANSCRIPT)
 
 def test_pending_card_registers_once(tmp_path):
     ctx = make_ctx(tmp_path)
@@ -151,7 +151,7 @@ HELD = {"outcome": "held", "reason": "Transcript changed while reading current c
 
 def view(mtime_ns, **changes):
     """A view of state.json holding the fixture's pass, with `changes` made to it."""
-    return StateView(mtime_ns, parse_pass({**RAW, **changes}, "America/Los_Angeles"), {}, {})
+    return StateView(mtime_ns, parse_pass({**RAW, **changes}, "America/Los_Angeles"), {})
 
 def without_steward_page():
     return {"questions": [q for q in RAW["questions"] if q["where"] != "local/conductor-nix-steward"]}
@@ -1148,7 +1148,7 @@ def test_an_error_under_a_positron_sessions_location_is_withheld_as_the_session_
     def tick(name, listed):
         ctx = make_ctx(tmp_path / name)
         run(Engine(ctx, FakeSources(now=T0, router_rows=[], sessions=listed, stewards={},
-                                    state=StateView(1, parse_pass(raw, "America/Los_Angeles"), {}, {}),
+                                    state=StateView(1, parse_pass(raw, "America/Los_Angeles"), {}),
                                     state_changed=True)).tick())
         return ctx, {where: get_item(ctx.db, pages[where].item_id) for where in wheres}
 
@@ -1706,7 +1706,7 @@ class ProseFleet:
                "session_ids": {"local/dev-prose": PROSE_SESSION, "andoria-08/glm-5.2": "98b49bcc-1792520694"}}
         return FakeSources(now=self.now, router_rows=[], stewards={}, sessions=self.sessions,
                            hosts={"hera": HostState(True, 0.0, self.now)},
-                           state=StateView(self.minute, parse_pass(raw, PROSE_TZ), {}, {}), state_changed=True)
+                           state=StateView(self.minute, parse_pass(raw, PROSE_TZ), {}), state_changed=True)
 
     def tick(self, questions, *, new_pass=True):
         """A tick a minute after the last, over a new pass, or, not `new_pass`, over the pass the last tick read."""
@@ -2024,7 +2024,7 @@ def test_a_listed_sessions_notice_offers_its_chat(tmp_path):
               "session_ids": {"local/dev-prose": PROSE_SESSION}}
     fleet.minute += 1
     fleet.engine.sources = FakeSources(now=fleet.now, router_rows=[], stewards={}, sessions=fleet.sessions,
-                                       state=StateView(fleet.minute, parse_pass(failed, PROSE_TZ), {}, {}),
+                                       state=StateView(fleet.minute, parse_pass(failed, PROSE_TZ), {}),
                                        state_changed=True)
     run(fleet.engine.tick())
     (item_id,) = open_ids(fleet.ctx)
@@ -2128,7 +2128,7 @@ NO_WAITS = {"count": 0, "median_s": None, "p90_s": None, "waiting": 0}
 
 
 def prose_waits(fleet):
-    return measurements(fleet.ctx.db, PROSE_TZ, fleet.now + 1, 14)["prose_waits"]
+    return measurements(fleet.ctx.db, fleet.now + 1, 14)["prose_waits"]
 
 
 def test_a_folded_prose_question_is_counted_while_it_waits_and_once_it_was_answered_in_the_pane(tmp_path):

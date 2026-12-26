@@ -29,8 +29,6 @@ import { DraftStore } from "../../../src/core/store/drafts";
 import { Outbox } from "../../../src/core/store/outbox";
 import { TimingLog } from "../../../src/core/store/timing";
 import { LIST_SETTLE_MS, REST_MS } from "../../../src/core/stream/stillness";
-import { decodeHealth } from "../../../src/core/wire/health";
-import type { Health } from "../../../src/core/wire/health";
 import { decodeItem } from "../../../src/core/wire/item";
 import type { Item } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
@@ -96,19 +94,19 @@ interface Bench {
   flow: AnswerFlow;
   timing: TimingLog;
   model: HistoryModel;
-  // What the model reads at each call: whether hera is heard, the health, and whether the page may show text; and
+  // What the model reads at each call: whether hera is heard, and whether the page may show text; and
   // `unsent`, while which every call of the model's ends as one that was never sent, with nothing asked of hera.
-  knobs: { offline: boolean; health: Health | null; mayRead: boolean; unsent: boolean };
+  knobs: { offline: boolean; mayRead: boolean; unsent: boolean };
   // What the model handed to `onFault`.
   faults: unknown[];
 }
 
 // A bench of its own: a real client for the device 7c1e2b9a40d3, a flow with
 // a hold of 3 s, a time log on the same database, the clock at T0 in Los
-// Angeles, hera heard and no health. The model's sleep is the clock's.
+// Angeles, hera heard. The model's sleep is the clock's.
 async function bench(): Promise<Bench> {
   const f = new ScriptedFetch(), clock = new TestClock(T0), db = await openDb(new IDBFactory());
-  const knobs: Bench["knobs"] = { offline: false, health: null, mayRead: true, unsent: false }, faults: unknown[] = [];
+  const knobs: Bench["knobs"] = { offline: false, mayRead: true, unsent: false }, faults: unknown[] = [];
   const identity = { deviceId: DEVICE, privateKey: await scalarOneKey(), point: GENERATOR_B64URL };
   const client = new GatewayClient({ fetch: f.fetch, origin: ORIGIN, identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout,
     clearTimeout: clock.clearTimeout });
@@ -117,7 +115,7 @@ async function bench(): Promise<Bench> {
   await flow.start();
   const timing = new TimingLog(db, clock.now);
   const model = new HistoryModel({ call: (endpoint, signal) => (knobs.unsent ? Promise.resolve({ type: "unsent" }) : flow.call(endpoint, signal)), flow, timing, corrected: async (itemId) => { await timing.corrected(itemId); },
-    health: () => knobs.health, offline: () => knobs.offline, mayRead: () => knobs.mayRead, offlineLine: () => OFFLINE_LINE, now: clock.now, sleep: clock.sleep,
+    offline: () => knobs.offline, mayRead: () => knobs.mayRead, offlineLine: () => OFFLINE_LINE, now: clock.now, sleep: clock.sleep,
     timeZone: LA,
     onFault: (error) => { faults.push(error); } });
   return { f, clock, db, flow, timing, model, knobs, faults };
@@ -724,7 +722,7 @@ describe("the history's model, this client's own cases", () => {
     expect(fetched.asker.title, "the snapshot handed in is left as it was").toBe("mail-dev");
   });
 
-  // The day's line and the footer
+  // The day's line
 
   it("the day's line has the median of what today's answers took, read from the device's log", async () => {
     const b = await shown(), poll = sample("answered");
@@ -741,18 +739,6 @@ describe("the history's model, this client's own cases", () => {
     await b.clock.advance(DAY_MS);
     b.model.refresh();
     expect([days(b), view(b).today]).toEqual([[["Yesterday", [ANSWERED, DECISION, READ]]], "Today: 0 handled \u00B7 0 answered \u00B7 0 elsewhere \u00B7 0 read"]);
-  });
-
-  it("the footer is the day's reconciliation of the health, and none without one", async () => {
-    const b = await shown();
-    expect(view(b).footer).toBeNull();
-    b.knobs.health = decodeHealth(parseJson(JSON.stringify((parseJson(fixture("stream-basic")) as { health: unknown }).health)));
-    const told = b.knobs.health.reconciliation!;
-    b.model.refresh();
-    expect(view(b).footer).toBe("Discord pages today: " + told.discord_pages + " \u00B7 in the app: " + told.app_items + " \u00B7 menus not read by the scanner: " + told.missed_menus);
-    b.knobs.health = { ...b.knobs.health, reconciliation: null };
-    b.model.refresh();
-    expect(view(b).footer).toBeNull();
   });
 
   // The search

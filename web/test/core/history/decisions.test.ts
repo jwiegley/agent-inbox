@@ -40,7 +40,7 @@ function answered(id: string, change: (one: Item, answer: Answer) => void = () =
 
 // A view of `items` as the model composes it at T0, with `more` in place of what it would say.
 function viewOf(items: Item[], more: Partial<HistoryView> = {}): HistoryView {
-  return { days: historyDays(items, T0, LA), today: null, footer: null, line: null, loading: false, hasMore: false, recent: false, search: null, typed: "", unreadable: 0, ...more };
+  return { days: historyDays(items, T0, LA), today: null, line: null, loading: false, hasMore: false, recent: false, search: null, typed: "", unreadable: 0, ...more };
 }
 
 // The log's lines of `items`, the days run together.

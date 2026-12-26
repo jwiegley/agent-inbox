@@ -43,7 +43,7 @@
 
 ## 3. What stays exactly as it is
 
-- **The gateway's pipeline**: readers, sanitizer, shaper and risk rules, the item store and event log, the withdrawal engine, the executors and the persisted hold, receipts, the audit chain, health and reconciliation, the kill switch, the write breaker's trips, the router copy with its review and approval (recon section 6, "Must stay").
+- **The gateway's pipeline**: readers, sanitizer, shaper and risk rules, the item store and event log, the withdrawal engine, the executors and the persisted hold, receipts, the audit chain, health, the kill switch, the write breaker's trips, the router copy with its review and approval (recon section 6, "Must stay").
 - **The director's part and the stewards'**: R1, R2, R6, R8, S1 to S5, the launcher and the approved copy. Nothing here touches the conductor repository.
 - **The signature scheme and its verification**: `gw/sigs.py` whole; the order of checks in `gw/api/app.py:369-395`. WebCrypto produces what `verify_raw` takes: ECDSA P-256 over SHA-256 as raw `r||s` (`gw/sigs.py:104-116`; recon section 2).
 - **The API's calls**: every signed call that is not native-only (recon section 3's table less `GET /v1/builds`, `POST /v1/builds/approve`, `POST /v1/refresh` and the three roster calls), with their bodies, refusals and paced reads.
@@ -418,7 +418,7 @@ Every screen and state of the native app. "Wide" is a window of 1,100 CSS pixels
 | Undo strip | the write, Undo for the hold, then the outcome for 2 s | `DELETE /holds/{id}`; the outcome from `hold` and `item` events | top of the next item | top of the detail | Z |
 | Chat | messages, folding, the live line, dividers, delivery lines, Send again, the pinned answer bar, Yes and No chips, composer, Done for now, the command and control confirmations | `GET /chats/{id}/messages`; `POST /chats`, `/chats/{id}/messages`, `/resend`, `/done` | pushed | detail column | Cmd-Return; Cmd-Shift-Return sends and goes on; E; S (J272); Esc leaves the composer |
 | Pane | the session's pane, read-only, every 2 s; Copy gives the attach command | `GET /sessions/{id}/pane` | pushed | detail, or the inspector | P; Esc |
-| History | days, reasons, search, Mark unread, Undo of a steward decision, the day's line, the reconciliation footer, the Recently Answered filter | `GET /history`; `POST /items/{id}/read`; `POST /decisions/{s}/{d}/undo` | its own root | list column | `/`; Return |
+| History | days, reasons, search, Mark unread, Undo of a steward decision, the day's line, the Recently Answered filter | `GET /history`; `POST /items/{id}/read`; `POST /decisions/{s}/{d}/undo` | its own root | list column | `/`; Return |
 | Fleet | header line; Needs you; stewards and conductors; topics; sessions by host; staleness | `GET /fleet`, again every 30 s and on a `fleet` frame; `GET /sessions?ids=` for rows on screen | its own root | list column, with a table that sorts | J, K, O, C, P |
 | Session detail; steward detail; topic | the word and reason; open items as panels; last response; pane; composer. A steward's STATUS, questions, decisions, Digest, DIGEST.md on demand | `GET /sessions/{id}`, `GET /stewards/{name}`; `POST /stewards/{name}/digest`; `POST /chats` | pushed | detail column | C, P; Esc |
 | Inspector | the selected item's session: status, last response, pane | as session detail | not shown | a fourth pane, toggled | I |

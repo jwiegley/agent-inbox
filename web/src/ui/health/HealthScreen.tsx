@@ -119,7 +119,7 @@ export function HealthView({ screen, waits, reload, device, onAct, onReview }: H
           <h2 class="label" data-testid="health-section-title">{section.title}</h2>
           {section.rows.map((row) => (
             <div class="health-row" key={row.key} data-testid="health-row" data-row={row.key}>
-              {row.label !== null && <span class={namesSessions(section) ? "field-label health-name" : "field-label"} data-testid="health-label">{row.label}</span>}
+              <span class={namesSessions(section) ? "field-label health-name" : "field-label"} data-testid="health-label">{row.label}</span>
               <span class={isCommit(row) ? "health-value mono" : "health-value"} data-testid="health-value">{row.value}</span>
               {row.note !== null && <p class="quote health-note" data-tone="attention" data-testid="health-note">{row.note}</p>}
             </div>

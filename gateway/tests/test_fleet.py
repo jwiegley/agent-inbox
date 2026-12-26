@@ -136,7 +136,7 @@ def test_a_move_wakes_the_bus_and_a_build_that_moves_nothing_does_not(tmp_path):
 def test_time_alone_moves_it_only_at_a_stale_steward_and_a_limits_reset(tmp_path):
     ex = example_fleet(tmp_path); ctx = ex.ctx
     relist(ex, POSITRON, status="waiting", substate="usage-limit")
-    feed(ctx, StateView(0, None, {}, {}, {"local/positron-eval-harness": (parse_ts("2026-11-13T00:00:00.000Z"),)}))
+    feed(ctx, StateView(0, None, {}, {"local/positron-eval-harness": (parse_ts("2026-11-13T00:00:00.000Z"),)}))
     def at(stamp):
         ctx.clock.t = parse_ts(stamp); body = body_of(ctx)
         return (body["fleet_rev"], next(r for r in body["sessions"] if r["id"] == POSITRON)["reason"]["text"],
@@ -267,7 +267,7 @@ def test_open_items_are_the_open_ones_oldest_first_and_a_notice_never_asks(tmp_p
     ex = example_fleet(tmp_path); ctx = ex.ctx
     session_item(ctx, "page:" + "a" * 32, "notice", "page", POSITRON, "2026-11-12T22:10:00.000Z", stream="rest",
                  native_kind="error")
-    feed(ctx, StateView(0, stall_pass(ctx.clock.now()), {}, {}, {}))            # the scanner's pass lists its stall (J92: no item)
+    feed(ctx, StateView(0, stall_pass(ctx.clock.now()), {}, {}))            # the scanner's pass lists its stall (J92: no item)
     session_item(ctx, "qna:bbbbbbbbbbbb", "poll", "menu", ARES, "2026-11-12T22:01:00.000Z", state="sending")
     session_item(ctx, "qna:cccccccccccc", "poll", "menu", ARES, "2026-11-12T22:00:00.000Z", state="answered")
     rows = {row["id"]: row for row in body_of(ctx)["sessions"]}
@@ -277,7 +277,7 @@ def test_open_items_are_the_open_ones_oldest_first_and_a_notice_never_asks(tmp_p
         "stale", "no pane progress for 30 min", ["page:" + "a" * 32])
     assert rows[ARES]["chat_id"] is None and rows[DIRECTOR]["chat_id"] == "chat:" + DIRECTOR
     session_item(ctx, "qna:aaaaaaaaaaaa", "poll", "menu", ARES, "2026-11-12T22:01:00.000Z", stream="rest")
-    feed(ctx, StateView(0, stall_pass(ctx.clock.now()), {},
+    feed(ctx, StateView(0, stall_pass(ctx.clock.now()),
                         {"local/positron-eval-harness": parse_ts("2026-11-12T21:50:00.000Z")}, {}))
     rows = {row["id"]: row for row in body_of(ctx)["sessions"]}
     assert rows[ARES]["open_items"] == ["qna:aaaaaaaaaaaa", "qna:bbbbbbbbbbbb", "qna:2b3b5c56de32"]   # a tie goes by the id
@@ -353,18 +353,18 @@ def test_a_stall_of_the_scanners_last_pass_reads_stale_with_no_item_at_all(tmp_p
     def read(state):
         feed(ctx, state); row = session_of(body_of(ctx), POSITRON)
         return row["status"], row["reason"]["code"], row["open_items"]
-    assert read(StateView(0, stall_pass(now), {}, {}, {})) == ("stale", "no_progress", [])
-    assert read(StateView(0, stall_pass(now), {}, {POSITRON_WHERE: now - 1800}, {})) == ("stale", "no_progress", [])
-    assert read(StateView(0, stall_pass(now), {}, {POSITRON_WHERE: now + 1}, {}))[:2] == ("working", "turn_running")   # its pane moved since
-    assert read(StateView(0, stall_pass(now, kind="error"), {}, {}, {}))[:2] == ("working", "turn_running")           # any other page
-    assert read(StateView(0, stall_pass(now, owner=ARES, where="local/ares-pipeline"), {}, {}, {}))[:2] == ("working", "turn_running")
-    assert read(StateView(0, stall_pass(now, owner="", session_ids={}), {}, {}, {}))[:2] == ("stale", "no_progress")   # by its place alone
-    assert read(StateView(0, None, {}, {}, {}))[:2] == ("working", "turn_running")                                    # with no pass, no stall
+    assert read(StateView(0, stall_pass(now), {}, {})) == ("stale", "no_progress", [])
+    assert read(StateView(0, stall_pass(now), {POSITRON_WHERE: now - 1800}, {})) == ("stale", "no_progress", [])
+    assert read(StateView(0, stall_pass(now), {POSITRON_WHERE: now + 1}, {}))[:2] == ("working", "turn_running")   # its pane moved since
+    assert read(StateView(0, stall_pass(now, kind="error"), {}, {}))[:2] == ("working", "turn_running")           # any other page
+    assert read(StateView(0, stall_pass(now, owner=ARES, where="local/ares-pipeline"), {}, {}))[:2] == ("working", "turn_running")
+    assert read(StateView(0, stall_pass(now, owner="", session_ids={}), {}, {}))[:2] == ("stale", "no_progress")   # by its place alone
+    assert read(StateView(0, None, {}, {}))[:2] == ("working", "turn_running")                                    # with no pass, no stall
     fixture = json.loads((Path(__file__).parent / "fixtures" / "state_pass.json").read_text())["last_full_monitor_pass"]
     raw = {**fixture, "questions": [], "errors": [], "steward_alerts": [],
            "stalled_sessions": [{"where": POSITRON_WHERE, "unchanged_seconds": 1900}],
            "session_ids": {POSITRON_WHERE: POSITRON, "local/ares-pipeline": ARES}}
-    assert read(StateView(0, parse_pass(raw, "America/Los_Angeles"), {}, {}, {}))[:2] == ("stale", "no_progress")       # as the scanner writes it
+    assert read(StateView(0, parse_pass(raw, "America/Los_Angeles"), {}, {}))[:2] == ("stale", "no_progress")       # as the scanner writes it
     assert session_of(body_of(ctx), ARES)["status"] != "stale"
     assert not any(item["id"].startswith("page:") for item in open_items(ctx.db))                                     # and nothing was stored
 
@@ -415,7 +415,7 @@ def _answered(ex):                                                              
     put_item(ex.ctx.db, {**get_item(ex.ctx.db, "stq:nix-steward:nix-4"), "stream": None, "state": "answered"},
              ex.ctx.clock.now(), ex.ctx.tag_key)
 def _stalled(ex):
-    feed(ex.ctx, StateView(0, stall_pass(parse_ts("2026-11-12T22:10:00.000Z")), {}, {}, {}))
+    feed(ex.ctx, StateView(0, stall_pass(parse_ts("2026-11-12T22:10:00.000Z")), {}, {}))
 def _limited(ex):
     relist(ex, POSITRON, status="waiting", substate="usage-limit")
 def _steward(body):
@@ -442,11 +442,11 @@ PLACES = {
                       session_of(body, NIX).update(status="idle", reason={"code": "at_prompt", "text": "at its prompt"}))),
     "state.json's last_change_epoch": (
         _stalled, "2026-11-12T22:00:00.000Z",
-        lambda ex, t: feed(ex.ctx, StateView(0, stall_pass(parse_ts("2026-11-12T22:10:00.000Z")), {}, {POSITRON_WHERE: t}, {})),
+        lambda ex, t: feed(ex.ctx, StateView(0, stall_pass(parse_ts("2026-11-12T22:10:00.000Z")), {POSITRON_WHERE: t}, {})),
         lambda body: session_of(body, POSITRON).update(                                     # row 6's second line (M25)
             reason={"code": "no_progress", "text": "no pane progress for 30 min"})),
     "state.json's scheduled_for": (
-        _limited, "2026-11-13T00:00:00.000Z", lambda ex, t: feed(ex.ctx, StateView(0, None, {}, {}, {POSITRON_WHERE: (t,)})),
+        _limited, "2026-11-13T00:00:00.000Z", lambda ex, t: feed(ex.ctx, StateView(0, None, {}, {POSITRON_WHERE: (t,)})),
         lambda body: session_of(body, POSITRON).update(reason={"code": "usage_limit", "text": "usage limit"})),
     "agent-mail's last post": (None, "2026-11-11T17:02:44.000Z", _channel_post,
                                lambda body: body["topics"][0].update(last_post_at=None))}
