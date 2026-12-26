@@ -345,8 +345,10 @@ def test_answers_switched_off_while_his_last_tap_is_carried_leave_the_review_unt
 
 @pytest.mark.parametrize("how", ["his toggle", "by itself"])
 def test_a_review_of_a_flagged_session_goes_once_the_flag_is_cleared(tmp_path, monkeypatch, how):
-    # CC-269: the page submits no review any more, so the one that the flag kept back is the gateway's to take up.
+    # CC-269: the page submits no review any more, so the one that the flag kept back is the gateway's to take up, and
+    # it is no row meanwhile: every version of it in its run bears the flag's stamp.
     ctx, pane = standing(tmp_path, monkeypatch)
+    last = ctx.db.execute("SELECT MAX(seq) FROM events").fetchone()[0]
     pressed = max(ctx.clock.now(), ctx.pinative.now[SID][0].agent_at + 60)   # after the agent's question
     flags.flag(ctx, SID, at=pressed, by=ctx.device, host="hera", now=pressed)
     tick(ctx); tick(ctx)
@@ -365,6 +367,10 @@ def test_a_review_of_a_flagged_session_goes_once_the_flag_is_cleared(tmp_path, m
     run(cleared())
     assert pane.keys == ["Down", "Up", "Enter"] and not pane.open
     assert shape(ctx)[0] == "answered" and len(records(ctx, AUDIT_OP)) == 1
+    rows = ctx.db.execute("SELECT data FROM events WHERE type = 'item' AND target = ? AND seq > ? ORDER BY seq",
+                          (ID, last))
+    since = [json.loads(row["data"]) for row in rows]
+    assert since and [one["state"] for one in since if one["stream"] and not one["asker"].get("flagged")] == []
 
 
 def test_a_review_that_stands_open_is_submitted_at_the_next_tick(tmp_path, monkeypatch):

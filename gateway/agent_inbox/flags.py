@@ -19,8 +19,8 @@ its answer and its whole life. No answer of the app's goes there (`api.writes.bi
 into Pi's idle dialog (`executors.idlewait`) is sent there. His chat is the one way in.
 
 **Setting and clearing** (`flag`, `unflag`) put the session's items in the stream again, so that their stamp is
-written and every page hears it at once; what waits for its notification waits with the flag
-(`notify.policy.fall_due`) and has its 20 s anew as it goes.
+written and every page hears it at once, but for one that the gateway then answers by itself (`_restamp`); what waits
+for its notification waits with the flag (`notify.policy.fall_due`) and has its 20 s anew as it goes.
 
 **It clears by itself** (`due`, each tick of the engine), whatever set the session going:
 
@@ -102,10 +102,17 @@ def unflag(ctx: Context, session_id: str, now: float) -> bool:
 
 def _restamp(ctx: Context, session_id: str, now: float) -> None:
     """Every item of the session in the stream put again, in the caller's transaction, so that the store stamps it as
-    the flags now stand (`store.put_item`)."""
+    the flags now stand (`store.put_item`). As the flag goes, one that the gateway answers by itself, a form's review
+    or a question that Auto-approve takes, is taken in that same write, as in the engine's (`executors.ownsubmit`), so
+    that it is not in its run, unstamped, until the next tick (CC-269)."""
+    from agent_inbox.executors import ownsubmit  # which imports the executors that import this module
     for row in ctx.db.execute("SELECT data FROM items WHERE session_id = ? AND stream IS NOT NULL ORDER BY seq",
                               (session_id,)).fetchall():
-        put_item(ctx.db, json.loads(row["data"]), now, ctx.tag_key)
+        item = json.loads(row["data"])
+        own = ownsubmit.take(ctx, item, now)
+        written = put_item(ctx.db, item if own is None else own, now, ctx.tag_key)
+        if own is not None:
+            ownsubmit.dispatch(ctx, written)
 
 
 def due(ctx: Context, native: dict, sessions: dict, now: float, gone: Callable[[str, object], bool]) -> None:
