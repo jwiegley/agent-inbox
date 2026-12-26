@@ -1962,7 +1962,6 @@ export function auditRewound(seq: number): string {
 
 // S12.9, C11.7; John's own words (J67, 2026-11-25). An answer or a message recorded in this device's name that its journal lacks, and since
 // John's decision J54 any other signed write so recorded (C2.4): the line says `An action` of each. `deviceName` is shown as it stands.
-// hera's own notice `answer-unsigned` (C11.8) and Lines.swift keep the earlier words, `An answer ... that it did not send`.
 export function strangerAnswer(deviceName: string): string {
   return "An action was recorded in your " + deviceName + "'s name that it did not take.";
 }

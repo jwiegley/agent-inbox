@@ -14,9 +14,11 @@ from agent_inbox.engine import Engine
 from agent_inbox.shape.cards import join_claude, shape_card
 from agent_inbox.shape.steward import shape_steward_question
 from tests.fakes import FakeSources
+from tests.helpers import cards_have_an_owner  # noqa: F401  (this file's card has an owner of the test's)
 from tests.helpers import run, client_for, signed, make_ctx, enrol, fake_runner, real_launcher, router_row, kept_as
 
 FIX = Path(__file__).parent / "fixtures"
+pytestmark = pytest.mark.usefixtures("cards_have_an_owner")
 NOW = 1794090010
 D1 = "3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a"
 RECORDED = {"router": {"handled": True, "status": "recorded", "reason": None, "row_status": "recorded",
@@ -42,7 +44,7 @@ def post(c, d, scalar=1, **kw):
 def routed(ctx):
     return [c for c in ctx.calls if c[0][-1] == "router"]
 
-def test_accept_hold_then_router(tmp_path):
+def test_accept_hold_then_owner(tmp_path):
     ctx, d, _ = setup(tmp_path)
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -385,7 +387,7 @@ def test_an_answer_id_is_bound_for_its_own_device_only(tmp_path):
 
 # The applier.
 
-def test_the_item_is_sending_with_its_receipt_before_r1_is_called_and_answered_after(tmp_path):
+def test_the_item_is_sending_with_its_receipt_before_its_owner_is_called_and_answered_after(tmp_path):
     ctx, d, _ = setup(tmp_path)
     seen = []
     async def runner(argv, *, stdin=None, timeout, env=None):
@@ -452,47 +454,70 @@ def test_an_item_that_left_its_hold_before_it_fell_due_is_sent_nothing(tmp_path)
 # The switches, before the item.
 
 @pytest.mark.parametrize("cause", ["no_copy", "paused"])
-def test_no_approved_router_copy_pauses_answers_to_cards_and_takes_a_stewards_all_the_same(tmp_path, cause):
-    # Amended for John's J99 (2026-12-01): a steward's question is no longer refused for want of the copy,
-    # `Answers paused on conductor until you approve the refresh`, a line he could not act on: the gateway types
-    # that answer itself (C8.17), so the call takes it and holds it.
+def test_no_answer_asks_for_an_approved_router_copy(tmp_path, cause):
+    # John's J99 (2026-12-01), and CC-271 for every answer: the gateway types each itself (C8.17).
     ctx, d, _ = setup(tmp_path)
     if cause == "no_copy":
         ctx.copy = None
     else:
         ctx.switches.pause_path("router", "router_drift", NOW)
+        ctx.switches.pause_path("conductor", "router_drift", NOW)
     digest = steward_question(ctx)
     async def go():
         async with client_for(build_app(ctx)) as c:
-            r = await post(c, d)
-            got = await r.json()
-            assert (r.status, got["error"]["code"], got["error"]["reason"]) == (
-                503, "router_drift", "This cannot be sent from the inbox: the director's router is not approved on hera. Use the session's terminal.")
+            assert (await post(c, d)).status == 202
             r = await post_to(c, d, "stq:nix-steward:nix-4", choice="A", display_digest=digest,
                               answer_id="6a1d2c3b-4e5f-4a6b-8c7d-9e0f1a2b3c4d")
             got = await r.json()
             assert (r.status, got["op"], got["receipt"]["state"]) == (202, "answer", "held")
     run(go())
-    assert ctx.db.execute("SELECT count(*) FROM holds").fetchone()[0] == 1          # the steward's alone
-    assert [row["target"] for row in ctx.db.execute("SELECT target FROM answers")] == ["stq:nix-steward:nix-4"]
     assert get_item(ctx.db, "stq:nix-steward:nix-4")["state"] == "held"
-    assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "open"
 
 
-def test_a_paused_router_path_and_a_paused_session_refuse_in_that_order(tmp_path):
+def test_a_card_that_an_older_gateway_stored_is_read_and_marked_read_and_types_nothing(tmp_path):
+    # CC-271: its options closed by the mark for the terminal, its Reply and its Chat by the vias of the router's.
+    terminal = "Answer at the terminal: ares-pipeline on hera"
+    escapes = {"reply": {"enabled": True, "via": "router-text", "reason": None},
+               "chat": {"enabled": True, "via": "router-chat", "reason": None}, "more": None, "drop": None}
     ctx, d, _ = setup(tmp_path)
-    for _ in range(3):  # the router's third refusal within 10 minutes pauses answers to the session (§13.9)
-        ctx.switches.note_refusal("0a1b2c3d-1794000000", NOW)
-    ctx.switches.pause_path("router", "router_drift", NOW)
+    item = rewrite(ctx, escapes=escapes, marks={**stored(ctx)["marks"], "needs_pane": terminal})
+    digest = item["display_digest"]
+    reply_id, write_id = OTHER_ID, THIRD_ID
     async def go():
         async with client_for(build_app(ctx)) as c:
-            assert await refusal(await post(c, d)) == (503, "router_drift")
-            ctx.switches.resume_path("router")
+            call = lambda verb, body: signed(c, "POST", f"/v1/items/{ITEM}/{verb}", body=json.dumps(body).encode(),
+                                             keyid=d + ".sig", scalar=1, created=NOW)
+            r = await signed(c, "GET", f"/v1/items/{ITEM}", keyid=d + ".sig", scalar=1, created=NOW)
+            read = r.status, (await r.json())["item"]["id"]
+            refused = [await refusal(await post(c, d, display_digest=digest)),
+                       await refusal(await call("reply", {"message_id": reply_id, "text": "Strict.", "hold_ms": 0,
+                                                          "display_digest": digest})),
+                       await refusal(await call("chat", {"write_id": write_id})),
+                       await refusal(await call("chat", {"message_id": reply_id, "text": None, "hold_ms": 0,
+                                                         "display_digest": digest}))]
+            left = stored(ctx)["state"]
+            marked = await call("read", {"read": True, "reason": "read", "hold_ms": 0})
+            await ctx.holds.tick(NOW + 1)
+            return read, refused, left, marked.status
+    read, refused, left, marked = run(go())
+    assert read == (200, ITEM) and left == "open"
+    assert refused == [(422, "needs_pane"), (422, "not_answerable"), (409, "item_changed"), (400, "malformed")]
+    assert marked == 202 and stored(ctx)["state"] == "marked_read"
+    assert ctx.calls == []                                           # nothing typed, nothing launched
+
+
+def test_a_paused_session_refuses_by_its_own_line(tmp_path):
+    ctx, d, _ = setup(tmp_path)
+    for _ in range(3):  # a third refusal within 10 minutes pauses answers to the session (13.9)
+        ctx.switches.note_refusal("0a1b2c3d-1794000000", NOW)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
             r = await post(c, d)
             assert (await r.json())["error"] == {
                 "code": "target_paused", "reason": "Answers to ares-pipeline are paused for ten minutes: three in a row were refused. Answer at its terminal.",
                 "args": {"title": "ares-pipeline", "positron": False}, "retry_after_s": None}
     run(go())
+
 
 def test_a_host_the_catalog_has_not_tried_is_no_host_known_to_be_down(tmp_path):
     # As the counts read the catalog (C2.6): only a host whose last listing failed is unreachable.
@@ -669,23 +694,8 @@ def test_a_steward_answer_is_held_with_its_condition_sanitized_and_typed_with_it
     assert (item["state"], item["answer"]["receipt"]["text"]) == ("answered", "Sent to nix-steward")
 
 # M61 of the whole-branch review: an answer carried through the real launcher, `ctx.run` the real run_json and the
-# approved copy a stub that answers as the director does (`real_launcher`): a card's through R1, and a steward
-# question's through the conductor route, its identity and baseline read through the launcher and its text typed by
-# agent-deck's stand-in.
-
-def test_a_cards_answer_through_the_real_launcher_is_recorded_and_its_call_is_recorded_calling_first(tmp_path):
-    ctx, d, _ = setup(tmp_path)
-    real_launcher(ctx, tmp_path)
-    async def go():
-        async with client_for(build_app(ctx)) as c:
-            assert (await post(c, d)).status == 202
-            await ctx.holds.tick(NOW + 4)
-    run(go())
-    (row,) = answers(ctx)
-    assert (json.loads(row["receipt"])["state"], stored(ctx)["state"]) == ("recorded", "answered")
-    assert [(body["status"], body["reason"]) for body in records(ctx, "router-call")] == [
-        ("calling", None), ("recorded", None)]
-
+# approved copy a stub that answers as the director does (`real_launcher`): a steward question's through the
+# conductor route, its text typed by agent-deck's stand-in.
 
 def test_a_steward_answer_through_the_real_launcher_is_typed_into_its_session_and_recorded(tmp_path):
     ctx, d, _ = setup(tmp_path)

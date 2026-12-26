@@ -9,7 +9,7 @@ import pytest
 from agent_inbox import limits
 from agent_inbox.api.app import build_app
 from agent_inbox.limits import AddressLimiter
-from tests.helpers import client_for, run
+from tests.helpers import cards_have_an_owner, client_for, run  # noqa: F401  (a fixture of this file's)
 from tests.test_answer import NOW, card, post_to, records, routed, setup
 
 RISKS = {"risky": {"level": "risky", "rule": "vocab:delete", "context_word": None},
@@ -17,6 +17,7 @@ RISKS = {"risky": {"level": "risky", "rule": "vocab:delete", "context_word": Non
 ITEM = "qna:000000000001"
 
 
+@pytest.mark.usefixtures("cards_have_an_owner")
 @pytest.mark.parametrize("level", ["risky", "protected"])
 def test_an_answer_sent_again_under_its_id_is_taken_once_and_counts_against_no_rate(tmp_path, level):
     ctx, device, _ = setup(tmp_path)

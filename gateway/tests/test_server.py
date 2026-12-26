@@ -16,27 +16,22 @@ def d1(ctx, item_id, router_id, state):
     item["native"] = {**item["native"], "router_id": router_id}
     return put_item(ctx.db, item, T0, ctx.tag_key)
 
-def test_restart_drops_holds_and_settles_sends_without_calling(tmp_path):
+def test_restart_drops_holds_and_calls_no_owner(tmp_path):
     ctx = make_ctx(tmp_path); calls = []
     d1(ctx, "qna:000000000001", "000000000001", "held")
     ctx.holds.place("7c1e2b9a40d3", "answer", "qna:000000000001", 3000, T0)
-    d1(ctx, "qna:000000000002", "000000000002", "sending")
-    d1(ctx, "qna:000000000003", "000000000003", "sending")
-    rows = {"000000000002": router_row(id="000000000002", status="recorded", choice=1,
-                                       reply="app:7c1e2b9a40d3:screen:0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"),
-            "000000000003": router_row(id="000000000003", status="submitting", created=T0 - 200,
-                                       reply="app:7c1e2b9a40d3:screen:1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d")}
-    ctx.read_row = lambda qid: RouterRow(**rows[qid])
+    d1(ctx, "qna:000000000002", "000000000002", "sending")    # as an old store may hold one: no call answers it now
+    ctx.read_row = lambda qid: RouterRow(**router_row(id=qid, status="recorded", choice=1))
     async def no_calls(argv, **kw):
         calls.append(argv)
         raise AssertionError("startup must not call an owner")
     ctx.run = no_calls
     ctx.clock.advance(100)
     report = run(startup(ctx))
-    assert (report["holds_dropped"], report["sends_settled"]) == (1, 2) and calls == []
+    assert (report["holds_dropped"], report["sends_settled"]) == (1, 0) and calls == []
     assert get_item(ctx.db, "qna:000000000001")["reason"]["text"] == "Not sent: gateway restarted"
-    assert get_item(ctx.db, "qna:000000000002")["state"] == "answered"
-    assert get_item(ctx.db, "qna:000000000003")["state"] == "uncertain"
+    assert get_item(ctx.db, "qna:000000000002")["state"] == "sending"   # the engine's first tick follows its row
+
 
 def test_plist():
     subprocess.run(["plutil", "-lint", str(PLIST)], check=True, capture_output=True)
@@ -48,8 +43,6 @@ def test_plist():
 
 # Beyond the brief: each settle of the startup and its order; the context that build_context makes; serving, its loops
 # and its stop on SIGTERM, the streams ended at shutdown; the command; and the plist's values as Task 38 gives them.
-# The row of 000000000002 above carries the choice that R1 keyed when it recorded the answer (`submissions`, C8.2), the
-# one change to the brief's test: its item holds no answer, so without it C1.5's `Answered {key} · {secs} s` has no key.
 
 import asyncio, dataclasses, logging, os, signal, socket, sqlite3, sys, time
 import aiohttp
@@ -61,15 +54,13 @@ from agent_inbox.api import chats as chats_module
 from agent_inbox.clock import ts
 from agent_inbox.config import load_config
 from agent_inbox.engine import Engine
-from agent_inbox.executors import router as router_executor
 from agent_inbox.executors.discussion import SENDING_LINE, app_event, delivery, turn_key
-from agent_inbox.executors.router import settle_from_row
 from agent_inbox.health import Health
 from agent_inbox.ids import new_token
 from agent_inbox.logrule import setup_logging
 from agent_inbox.model import blank_message
 from agent_inbox.readers.catalog import Catalog
-from agent_inbox.readers.routerstore import RouterUnavailable, read_row
+from agent_inbox.readers.routerstore import read_row
 from agent_inbox.receipts import line_receipt
 from agent_inbox.routercopy import CopyGuard
 from agent_inbox.sources import LiveSources
@@ -81,10 +72,8 @@ from tests.test_steward_answers import STQ, cut_off_send, in_flight
 
 DEVICE = "7c1e2b9a40d3"
 ANSWER_ID = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"
-OWN = f"app:{DEVICE}:screen:{ANSWER_ID}"  # the reply that names the card's own answer (C8.2's message)
 CARD, ROW = "qna:000000000004", "000000000004"
 SENDING = {"state": "sending", "code": None, "text": "Sending 1", "at": ts(T0)}
-UNCERTAIN = {"state": "uncertain", "code": None, "text": "Uncertain: check the session", "at": ts(T0)}
 GATEWAY = Path(__file__).parents[1]
 
 
@@ -146,108 +135,6 @@ def receipt_of(ctx, answer_id=ANSWER_ID):
 def refusing():
     """A runner that no call may reach: startup and the serving tests run no program."""
     return fake_runner({}, [])
-
-
-# Cards left `sending`, from their router rows (C8.2, §4.7, P-F3; the coordinator's ruling on Task 30).
-
-def calling(ctx, at=T0, op="router-call", **ids):
-    """The `calling` record that the executor writes in a transaction of its own as a call of R1, or of R2, begins at
-    `at` (the coordinator's ruling on Task 40c): of the card's own answer, unless `ids` name a message."""
-    names = ids or {"answer_id": ANSWER_ID, "target": CARD, "question_id": ROW}
-    append_audit(ctx.db, audit_body(op, at, device_id=DEVICE, **names, status="calling", reason=None), at)
-
-@pytest.mark.parametrize("status", ["pending", "publishing", None])
-def test_a_card_whose_row_is_still_open_or_cannot_be_read_is_uncertain_with_its_answer(tmp_path, status):
-    # The stopped gateway's launcher may outlive it and claim an open row yet; a row that cannot be read tells nothing
-    # of what was pressed. Either way the answer is never sent again, and John is asked to check. Amended for the
-    # coordinator's ruling on Task 40c: so for a call in flight at the stop, its `calling` record with no outcome.
-    ctx = make_ctx(tmp_path); card(ctx); calling(ctx)
-    def read(qid):
-        if status is None:
-            raise RouterUnavailable("locked")
-        return RouterRow(**router_row(id=qid, status=status))
-    ctx.read_row = read
-    assert run(startup(ctx))["sends_settled"] == 1
-    item = get_item(ctx.db, CARD)
-    assert (item["state"], item["stream"], item["reason"]["text"]) == ("uncertain", "blocking", UNCERTAIN["text"])
-    assert item["answer"]["receipt"] == receipt_of(ctx) == UNCERTAIN
-
-def test_a_publishing_row_is_uncertain_only_when_its_launcher_may_outlive_the_gateway():
-    row = RouterRow(**router_row(status="publishing"))
-    at_startup, in_the_executor = (settle_from_row(row, T0, None, launcher_dead=dead) for dead in (False, True))
-    assert (at_startup, in_the_executor) == (("uncertain", "uncertain"), None)  # the executor waits it out (C8.2)
-
-def test_a_card_whose_row_recorded_its_own_answer_is_answered_from_the_tap(tmp_path):
-    ctx = make_ctx(tmp_path); card(ctx, at=T0 - 30)
-    ctx.read_row = lambda qid: RouterRow(**router_row(id=qid, status="recorded", reply=OWN, choice=1))
-    run(startup(ctx))
-    item = get_item(ctx.db, CARD)
-    assert (item["state"], item["stream"], item["reason"]["text"]) == ("answered", None, "Answered 1 · 30 s")
-    recorded = {"state": "recorded", "code": None, "text": "✓ Recorded", "at": ts(T0)}
-    assert item["answer"]["receipt"] == receipt_of(ctx) == recorded
-
-@pytest.mark.parametrize("reply,line", [
-    ("1435990000000000000", "Already answered on Discord: 2."),
-    ("app:5d4c3b2a1f0e:screen:1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", "Already answered on another device: 2."),
-])
-def test_an_answer_whose_row_another_reply_holds_was_never_typed_and_is_refused_not_pending(tmp_path, reply, line):
-    # R1 claims a row with its answer's reply before it presses any key (C8.2), so this answer was never typed. The item
-    # follows the row, as after the executor's own call (`_from_row`): the engine's rule 1 closes it by its winner.
-    # Amended for the coordinator's ruling on Task 40c: a call in flight at the stop, as R1 would have refused it.
-    ctx = make_ctx(tmp_path); card(ctx); calling(ctx)
-    ctx.read_row = lambda qid: RouterRow(**router_row(id=qid, status="recorded", reply=reply, choice=2))
-    run(startup(ctx))
-    item = get_item(ctx.db, CARD)
-    refused = {"state": "refused", "code": "not_pending", "text": line, "at": ts(T0)}
-    assert (item["state"], item["answer"]["receipt"], receipt_of(ctx)) == ("sending", refused, refused)
-
-def test_an_answer_whose_row_went_on_with_no_reply_is_refused_changed_and_the_item_follows_the_row(tmp_path):
-    ctx = make_ctx(tmp_path); card(ctx); calling(ctx)  # amended for the ruling on Task 40c: a call in flight
-    ctx.read_row = lambda qid: RouterRow(**router_row(id=qid, status="resolved_elsewhere"))
-    report = run(startup(ctx))
-    assert (get_item(ctx.db, CARD)["state"], report["sends_settled"]) == ("sending", 0)  # rule 1 closes it, gone
-    assert (receipt_of(ctx)["state"], receipt_of(ctx)["code"]) == ("refused", "changed")
-
-@pytest.mark.parametrize("after,state", [(99, "sending"), (100, "uncertain")])
-def test_a_submitting_rows_90_s_count_from_its_calls_start_never_from_the_rows_created(tmp_path, after, state):
-    # Amended for the coordinator's ruling on Task 40c: the 90 s count from the call's `calling` record, 10 s after
-    # the card went `sending` at T0 (a wait for the session's lock), its row created an hour before.
-    ctx = make_ctx(tmp_path); card(ctx); calling(ctx, at=T0 + 10)
-    ctx.read_row = lambda qid: RouterRow(**router_row(id=qid, status="submitting", reply=OWN, created=T0 - 3600))
-    ctx.clock.advance(after)
-    run(startup(ctx))
-    assert (get_item(ctx.db, CARD)["state"], receipt_of(ctx)["state"]) == (state, state)
-
-
-def test_a_cut_off_cards_call_is_recorded_once_whatever_its_row_says_yet(tmp_path):
-    # §12.9: the call's result, cut off, so that the answer's trail does not end at its hold-apply. A later start that
-    # finds the card still `sending`, its row having said nothing yet, makes no second record of the one call.
-    # Amended for the coordinator's ruling on Task 40c: the record follows the call's `calling` record.
-    ctx = make_ctx(tmp_path); card(ctx); calling(ctx)
-    ctx.read_row = lambda qid: RouterRow(**router_row(id=qid, status="submitting", reply=OWN, created=T0 - 3600))
-    ctx.clock.advance(30)
-    run(startup(ctx))
-    assert (get_item(ctx.db, CARD)["state"], receipt_of(ctx)) == ("sending", SENDING)  # within its 90 s: rule 1's
-    ctx.clock.advance(60)
-    run(startup(ctx))
-    assert (get_item(ctx.db, CARD)["state"], receipt_of(ctx)["state"]) == ("uncertain", "uncertain")
-    (began, record) = records(ctx, "router-call")
-    assert (began["status"], began["at"]) == ("calling", ts(T0))
-    assert record == {"op": "router-call", "at": ts(T0 + 30), "device_id": DEVICE, "answer_id": ANSWER_ID,
-                      "target": CARD, "question_id": ROW, "status": "error", "reason": "cut_off", "replayed": False,
-                      "seq": record["seq"]}
-
-def test_a_cards_settle_and_the_record_of_its_call_are_written_together_or_not_at_all(tmp_path, monkeypatch):
-    ctx = make_ctx(tmp_path); card(ctx); setup_logging(tmp_path / "gateway.log")
-    calling(ctx)  # amended for the coordinator's ruling on Task 40c: a call in flight at the stop takes its record
-    ctx.read_row = lambda qid: RouterRow(**router_row(id=qid, status="recorded", reply=OWN, choice=1))
-    def fails(*args, **kwargs):
-        raise sqlite3.OperationalError("disk I/O error")
-    monkeypatch.setattr(router_executor, "_record_call", fails)
-    run(startup(ctx))
-    assert (get_item(ctx.db, CARD)["state"], get_item(ctx.db, CARD)["answer"]["receipt"], receipt_of(ctx)) == (
-        "sending", SENDING, SENDING)  # nothing settled without its record: the next start settles it
-    assert [line["item"] for line in logged(tmp_path, "startup.settle_failed")] == [CARD]
 
 
 # Steward answers, messages and held items (the coordinator's rulings on Tasks 33 to 35, carried to Task 38).
@@ -378,14 +265,13 @@ def test_a_cut_off_batch_hold_settles_each_item_it_holds_once_and_a_held_item_no
 def test_importing_the_server_registers_every_held_ops_applier():
     # In a fresh interpreter, as `agent-inbox serve` starts: the restart's drop then tells each op's on_drop, and no due
     # hold is dropped as having no applier (the coordinators' rulings on Tasks 30c, 31 and 33). Amended for Task 9 of
-    # the dialog plan: the Reply's applier, which `api.dialog` registers, is among them; and for Task 10, the held
-    # Chat's, which it registers too.
+    # the dialog plan: the Reply's applier, which `api.dialog` registers, is among them.
     code = ("import agent_inbox.server; from agent_inbox.appliers import HOLD_APPLIERS; "
             "print(' '.join(sorted(HOLD_APPLIERS)))")
     out = subprocess.run([sys.executable, "-c", code], cwd=GATEWAY, env={**os.environ, "PYTHONPATH": str(GATEWAY)},
                          check=True, capture_output=True, text=True).stdout.split()
     assert out == sorted(["answer", "read", "read-batch", "unread", "more", "drop", "message", "resend", "done",
-                          "digest", "undo-decision", "reply", "chat", "flag"])   # and CC-248's, by `api.flagging`
+                          "digest", "undo-decision", "reply", "flag"])   # and CC-248's, by `api.flagging`
 
 def test_a_message_held_at_the_restart_is_not_sent_by_its_ops_on_drop(tmp_path):
     ctx = make_ctx(tmp_path); chat(ctx)
@@ -403,14 +289,13 @@ def test_a_message_held_at_the_restart_is_not_sent_by_its_ops_on_drop(tmp_path):
     assert (stored["delivery"]["state"], stored["delivery"]["line"]) == ("refused", "Not sent: gateway restarted")
 
 def test_a_drop_that_cannot_be_made_stops_the_start_before_anything_else(tmp_path):
-    ctx = make_ctx(tmp_path); card(ctx)
-    ctx.read_row = lambda qid: RouterRow(**router_row(id=qid, status="recorded", reply=OWN, choice=1))
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); in_flight(ctx)
     def fails(now):
         raise sqlite3.OperationalError("database is locked")
     ctx.holds.drop_pending_at_start = fails
     with pytest.raises(sqlite3.OperationalError):
         run(startup(ctx))
-    assert get_item(ctx.db, CARD)["state"] == "sending"  # fail closed: nothing settled, no hold loop
+    assert get_item(ctx.db, STQ)["state"] == "sending"  # fail closed: nothing settled, no hold loop
 
 def test_a_broken_audit_chain_is_logged_with_its_seq_and_the_start_goes_on(tmp_path):
     ctx = make_ctx(tmp_path); setup_logging(tmp_path / "gateway.log")
@@ -427,15 +312,14 @@ def test_startup_drops_the_devices_still_pending_after_ten_minutes(tmp_path):
     assert run(startup(ctx))["pending_expired"] == 1
 
 def test_startup_checks_the_copys_files_then_its_stores_once_what_was_in_flight_is_settled(tmp_path):
-    ctx = make_ctx(tmp_path); card(ctx); checked = []
-    calling(ctx)  # amended for the coordinator's ruling on Task 40c: a call in flight at the stop
-    ctx.read_row = lambda qid: RouterRow(**router_row(id=qid, status="pending"))
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); checked = []
+    ctx.run = refusing(); in_flight(ctx); cut_off_send(ctx, "sending")
     class Guard:
         def check_files(self, now):
-            checked.append(("files", get_item(ctx.db, CARD)["state"], now))
+            checked.append(("files", get_item(ctx.db, STQ)["state"], now))
             return True
         async def check_stores(self, now):
-            checked.append(("stores", get_item(ctx.db, CARD)["state"], now))
+            checked.append(("stores", get_item(ctx.db, STQ)["state"], now))
             return []
     ctx.copy = Guard()
     run(startup(ctx))
@@ -1211,20 +1095,6 @@ def test_a_message_row_that_is_not_json_keeps_no_other_from_its_settle_and_is_lo
     assert logged(tmp_path, "server.recovered")  # the start went on to its end
 
 
-def test_a_cut_off_call_that_has_its_own_record_takes_no_second(tmp_path):
-    # The executor's own record of a call heard to fail (R1's exit) left its card
-    # `sending`; the startup that settles it makes no second record of the one call (§4.7, §12.9). Amended for the
-    # coordinator's ruling on Task 40c: each outcome follows its call's `calling` record.
-    ctx = make_ctx(tmp_path); card(ctx); ctx.run = refusing()
-    calling(ctx)
-    append_audit(ctx.db, audit_body("router-call", T0, device_id=DEVICE, answer_id=ANSWER_ID, target=CARD,
-                                    question_id=ROW, status="error", reason="exit", replayed=False), T0)
-    ctx.read_row = lambda qid: RouterRow(**router_row(id=qid, status="recorded", reply=OWN, choice=1))
-    run(startup(ctx))
-    assert get_item(ctx.db, CARD)["state"] == "answered"
-    assert [(r["status"], r["reason"]) for r in records(ctx, "router-call")] == [("calling", None), ("error", "exit")]
-
-
 def test_the_wind_down_runs_though_the_runners_cleanup_fails(tmp_path, monkeypatch):
     ctx = serving_ctx(tmp_path, monkeypatch)
     wound = []
@@ -1538,41 +1408,6 @@ def test_a_hold_of_0_placed_once_the_stop_is_set_takes_no_effect(tmp_path, monke
     hold_id = run(go())
     (state,) = ctx.db.execute("SELECT state FROM holds WHERE hold_id = ?", (hold_id,)).fetchone()
     assert (begun, state) == ([], "held")
-
-
-# The coordinator's ruling on Task 40c, refined by the whole-branch review: at a start, an answer with no call in flight
-# had no launcher at work, and is settled Not sent exactly, never uncertain, with no record; a discussion message that no
-# `calling` record names is Not sent at once, and R2's bound counts from the call's `calling` record (M42), never from
-# the message's entry into `sending`.
-
-from agent_inbox.audit import append_audit as _append_audit, audit_body as _audit_body
-
-@pytest.mark.parametrize("trail", ["none", "publishing"])  # a stop in the lock wait, or in the 60 s wait after it
-@pytest.mark.parametrize("status,state", [("pending", "refused"), ("publishing", "refused"), (None, "refused"),
-                                          ("recorded", "sending")])
-def test_a_card_with_no_call_in_flight_at_the_stop_is_not_sent_exactly_and_takes_no_record(tmp_path, trail, status,
-                                                                                         state):
-    ctx = make_ctx(tmp_path); card(ctx)
-    if trail == "publishing":
-        calling(ctx)
-        _append_audit(ctx.db, _audit_body("router-call", T0, device_id=DEVICE, answer_id=ANSWER_ID, target=CARD,
-                                          question_id=ROW, status="refused", reason="publishing", replayed=False), T0)
-    def read(qid):
-        if status is None:
-            raise RouterUnavailable("locked")
-        reply = "1435990000000000000" if status == "recorded" else None  # Discord's, while the gateway was down
-        return RouterRow(**router_row(id=qid, status=status, reply=reply, choice=2 if reply else None))
-    ctx.read_row = read
-    before = records(ctx, "router-call")
-    run(startup(ctx))
-    item = get_item(ctx.db, CARD)
-    if state == "refused":  # nothing was sent, and the row is still open: the answer is kept (C8.21; J90)
-        assert (item["state"], item["stream"], item["reason"]) == kept_as(receipt_of(ctx), "not_sent")
-        assert item["answer"]["receipt"] == receipt_of(ctx) and item["state"] == "delivering"
-    else:  # the row went on without the answer: Not sent, and the item follows its row
-        not_sent = {"state": "refused", "code": "not_sent", "text": "Not sent", "at": ts(T0)}
-        assert (item["state"], item["answer"]["receipt"], receipt_of(ctx)) == (state, not_sent, not_sent)
-    assert records(ctx, "router-call") == before  # no call was cut off, so none is recorded as one
 
 
 # The notifier in the context, the startup and the loops (C7.6, C7.8; the notifier plan's Task 7). All three use

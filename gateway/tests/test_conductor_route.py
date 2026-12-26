@@ -2399,9 +2399,10 @@ def test_a_drop_whose_digest_is_out_of_form_is_malformed_and_strikes_nothing(tmp
 
 from unittest.mock import ANY
 
-from agent_inbox.executors.conductor import add_continuation, apply_typed, delivery_of, new_chat, send_message
+from agent_inbox.executors.conductor import apply_typed, delivery_of, new_chat, send_message
 from agent_inbox.executors.discussion import SENDING_LINE, app_event, delivery, turn_key
 from agent_inbox.model import blank_message
+from agent_inbox.suggested import SEND_OP as SUGGESTED_OP
 
 WORKER = "0a1b2c3d-1794000000"  # catalog_list.json's worker, retitled ingest-worker-3, a session of no conductor's
 REMOTE = "5e6f7a8b-1794000000"  # andoria-08's andoria-job
@@ -2593,31 +2594,6 @@ def test_a_conductors_chat_still_requires_its_conductor(tmp_path):
     assert run(send_message(ctx, chat, johns_message(ctx, d, chat, THIRD_MID)))["state"] == "sent"
 
 
-def test_a_continuation_row_joins_the_next_completed_turn(tmp_path):
-    ctx, d = direct_setup(tmp_path)
-    chat, message = worker_chat(ctx, d)
-    with txn(ctx.db):  # John's text that the router typed, sent as Task 10 writes it
-        put_message(ctx.db, {**message, "delivery": {**delivery("sent", "Sent; no reply matched yet"),
-                                                     "sent_at": ts(NOW)}},
-                    float(NOW), turn_key(app_event(d, MID)), chat["positron"])
-    baseline = {"identity": {**IDENTITY, "session": WORKER}, "state": {"mode": "continuation"}}
-    send_id = add_continuation(ctx, session_id=WORKER, chat_id=WORKER_CHAT, item_id="qna:2b3b5c56de32",
-                               message_id=MID, device_id=d, hold_id=None, baseline=baseline, now=float(NOW))
-    (row,) = rows(ctx)
-    assert (row["send_id"], row["op"], row["prompt"], row["state"], row["sent_at"], row["message_id"],
-            row["item_id"], json.loads(row["baseline"])) == (
-        send_id, "chat", "", "sent", NOW, MID, "qna:2b3b5c56de32", baseline)
-    assert [(r["send_op"], r["send_id"], r["state"]) for r in records(ctx, "conductor-send")] == [
-        ("chat", send_id, "sent")]
-    ctx.run = direct(ctx.calls, transcript=completed("Running only the fast tests."))
-    assert run(match_replies(ctx, NOW + 5)) == 1
-    assert "prompt" not in polls(ctx)[-1]["request"]  # a continuation's poll names no prompt
-    assert polls(ctx)[-1]["request"]["state"] == {"mode": "continuation"}
-    john, reply = messages(ctx, WORKER_CHAT)
-    assert (reply["from"], reply["text"]) == ("agent", "Running only the fast tests.")
-    assert (john["message_id"], john["delivery"]["state"]) == (MID, "replied")
-
-
 @pytest.mark.parametrize("reply,code", [
     (failed(1, delivery_failed("composer_blocked", NO_KEYS_TYPED)), "working"),
     (failed(1, delivery_failed("menu_open", "interactive menu open; no keys typed")), "menu")])
@@ -2795,7 +2771,7 @@ def test_a_reply_does_not_bring_a_discussions_chat_back_beside_a_question_of_its
     assert get_item(ctx.db, STEWARD_CHAT)["stream"] == "rest" and in_stream(since) == ["open"]
 
 
-def test_a_reply_that_brings_no_chat_back_and_one_to_a_continuation_arrive_nothing(tmp_path):
+def test_a_reply_that_brings_no_chat_back_and_one_to_a_suggested_answer_arrive_nothing(tmp_path):
     blocking = {"value": True, "how": "declared", "blocks": None}
     ctx, d = sent_message(tmp_path)                                    # the chat is open: the reply brings nothing back
     put_item(ctx.db, {**get_item(ctx.db, STEWARD_CHAT), "blocking": blocking, "stream": "blocking"}, float(NOW),
@@ -2804,8 +2780,8 @@ def test_a_reply_that_brings_no_chat_back_and_one_to_a_continuation_arrive_nothi
     assert run(match_replies(ctx, NOW + 30)) == 1
     assert get_item(ctx.db, STEWARD_CHAT)["stream"] == "blocking" and arrivals_of(ctx) == []
 
-    ctx, d = sent_message(tmp_path / "continuation")                   # a Chat on a menu's typed nothing of his
-    ctx.db.execute("UPDATE conductor_sends SET op = 'chat', message_id = NULL")
+    ctx, d = sent_message(tmp_path / "suggested")                      # it carries the agent's ask on: no message of his
+    ctx.db.execute("UPDATE conductor_sends SET op = ?, message_id = NULL", (SUGGESTED_OP,))
     chat = close(get_item(ctx.db, STEWARD_CHAT), "resolved_elsewhere", "moved_on", float(NOW), ctx.cfg.tz)
     put_item(ctx.db, {**chat, "blocking": blocking}, float(NOW), ctx.tag_key)
     ctx.run = answering(ctx.calls, transcript=completed("What would you like to clarify?"))
@@ -2843,13 +2819,13 @@ def test_a_stewards_chat_that_left_while_it_worked_on_an_answer_comes_back_with_
     assert get_item(ctx.db, STEWARD_CHAT)["state"] == ("open" if back else state)
 
 
-def test_a_continuations_reply_whose_reading_by_the_model_is_still_to_come_is_left_to_the_engine(tmp_path):
-    # The one reply that rule 11 still judges at the direct route: that of a continuation which typed nothing of
-    # John's, a Chat on a menu's. With the model on, its reading is asked for and not waited for.
+def test_a_suggested_answers_reply_whose_reading_by_the_model_is_still_to_come_is_left_to_the_engine(tmp_path):
+    # A reply that rule 11 still judges at the direct route: that to an answer which the agent suggested, or his own in
+    # its place (CC-234). With the model on, its reading is asked for and not waited for.
     from agent_inbox.asksmodel import AsksReader, Reading
     from agent_inbox.engine import Engine
     ctx, d = sent_message(tmp_path)
-    ctx.db.execute("UPDATE conductor_sends SET op = 'chat', message_id = NULL")
+    ctx.db.execute("UPDATE conductor_sends SET op = ?, message_id = NULL", (SUGGESTED_OP,))
     chat = close(get_item(ctx.db, STEWARD_CHAT), "resolved_elsewhere", "moved_on", float(NOW), ctx.cfg.tz)
     put_item(ctx.db, {**chat, "source": "discussion", "positron": False}, float(NOW), ctx.tag_key)
     asked = []
@@ -2873,9 +2849,9 @@ def test_a_continuations_reply_whose_reading_by_the_model_is_still_to_come_is_le
 
 
 @pytest.mark.parametrize("said,back", [("Noted.", False), ("What would you like to clarify?", True)])
-def test_a_continuations_reply_brings_a_bound_chat_back_only_where_it_asks(tmp_path, said, back):
+def test_a_suggested_answers_reply_brings_a_bound_chat_back_only_where_it_asks(tmp_path, said, back):
     ctx, d = sent_message(tmp_path)
-    ctx.db.execute("UPDATE conductor_sends SET op = 'chat', message_id = NULL")
+    ctx.db.execute("UPDATE conductor_sends SET op = ?, message_id = NULL", (SUGGESTED_OP,))
     chat = close(get_item(ctx.db, STEWARD_CHAT), "resolved_elsewhere", "moved_on", float(NOW), ctx.cfg.tz)
     put_item(ctx.db, {**chat, "source": "discussion"}, float(NOW), ctx.tag_key)
     ctx.run = answering(ctx.calls, transcript=completed(said))

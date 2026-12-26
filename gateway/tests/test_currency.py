@@ -16,6 +16,7 @@ from agent_inbox.readers.catalog import HostState, parse_session
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.sanitize import sanitize
 from agent_inbox.store import get_item, get_messages, newest_message, put_item, put_message
+from agent_inbox.suggested import SEND_OP as SUGGESTED_OP
 from tests.fakes import FakeSources
 from tests.helpers import make_ctx, router_row, run, session_item
 
@@ -780,12 +781,11 @@ def test_a_condition_that_cleared_keeps_its_own_reason(tmp_path):
 
 
 @pytest.mark.parametrize("check,args,event", [
-    ("answer-unsigned", {"name": "iPhone"}, True),
     ("roster-unseen", {"name": "Tablet"}, False), ("breaker", {"cause": "rate-minute"}, False),
-    ("router-drift", {"what": "cards"}, False),  # its line names what is answered at the terminal (CC-113)
+    ("roster-unseen", {"name": "Tablet"}, True),
     ("ha-refused", {"what": "secret"}, False)])   # the one sign of a forged call: the coordinator's later ruling
 def test_a_security_notice_never_expires_open_settled_or_an_events(tmp_path, check, args, event):
-    assert check in SECURITY_CHECKS and len(SECURITY_CHECKS) == 5
+    assert check in SECURITY_CHECKS and len(SECURITY_CHECKS) == 3
     ctx, engine, notices = noticed(tmp_path)
     notice = notices.once(check, T0, **args) if event else notices.open(check, T0, **args)
     ticks(engine, listing(T0 + 5), listing(T0 + 2 * DAY))
@@ -1082,7 +1082,7 @@ def test_how_the_gateway_knows_that_a_chats_newest_agent_turn_answers_a_message_
     assert newest(f"reply:{HA_EVENT}", T0 + 5) == (True, True)                       # to a notification's reply
     for n, (op, message_id, his) in enumerate([("message", "m-1", True), ("resend", "m-2", True), ("more", None, True),
                                                ("digest", None, True), ("answer", None, True), ("drop", None, True),
-                                               ("chat", "m-3", True), ("chat", None, False)]):
+                                               ("chat", "m-3", True), (SUGGESTED_OP, None, False)]):
         sent(f"s-{n}", op, message_id)                                                # the direct route's sends
         assert newest(f"reply:send:s-{n}", T0 + 10 + n) == (his, his), op
     assert newest("reply:send:s-unknown", T0 + 30) == (False, False)                 # a send that the store lacks

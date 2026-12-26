@@ -21,13 +21,10 @@ call's item (`shape.piask.shape_pi_ask`), in the blocking run, unless the box ha
 session, a `qna:` item whose asker is the session, in the stream or with its answer on its way, is that same box as
 the director's scanner read it. One of the two is the row (`_card_is_row`):
 
-- **The call's item, where the inbox answers it** (C8.15, C8.16): the reading is exact and a tap answers it, so the card
-  gives way, `superseded`, for as long as the call's item stands, in the stream or with John's answer on its way.
-  It gives way too where neither can be answered, the card for want of an approved router and the call for what it
-  asks: the call's item says the whole question and says why.
-- **The card**, where it can be answered and the call's item cannot (a call of several questions that the gateway
-  does not answer a question at a time, C8.18, or one that takes several choices); and where John's answer to the
-  card is on its way, whatever the call's item could do. While the card is the row no
+- **The call's item** (C8.15, C8.16): the reading is exact, it says the whole question, and where the inbox answers it
+  a tap does. No tap answers a card (CC-271), so the card gives way, `superseded`, for as long as the call's item
+  stands, in the stream or with John's answer on its way.
+- **The card**, where an answer to it, of a gateway before CC-271, is still unsettled. While the card is the row no
   item is made for the call, and one that stands already closes `superseded`. When the card has gone and a read of the
   session's file that began after the gateway saw it gone still finds the call pending, the call's item is made, or
   comes back; a reading older than that may be of the box that the card's own answer has since closed, and brings
@@ -127,7 +124,7 @@ from agent_inbox.shape.goalask import shape_quest, shape_review, shape_tasks
 from agent_inbox.shape.goaldraft import shape_goal_draft
 from agent_inbox.shape.limitmenu import shape_limit_menu
 from agent_inbox.shape.fleet import halted
-from agent_inbox.shape.piask import NATIVE_TEXT, native_id, shape_pi_ask
+from agent_inbox.shape.piask import native_id, shape_pi_ask
 from agent_inbox.shape.selectdialog import shape_select_dialog
 from agent_inbox.shape.suggestedask import is_suggested, shape_suggested
 from agent_inbox.shape.wardendialog import shape_warden_dialog
@@ -135,14 +132,11 @@ from agent_inbox.shape.wardenhold import is_hold, shape_warden_hold
 from agent_inbox.sources import Snapshot
 from agent_inbox.store import IN_FLIGHT_STATES, get_item, meta_get, meta_set, open_items, txn
 from agent_inbox.suggested import RESUME, RESUMABLE, Suggested
-from agent_inbox.vocab import EDITOR_HOLDS, EDITOR_OPEN
 
 # Settled before it is shown (the module's docstring; John's decision of 2026-12-01, J91). How long a new card or
 # a new page of the scanner's waits for a reading of its session that is newer than itself: two rounds of the
-# reader of its host (`readers.pinative`: 10 s on hera, 30 s for a remote) and a tick. And how long a new call's
-# item that no tap answers waits for a scanner's pass begun after the call was first read.
+# reader of its host (`readers.pinative`: 10 s on hera, 30 s for a remote) and a tick.
 SETTLE_LOCAL_S, SETTLE_REMOTE_S = 25.0, 65.0
-SETTLE_PASS_S = 75.0
 _READ_TOOLS = ("pi", "claude")  # the tools whose sessions' own records the reader reads, wherever they are
 # Why no call's own item claims a card that is shown (`NativeAsks._unclaimed`), a code of this fixed list:
 # `not_read`, its session is none that a reader reads, no reader at all, a session that the catalog does not list,
@@ -229,34 +223,11 @@ def _cards(items: list[dict]) -> dict[str, list[dict]]:
     return found
 
 
-def _answers(item: dict) -> bool:
-    """Whether a tap can answer `item` as it is shaped: no mark keeps it for the terminal, and an option is
-    enabled; or, for a call's own item, its Reply is, so that words of John's own answer it, typed by the gateway
-    itself (C8.19; a question with no options has no other way, CC-166)."""
-    reply = item.get("escapes", {}).get("reply") or {}
-    # A box seen at its editor of a typed answer (CC-168) is a call that the inbox answers still: where its box
-    # stands is the screen's word of a moment, and never changes which of a call's item and a card is the row
-    return item["marks"]["needs_pane"] is None and (
-        bool(item.get("direct")) or any(option["enabled"] or option["disabled_reason"] in (EDITOR_OPEN, EDITOR_HOLDS)
-            for option in item["options"] or ())
-        or (reply.get("enabled") is True and reply.get("via") == NATIVE_TEXT))
-
-
-def _card_is_row(native: dict, cards: list[dict], *, standing: bool = True) -> bool:
+def _card_is_row(native: dict, cards: list[dict]) -> bool:
     """Whether, of `native`, a call's own item as it is shaped or stored, and `cards`, the open router cards of its
-    session, the card is the one row of the box (the module's "One row, not two"): never with no card; always while
-    a card's answer is on its way, or its outcome unsettled, its state other than `open`; and else only where a
-    card can be answered and the call's item cannot, whichever tool's the session is. But where the call's item
-    does not stand yet, `standing` false, a card that is in the stream and that a tap answers was shown first, and
-    keeps the row whatever the call's item could do: no row is shown and then replaced by another that does no
-    more (J91)."""
-    if not cards or broker_owned(native):
-        return False
-    if any(card["state"] != "open" for card in cards):
-        return True
-    if not standing and any(_answers(card) and card["stream"] is not None for card in cards):
-        return True
-    return not _answers(native) and any(_answers(card) for card in cards)
+    session, the card is the one row of the box (the module's "One row, not two"): only while a card's answer, of a
+    gateway before CC-271, is on its way or its outcome unsettled, its state other than `open`."""
+    return not broker_owned(native) and any(card["state"] != "open" for card in cards)
 
 
 def _stood_at(call: dict, at: float) -> bool:
@@ -293,8 +264,7 @@ class NativeAsks:
         # passes go on listing them (`_calls_page`).
         self._boxes_paged: dict[str, set[str]] = {}
         # Settled before it is shown (J91): when each new card (by its row's id) and each new page (by its item's
-        # id) was first seen while no reading newer than it had come, and when each new call that no tap answers
-        # (by its item's id) was first read.
+        # id) was first seen while no reading newer than it had come.
         self._waiting_since: dict[str, float] = {}
         self._shaped_calls: dict[str, dict] | None = None  # this tick's pending calls' items, once shaped
 
@@ -443,25 +413,6 @@ class NativeAsks:
         if self._calls_shaped(snap).get(session.id) is None:
             return "pending_unshaped"
         return "pending_card_is_row"
-
-    def _stands(self, item_id: str) -> bool:
-        """Whether the call's item `item_id` stands: in the stream, or with John's answer on its way."""
-        stored = get_item(self.ctx.db, item_id)
-        return stored is not None and ((stored["stream"] is not None and stored["state"] == "open")
-                                       or stored["state"] in _ON_ITS_WAY)
-
-    def _awaits_pass(self, item_id: str, snap: Snapshot) -> bool:
-        """Whether a new call's item that no tap answers is still to wait before it is stored: a card that a tap
-        does answer may yet take its box, which only the scanner's next pass can say, so it waits for a pass
-        begun after the call was first read, and no longer than SETTLE_PASS_S. Where no approved router copy
-        answers a card at all (`copycaps`, R1), none can, and it waits for nothing."""
-        if not self._caps.r1:
-            return False  # no approved copy answers a card: none can take the box from the call's item
-        first = self._waiting_since.setdefault("call:" + item_id, snap.now)
-        passed = None if snap.state is None else snap.state.pass_result
-        if (passed is not None and passed.started_at > first) or snap.now - first >= SETTLE_PASS_S:
-            return False
-        return True
 
     def _pending(self, session_id: object) -> tuple[str, float] | None:
         """The id of the item of the call that this tick's reading shows pending for the session, and the time of
@@ -616,13 +567,10 @@ class NativeAsks:
         items = open_items(self.ctx.db)
         cards = _cards(items)
         shaped = self._calls_shaped(snap)
-        pending_now = {"call:" + item["id"] for item in shaped.values()}
-        for key in [key for key in self._waiting_since if key.startswith("call:") and key not in pending_now]:
-            del self._waiting_since[key]  # a call that is pending no more, and was never shown
         # The sessions whose box has a card for its row: those with a card and no call's item to stand before it.
         carded = {session_id for session_id, own in cards.items()
                   if session_id not in shaped
-                  or _card_is_row(shaped[session_id], own, standing=self._stands(shaped[session_id]["id"]))}
+                  or _card_is_row(shaped[session_id], own)}
         for session_id in carded:
             self._card_gone_at[session_id] = None
         for session_id in [session_id for session_id in self._card_gone_at if session_id not in carded]:
@@ -649,9 +597,6 @@ class NativeAsks:
                         standing.add(session_id)  # the box's row is the form that his answer is on its way to
                     if waits is not None:
                         continue
-                if stored is None and not _answers(item) and self._awaits_pass(item["id"], snap):
-                    continue  # a card that a tap answers may yet take its box: not shown before that is known (J91)
-                self._waiting_since.pop("call:" + item["id"], None)
                 if stored is not None and stored["stream"] is None:
                     if stored["state"] == "undelivered":
                         # Its answer's tries ended and the record still holds its call pending: the question is

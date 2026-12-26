@@ -1067,5 +1067,3 @@ def test_each_chat_follows_the_catalog_by_its_own_positron_rule(tmp_path):
     ctx.cfg = dataclasses.replace(ctx.cfg, positron_hosts=("hera",))
     tick(ctx, an_engine(ctx), NOW + 5.0)
     assert [get_item(ctx.db, f"chat:{sid}")["positron"] for sid in (STEWARD, WORKER, REMOTE)] == [False, True, False]
-
-

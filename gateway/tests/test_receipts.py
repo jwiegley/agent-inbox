@@ -1,12 +1,11 @@
 # gateway/tests/test_receipts.py
-# The receipt helpers that the holds, the router executor and the engine's rule 1 share (Task 30's fix round 1): a
+# The receipt helpers that the holds, the executors and the engine's rule 1 share (Task 30's fix round 1): a
 # receipt made from C11.2's line, the answer an item holds, the item and the row of `answers` given a receipt.
 import json
 
 import pytest
 
 from agent_inbox.clock import ts
-from agent_inbox.executors.router import reply_of
 from agent_inbox.receipts import (as_write, holds_answer, line_receipt, new_receipt, record_receipt, with_receipt,
                                   writer_of)
 
@@ -128,7 +127,7 @@ def test_an_ha_answer_is_kept_under_the_pseudo_device():
     assert writer_of(answer) == "ha" and writer_of({"device_id": "7c1e2b9a40d3", "by": "app"}) == "7c1e2b9a40d3"
     assert writer_of({"via": "ha", "device_id": None}) == "ha" and writer_of({"via": "app", "device_id": "d"}) == "d"
     assert as_write(answer) == {**answer, "device_id": "ha", "path": "watch"}
-    assert reply_of(as_write({**answer, "via": "iphone", "path": "notification"})["device_id"], "iphone", "a") == "app:ha:iphone:a"
+    assert as_write({**answer, "via": "iphone", "path": "notification"})["device_id"] == "ha"
     assert holds_answer(item, "ha", "a") and holds_answer(item, None, "a") and not holds_answer(item, "7c1e2b9a40d3", "a")
     assert as_write({"by": "app", "device_id": "d", "path": "screen"}) == {"by": "app", "device_id": "d", "path": "screen"}
 

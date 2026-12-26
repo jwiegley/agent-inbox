@@ -97,12 +97,6 @@ def test_a_missed_router_read_is_no_evidence_for_a_return_a_new_pass_or_the_firs
     assert (meta_get(ctx.db, "first_start_done"), json.loads(meta_get(ctx.db, "first_start_rows"))["open"]) == (
         "1", [ROW["id"]])
 
-def test_awaiting_confirmation_becomes_uncertain_after_two_minutes(tmp_path):
-    waiting = {**ROW, "status": "awaiting_confirmation", "reply": "app:7c1e2b9a40d3:screen:0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"}
-    ctx, _ = settle(tmp_path, snap([waiting], changed=False, now=T0 + 10), snap([waiting], changed=False, now=T0 + 131))
-    item = get_item(ctx.db, "qna:2b3b5c56de32")
-    assert (item["state"], item["stream"], item["reason"]["text"]) == ("uncertain", "blocking", "Uncertain: check the session")
-
 def test_steward_default_and_listeners(tmp_path):
     ctx = make_ctx(tmp_path)
     seen = []
@@ -115,16 +109,6 @@ def test_steward_default_and_listeners(tmp_path):
         {"nix-steward": dataclasses.replace(files, decisions=files.decisions + tuple(extra))})
     run(engine.tick())
     assert get_item(ctx.db, "stq:nix-steward:nix-4")["state"] == "defaulted" and seen[-1][0] == "stq:nix-steward:nix-4"
-
-def test_submitting_counts_from_first_sight_not_created(tmp_path):
-    card = {**ROW, "created": T0 - 600}
-    seen = {**card, "status": "submitting", "reply": "app:7c1e2b9a40d3:screen:0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"}
-    ctx = make_ctx(tmp_path)
-    engine = Engine(ctx, snap([card], changed=False))
-    run(engine.tick())
-    engine.sources = snap([seen], changed=False, now=T0 + 10)      # seen submitting once
-    run(engine.tick())
-    assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "open"
 
 def test_unreadable_ledger_closes_no_steward_question(tmp_path):
     ctx = make_ctx(tmp_path)
@@ -200,25 +184,8 @@ def test_a_standing_policy_answer_closes_the_card_as_policy(tmp_path):
     assert (item["state"], item["stream"], item["reason"]["text"]) == ("policy", None,
                                                                       "Approved by your standing policy")
 
-def test_an_unconfirmed_app_answer_is_uncertain_at_once(tmp_path):
-    ctx, _ = settle(tmp_path, snap([{**ROW, "status": "unconfirmed", "reply": APP}], changed=False, now=T0 + 5))
-    item = get_item(ctx.db, "qna:2b3b5c56de32")
-    assert (item["state"], item["stream"], item["reason"]["code"]) == ("uncertain", "blocking", "uncertain")
-
-def test_a_recorded_app_answer_settles_the_item_answered(tmp_path):
-    ctx, engine = settle(tmp_path)
-    sending(ctx, "qna:2b3b5c56de32", T0 + 1)
-    heard = listening(engine)
-    engine.sources = snap([{**ROW, "status": "recorded", "reply": APP, "choice": 1}], changed=False, now=T0 + 9)
-    run(engine.tick())
-    item = get_item(ctx.db, "qna:2b3b5c56de32")
-    assert (item["state"], item["stream"], item["reason"]["text"]) == ("answered", None, "Answered 1 · 8 s")
-    assert heard == [("qna:2b3b5c56de32", {"by": "app", "device_id": "7c1e2b9a40d3", "via": None, "path": "screen",
-                                           "answer_id": "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", "choice": "1",
-                                           "at": "2026-11-07T22:20:19.000Z"})]
-
 @pytest.mark.parametrize("reply,choice,state,text", [
-    ("app:ha:iphone:0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", 1, "answered", "Answered 1 from the iPhone"),
+    (APP, 1, "resolved_elsewhere", "Answered at the terminal: 1"),  # an older gateway's: no answer of this one's
     ("bridge:someone", 2, "resolved_elsewhere", "Answered at the terminal: 2"),  # a winner the router does not name
     ("bridge:someone", None, "resolved_elsewhere", "Answered at the terminal"),
 ])
@@ -226,36 +193,6 @@ def test_a_recorded_row_names_its_winner_in_the_history(tmp_path, reply, choice,
     ctx, _ = settle(tmp_path, snap([{**ROW, "status": "recorded", "reply": reply, "choice": choice}], changed=False))
     item = get_item(ctx.db, "qna:2b3b5c56de32")
     assert (item["state"], item["reason"]["text"]) == (state, text)
-
-def test_an_uncertain_card_settles_quietly_and_never_goes_back(tmp_path):
-    waiting = {**ROW, "status": "awaiting_confirmation", "reply": APP}
-    ctx, engine = settle(tmp_path, snap([waiting], changed=False, now=T0 + 10), snap([waiting], changed=False,
-                                                                                      now=T0 + 131))
-    run(Engine(ctx, snap([waiting], changed=False, now=T0 + 140)).tick())  # a restart sees the row for the first time
-    assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "uncertain"
-    heard = listening(engine)
-    engine.sources = snap([{**ROW, "status": "recorded", "reply": APP, "choice": 1}], changed=False, now=T0 + 150)
-    assert run(engine.tick()).closed == 0 and heard == []  # it left no open, held or sending
-    assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "answered"
-
-def test_submitting_is_uncertain_90_s_after_it_was_first_seen(tmp_path):
-    claimed = {**ROW, "status": "submitting", "reply": APP}
-    ctx, _ = settle(tmp_path, snap([claimed], changed=False, now=T0 + 10), snap([claimed], changed=False, now=T0 + 99))
-    assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "open"
-    ctx, _ = settle(tmp_path / "b", snap([claimed], changed=False, now=T0 + 10),
-                    snap([claimed], changed=False, now=T0 + 100))
-    assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "uncertain"
-
-def test_submitting_counts_from_the_items_entry_into_sending_across_a_restart(tmp_path):
-    card = {**ROW, "created": T0 - 600}
-    claimed = {**card, "status": "submitting", "reply": APP}
-    ctx = make_ctx(tmp_path)
-    run(Engine(ctx, snap([card], changed=False)).tick())
-    sending(ctx, "qna:2b3b5c56de32", T0 + 1)  # its latest event at T0 + 2
-    run(Engine(ctx, snap([claimed], changed=False, now=T0 + 91)).tick())
-    assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "sending"
-    run(Engine(ctx, snap([claimed], changed=False, now=T0 + 92)).tick())
-    assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "uncertain"
 
 @pytest.mark.parametrize("row,sessions,hosts,code", [
     (ROW, {}, {"hera": HostState(True, 0.0, T0)}, "session_ended"),
@@ -992,27 +929,7 @@ def test_rule_4_leaves_an_answer_in_sending_to_the_settle_when_its_row_goes_or_i
         item = get_item(ctx.db, "stq:nix-steward:nix-4")
         assert (item["state"], item["answer"], heard) == ("sending", sent["answer"], [])
 
-def test_answered_counts_from_the_tap_of_the_items_own_answer_alone(tmp_path):
-    # The reply names the answer's id under this device; an answer of another device under the same id is not it.
-    ctx, _ = settle(tmp_path)
-    sent = sending(ctx, "qna:2b3b5c56de32", T0 + 1)
-    put_item(ctx.db, {**sent, "answer": {**sent["answer"], "device_id": "aaaaaaaaaaaa"}}, T0 + 2, ctx.tag_key)
-    run(Engine(ctx, snap([{**ROW, "status": "recorded", "reply": APP, "choice": 1}], changed=False,
-                         now=T0 + 9)).tick())
-    item = get_item(ctx.db, "qna:2b3b5c56de32")
-    assert (item["state"], item["reason"]["text"]) == ("answered", f"Answered 1 · {round(T0 + 9 - ROW['created'])} s")
-    assert item["answer"]["receipt"] == sent["answer"]["receipt"]  # not the item's own answer: its receipt stands
-
 # Coverage (Task 26's review, M9).
-
-def test_awaiting_confirmation_is_uncertain_at_120_s_exactly(tmp_path):
-    waiting = {**ROW, "status": "awaiting_confirmation", "reply": APP}
-    ctx, engine = settle(tmp_path, snap([waiting], changed=False, now=T0 + 10),
-                         snap([waiting], changed=False, now=T0 + 129))
-    assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "awaiting_confirmation"
-    engine.sources = snap([waiting], changed=False, now=T0 + 130)
-    run(engine.tick())
-    assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "uncertain"
 
 def test_a_question_asked_again_with_other_labels_keeps_its_own_since(tmp_path):
     other = router_row(id="dddddddddddd", created=ROW["created"] + 60,
@@ -1444,42 +1361,86 @@ def test_a_prose_chat_stays_without_a_clean_pass_begun_after_it_that_finds_no_qu
     assert prose_chat_then(tmp_path, later)["state"] == "open"
 
 
-# Task 8 of the dialog plan: rule 1 closes a Reply and a held Chat that the router recorded by their answer's path,
-# never with `answered` and the escape row's number (C8.8: a Reply or a held Chat settled from the row).
+# Rule 1 and the reads of a card's row since CC-271: the gateway answers no card, so a row that has left `pending` is
+# told of alone, by its status and by Discord's or the policy's reply.
 
-MID = "8d3e1f2a-5b6c-4d7e-9f80-1a2b3c4d5e6f"
+DISCORD, POLICY = "1435990000000000000", "policy:claude-command-approval:1"
 
-def sending_write(ctx, item_id, at, path, choice, text):
-    """The stored item in `sending` with a Reply (`path` text) or a held Chat (`path` chat), its text `text`, as the
-    Reply's and the held Chat's appliers leave it."""
-    item = get_item(ctx.db, item_id)
-    answer = {"answer_id": MID, "by": "app", "device_id": "7c1e2b9a40d3", "via": None, "path": path, "choice": choice,
-              "condition": None, "text": text, "given_at": ts(at), "hold_id": None, "due_at": None,
-              "receipt": {"state": "sending", "code": None, "text": "Sending", "at": ts(at + 1)}, "decision": None}
-    return put_item(ctx.db, {**item, "state": "sending", "stream": None, "answer": answer}, at + 1, ctx.tag_key)
+def gone(item):
+    return item["state"], item["stream"], item["reason"]["code"], item["reason"]["text"]
 
-@pytest.mark.parametrize("path,choice,text,reason", [
-    ("text", "3", "Rename the columns only.", ("answered_text", "Answered (text)")),
-    ("chat", "3", "Run only the fast tests.", ("answered_chat", "Answered 3, then chat")),  # a No, then chat
-    ("chat", "4", None, ("answered_chat", "Continued in the chat")),  # Chat on a menu
-])
-def test_rule_1_closes_a_reply_and_a_held_chat_by_their_paths(tmp_path, path, choice, text, reason):
-    ctx, engine = settle(tmp_path)
-    sending_write(ctx, "qna:2b3b5c56de32", T0 + 1, path, choice, text)
-    reply = f"app:7c1e2b9a40d3:{path}:{MID}"
-    engine.sources = snap([{**ROW, "status": "recorded", "reply": reply, "choice": int(choice)}], changed=False,
-                          now=T0 + 9)
-    heard = listening(engine)
+def tick_over(engine, row, now):
+    """One more tick of `engine`, its memory kept, over the router's `row` at `now`."""
+    engine.sources = snap([{**ROW, **row}], changed=False, now=now)
     run(engine.tick())
-    item = get_item(ctx.db, "qna:2b3b5c56de32")
-    assert (item["state"], item["stream"], (item["reason"]["code"], item["reason"]["text"])) == ("answered", None, reason)
-    assert item["answer"]["receipt"]["state"] == "recorded"
-    assert heard[0][1]["by"] == "app" and heard[0][1]["path"] == path  # the reply read as the app's, by its path
 
-def test_rule_1_closes_another_devices_chat_by_its_path(tmp_path):
-    # a held Chat that the item does not hold, from another device: its path still names the reason
-    ctx, _ = settle(tmp_path, snap([{**ROW, "status": "recorded", "choice": 4,
-                                     "reply": f"app:aaaaaaaaaaaa:chat:{MID}"}], changed=False, now=T0 + 9))
+@pytest.mark.parametrize("status", ["submitting", "awaiting_confirmation", "unconfirmed", "recorded"])
+@pytest.mark.parametrize("left", ["open", "sending"])
+def test_rule_1_closes_an_old_answers_card_at_once_whatever_its_row_says(tmp_path, status, left):
+    # A card whose row an answer of a gateway before CC-271 claimed, `sending` still or not: no call of it is at work,
+    # so it is closed as any row that was answered, and never waits.
+    ctx, engine = settle(tmp_path)
+    if left == "sending":
+        sending(ctx, "qna:2b3b5c56de32", T0 + 1)
+    tick_over(engine, {"status": status, "reply": APP, "choice": 1}, T0 + 9)
+    assert gone(get_item(ctx.db, "qna:2b3b5c56de32")) == ("resolved_elsewhere", None, "answered_in_pane",
+                                                          "Answered at the terminal: 1")
+
+@pytest.mark.parametrize("reply", [APP, DISCORD, POLICY, None])
+def test_rule_1_credits_nobody_for_a_row_that_expired(tmp_path, reply):
+    # no Enter went: an open card neither reads Answered on Discord nor Approved by your standing policy
+    ctx, engine = settle(tmp_path)
+    told = listening(engine)
+    tick_over(engine, {"status": "expired", "reply": reply}, T0 + 5)
+    assert gone(get_item(ctx.db, "qna:2b3b5c56de32")) == ("resolved_elsewhere", None, "question_gone", "Question gone")
+    assert told == [("qna:2b3b5c56de32", None)]
+
+@pytest.mark.parametrize("reply,then,expected", [
+    (DISCORD, "expired", ("resolved_elsewhere", None, "question_gone", "Question gone")),
+    (POLICY, "expired", ("resolved_elsewhere", None, "question_gone", "Question gone")),
+    (DISCORD, "recorded", ("answered_on_discord", None, "answered_on_discord", "Answered on Discord")),
+    (POLICY, "recorded", ("policy", None, "policy", "Approved by your standing policy"))])
+def test_rule_1_credits_discord_or_the_policy_only_once_the_row_has_left_submitting(tmp_path, reply, then, expected):
+    # the router claims a row `submitting` before its walk and may yet write `expired`: a tick between the two reads
+    # nothing from it, so that the card is never closed as answered by a reply whose Enter was never sent (C8.1)
+    ctx, engine = settle(tmp_path)
+    told = listening(engine)
+    tick_over(engine, {"status": "submitting", "reply": reply}, T0 + 5)
     item = get_item(ctx.db, "qna:2b3b5c56de32")
-    assert (item["state"], item["reason"]["code"], item["reason"]["text"]) == ("answered", "answered_chat",
-                                                                               "Continued in the chat")
+    assert (item["state"], item["stream"], told) == ("open", "blocking", [])
+    tick_over(engine, {"status": then, "reply": reply, "choice": None if then == "expired" else 1}, T0 + 10)
+    assert gone(get_item(ctx.db, "qna:2b3b5c56de32")) == expected
+    ((_, winner),) = told
+    assert (None if winner is None else winner["by"]) == (
+        None if then == "expired" else "discord" if reply == DISCORD else "policy")
+
+@pytest.mark.parametrize("reply,code", [(DISCORD, "answered_on_discord"), (POLICY, "policy")])
+def test_a_claim_of_discords_or_the_policys_that_never_settles_is_credited_after_the_routers_longest_run(
+        tmp_path, reply, code):
+    # a router killed between its claim and its settle leaves the row `submitting` for good: the card does not wait
+    # on it for ever, and 120 s after the engine first saw the row so, the reply that claimed it is credited
+    ctx, engine = settle(tmp_path)
+    claimed = {"status": "submitting", "reply": reply}
+    tick_over(engine, claimed, T0 + 5)
+    tick_over(engine, claimed, T0 + 124)
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "open"
+    tick_over(engine, claimed, T0 + 125)
+    item = get_item(ctx.db, "qna:2b3b5c56de32")
+    assert (item["state"], item["reason"]["code"]) == (code, code)
+
+@pytest.mark.parametrize("then,imported", [("expired", False), ("recorded", True)])
+def test_a_policy_answer_is_imported_only_once_its_row_has_left_submitting(tmp_path, then, imported):
+    ctx = make_ctx(tmp_path)
+    with txn(ctx.db):  # the first start ended, having read none of the router's rows
+        ctx.db.execute("INSERT OR REPLACE INTO meta VALUES ('first_start_done', '1')")
+        ctx.db.execute("INSERT OR REPLACE INTO meta VALUES ('first_start_rows', ?)",
+                       (json.dumps({"newest": None, "open": []}),))
+    engine = Engine(ctx, snap([], changed=False))
+    row = {"id": "0000000000e1", "reply": POLICY}
+    tick_over(engine, {**row, "status": "submitting"}, T0 + 5)
+    assert get_item(ctx.db, "qna:0000000000e1") is None  # the router is still at its walk: nothing is approved yet
+    tick_over(engine, {**row, "status": then, "choice": None if then == "expired" else 1}, T0 + 10)
+    item = get_item(ctx.db, "qna:0000000000e1")
+    assert (item is not None) is imported
+    if imported:
+        assert (item["reason"]["code"], item["reason"]["text"]) == ("policy", "Approved by your standing policy")
