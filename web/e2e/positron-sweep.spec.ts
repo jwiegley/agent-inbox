@@ -31,13 +31,13 @@
 // dev-menu's chat by `Chat with the session`, which has hera open the chat,
 // or make it, and types nothing (C3.4), as chat.spec.ts's
 // `aPersonalChatsDraftSurvivesAReload` does, and hera takes no message of
-// it. It leaves dev-menu at its open menu, and nothing held and nothing
+// it. It leaves dev-menu at its prompt, and nothing held and nothing
 // waiting.
 import type { Page, Route } from "@playwright/test";
 import { cutByALoad, expect, LIVE_WAIT_MS, paced, takeLines, test } from "./fixtures";
 import { answered, listedChat, openSessionChat, ownDevice } from "./support/chat";
 import { readEnv } from "./support/env";
-import { openForm } from "./support/fleet";
+import { answerMenuInThePane } from "./support/fleet";
 import { dump, goOffline, goOnline, kept, live, member, outbox, takeTheCut } from "./support/page";
 
 const MENU = "dev-menu";
@@ -138,7 +138,8 @@ async function loadedFarBehind(page: Page, away: Away): Promise<void> {
 
 test("aResyncKeepsAPersonalChatsWordsAndLeavesNoWordOfOneThatTurnedPositron", async ({ fresh, guard, browserName }) => {
   test.setTimeout(SWEEP_TEST_MS);
-  openForm(MENU);
+  // dev-menu at its prompt: its chat takes a message.
+  await answerMenuInThePane();
   const { page, seen } = await ownDevice(fresh, 0);
   await openSessionChat(page, MENU);
   const id = (await page.getByTestId("chat").getAttribute("data-item")) ?? "";

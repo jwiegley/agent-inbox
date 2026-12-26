@@ -79,7 +79,7 @@ import {
   AFTER_FROM, agentsAfter, BEFORE_FROM, box, chatRow, listedChat, listTop, longChat, message, openChat, openSessionChat, ownDevice, reopened, REPLY_WAIT_MS, said, touchScroll, wheel,
 } from "./support/chat";
 import { readEnv } from "./support/env";
-import { answerMenuInThePane, later, openForm, paneHolds, scan, STRICT_TAKEN, typedIn, typedOnce } from "./support/fleet";
+import { atItsPrompt, declareAtADialog, later, openForm, scan, typedIn, typedOnce } from "./support/fleet";
 import {
   ACT_WAIT_MS, alter, dump, FRAMES_MS, HOLD_S, letPass, member, openStream, RECORDED_WAIT_MS, ROW_WAIT_MS, setHold, SETTLE_MS, stopClock, WRITE_WAIT_MS,
 } from "./support/page";
@@ -413,7 +413,7 @@ async function heldInALongChat(
   fresh: BrowserContext,
   p: { says: string | null; answered?: boolean; long?: (page: Page, chatId: string) => Promise<() => Promise<void>> },
 ): Promise<Stage> {
-  openForm(MENU);
+  await declareAtADialog();
   const { page, seen } = await ownDevice(fresh, 0);
   await openSessionChat(page, MENU);
   const chatId = (await page.getByTestId("chat").getAttribute("data-item")) ?? "";
@@ -426,8 +426,8 @@ async function heldInALongChat(
     await expect(message(page, held).getByTestId("send-again")).toBeVisible();
   }
   if (p.answered === true) {
-    await answerMenuInThePane();
-    await paneHolds(MENU, STRICT_TAKEN);
+    atItsPrompt();
+    later(MENU, "The policy is settled.", { unposted: true });
   }
   const restore = await (p.long ?? ((one: Page) => longChat(one, { before: BEFORE, after: AFTER })))(page, chatId);
   try {
@@ -1367,8 +1367,10 @@ test("theUndoStripMovesNoSendAgainOfTheList", async ({ fresh }, info) => {
     const pinned = page.getByTestId("pinned");
     await expect(pinned).toHaveCount(1);
     const menu = (await pinned.getAttribute("data-item")) ?? "";
-    const option = pinned.getByTestId("option").and(page.locator('[data-key="1"]'));
+    const option = pinned.getByTestId("option").and(page.locator('[data-key="A"]'));
     await expect(option).toBeVisible();
+    atItsPrompt();
+    const typed = typedIn(MENU);
     await scrolledTo(page, phone, again);
     await expect(list, "the list stands away from its end").not.toHaveAttribute("data-at-end");
     await page.waitForTimeout(AFTER_A_SCROLL_MS);
@@ -1403,8 +1405,8 @@ test("theUndoStripMovesNoSendAgainOfTheList", async ({ fresh }, info) => {
     await expect(list).not.toHaveAttribute("data-at-end");
 
     // The one answer went by the pinned bar, and the session took it in its pane.
-    expect(seen.bodies("POST", "/v1/items/" + menu + "/answer").map((body) => [member(body, "choice"), member(body, "path")])).toEqual([["1", "screen"]]);
-    await paneHolds(MENU, STRICT_TAKEN);
+    expect(seen.bodies("POST", "/v1/items/" + menu + "/answer").map((body) => [member(body, "choice"), member(body, "path")])).toEqual([["A", "screen"]]);
+    await typedOnce(MENU, typed, "> Keep");
   } finally {
     await stage.restore();
   }

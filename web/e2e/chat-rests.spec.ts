@@ -84,7 +84,7 @@ import { PROSE, SYNCS } from "./support/appPage";
 import { answered, box, chatRow, listedChat, listTop, longChat, openChat, openSessionChat, ownDevice, pinnedOf, said, served, wheel } from "./support/chat";
 import { digestOf, objectOf } from "./support/digest";
 import { readEnv } from "./support/env";
-import { openForm } from "./support/fleet";
+import { declareAtADialog } from "./support/fleet";
 import { ACT_WAIT_MS, alter, backToTheStream, itemWrites, question, RECORDED_WAIT_MS, rowOf, ROW_WAIT_MS, setVisibility, stopClock, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
 
@@ -528,7 +528,7 @@ test("aMessageThatJoinsLeavesAListAtItsEndAsItIsUnderAMouseAtRestUntilTheMouseHa
 test("aRoomHeldUnderOneChatIsNotLeftUnderTheChatThatAKeyGoesOnTo", async ({ fresh }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a mouse");
   test.setTimeout(RESTS_TEST_MS);
-  openForm(MENU);
+  await declareAtADialog();
   const { page, seen } = await ownDevice(fresh, 0);
   // dev-menu's chat as a row: where the stream holds none, one message said in the chat pushed over the menu's item brings it there (C3.4).
   await expect(question(page, MENU), "dev-menu's question").toBeVisible({ timeout: ROW_WAIT_MS });

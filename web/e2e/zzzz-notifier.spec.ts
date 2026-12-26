@@ -44,9 +44,7 @@ import { expect, paced, test } from "./fixtures";
 import { openHealth, openHistory, openSettings, syncNow, toTheStream } from "./support/appPage";
 import { openChat } from "./support/chat";
 import { readEnv } from "./support/env";
-import {
-  askSteward, declare, dropSteward, fleetFile, MENU_OPEN, openForm, paneKeys, paneText, pauseLoop, queueOff, queueOn, resumeLoop, scan, STRICT_TAKEN,
-} from "./support/fleet";
+import { askSteward, declare, DIALOG_OPEN, dropSteward, fleetFile, MENU_OPEN, openForm, paneKeys, paneText, queueOff, queueOn, scan, STRICT_TAKEN } from "./support/fleet";
 import { conductorRow, openFleet } from "./support/fleetPage";
 import { inbox, resetBreaker, revoke } from "./support/gateway";
 import { haCalls, phoneProfile, report, standing, startFakeHa, tap, untilCard, withHa, withoutHa } from "./support/notifier";
@@ -80,8 +78,7 @@ const OUTAGE_TEST_MS = 600_000;
 
 // The sessions of the fleet that the rows ask through, by their titles, and the steward by its conductor's name and by its pane's session.
 const MENU = "dev-menu", PERMISSION = "dev-permission", PROSE = "dev-prose", STEWARD = "dev-steward";
-// What dev-permission's pane shows while its dialog is open, and what it says once the dialog has taken Yes.
-const DIALOG_OPEN = "Do you want to proceed?";
+// What dev-permission's pane says once its dialog has taken Yes.
 const TESTS_PASS = "The fixture tests pass.";
 // What each form's pane shows while the form is open.
 const OPEN: Readonly<Record<string, string>> = { [MENU]: MENU_OPEN, [PERMISSION]: DIALOG_OPEN };
@@ -100,11 +97,6 @@ const REASON_WAIT_MS = 60_000;
 const HEALTH_WAIT_MS = 60_000;
 // The plan's own limits: a withdrawal after a pane's answer, the outage's line, the summary on the fake's return, and a report's notice.
 const WITHDRAWN_MS = 90_000;
-// How long row 5's card stands before its menu is answered in the pane, as row 9 of phase2d.spec.ts leaves its own:
-// hera lists its own sessions every 10 s, and reads a card's session at once only at the first listing that shows
-// the session out of its menu after one that showed it there (C1.8's rule 7); a menu answered before any listing
-// showed it is read at the rule's own pace, once a minute.
-const LISTED_WAIT_MS = 15_000;
 const DOWN_MS = 240_000;
 const SUMMARY_MS = 120_000;
 const NOTICE_MS = 15_000;
@@ -446,7 +438,7 @@ test("row2ARiskyAnswerWaitsForTheUnlock", async ({ page }) => {
 test("rows3And4LaterPostsNothingAndTheWatchAnswers", async ({ page }) => {
   test.setTimeout(CARD_TEST_MS);
   await openStream(page);
-  // The dialog's card: dev-menu's, a routine question with a recommended option, carries its answers and Open and no Later (C7.2).
+  // The dialog's card carries Later, as a card of a question with no recommended option does (C7.2).
   const card = await freshCard(page, PERMISSION);
   expect(card.buttons.map((button) => button.button), "the buttons of the dialog's card").toContain("later");
   // Later is dropped on the phone: the tool posts nothing (its status 0), the question stays in the stream, and the dialog stands.
@@ -473,25 +465,13 @@ test("row5APaneAnswerWithdrawsTheCardAndTheRow", async ({ page }) => {
   await expect(asked).toBeVisible({ timeout: ROW_WAIT_MS });
   const item = (await asked.getAttribute("data-item")) ?? "";
   const record = haCalls().length;
-  // The menu is answered in its pane once hera has listed the session at it, and the fleet's loop is held still
-  // from the keys until the card is withdrawn, as in row 9 of phase2d.spec.ts (web/README.md, "Row 9 holds the
-  // fleet's loop still"): a question answered in its pane leaves by whichever of hera's rules sees the pane first,
-  // and a pass of the scanner that found no question there before hera's own read of the session would close the
-  // card `Question gone`, which is no line of this row's. The integration pass of J82 met that in each of two
-  // whole runs of this file, the keys having come within seconds of the card.
-  await page.waitForTimeout(LISTED_WAIT_MS);
-  pauseLoop();
-  try {
-    paneKeys(MENU, ["1", "Enter"]);
-    // The card's replacement, which says how the question ended, and after it the clear.
-    await expect.poll(() => {
-      const calls = callsUnder(card.tag, record);
-      const line = calls.findIndex((call) => call.op === "notify" && call.body.includes(IN_THE_PANE));
-      return line !== -1 && calls.slice(line + 1).some((call) => call.op === "clear") ? "withdrawn" : calls;
-    }, { message: "the fake took `" + IN_THE_PANE + "` under the card's tag, and a clear after it", timeout: WITHDRAWN_MS }).toBe("withdrawn");
-  } finally {
-    resumeLoop();
-  }
+  paneKeys(MENU, ["1", "Enter"]);
+  // The card's replacement, which says how the question ended, and after it the clear.
+  await expect.poll(() => {
+    const calls = callsUnder(card.tag, record);
+    const line = calls.findIndex((call) => call.op === "notify" && call.body.includes(IN_THE_PANE));
+    return line !== -1 && calls.slice(line + 1).some((call) => call.op === "clear") ? "withdrawn" : calls;
+  }, { message: "the fake took `" + IN_THE_PANE + "` under the card's tag, and a clear after it", timeout: WITHDRAWN_MS }).toBe("withdrawn");
   await expect(rowOf(page, item), "the row of the question that the pane answered").toHaveCount(0, { timeout: ROW_WAIT_MS });
   row5 = { tag: card.tag, item };
 });

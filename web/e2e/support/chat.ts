@@ -73,19 +73,6 @@ export async function capabilities(page: Page): Promise<Record<string, boolean>>
   return carried;
 }
 
-// Whether the approved router copy takes No, then chat, R8's Chat on a
-// permission dialog (C8.9's `no_then_chat`; C1.2): read by `capabilities`,
-// so the page is loaded again, and awaited here until it is live again. The
-// copy of abe264a carries it; the director's corrected line, 01a6eb0, does
-// not, and hera then serves a permission dialog's Chat disabled. A case of
-// that Chat asks this first, once its page is at the stream and before it
-// opens anything, and asserts what the app shows either way.
-export async function carriesNoThenChat(page: Page): Promise<boolean> {
-  const carried = await capabilities(page);
-  await live(page);
-  return carried["no_then_chat"] === true;
-}
-
 // The row of the chat of the session `title`: the last row of that title whose kind is `chat`.
 export function chatRow(page: Page, title: string): Locator {
   return row(page, title, ["chat"]);

@@ -35,7 +35,7 @@ import { expect, LIVE_WAIT_MS, pairIn, takeLines, test } from "./fixtures";
 import { SYNCS } from "./support/appPage";
 import { CONFLICT_LINE, digestOf, HEX64, objectOf, withItem, ZEROS } from "./support/digest";
 import { readEnv } from "./support/env";
-import { declare, MENU_OPEN, openForm, paneText, scan } from "./support/fleet";
+import { declare, MENU_OPEN, openForm, paneText, scan, STRICT } from "./support/fleet";
 import { resetBreaker, uniqueName } from "./support/gateway";
 import {
   alter, backToTheStream, itemWrites, LIST_SETTLE_MS, member, open, openItem, openStream, question, RECORDED_WAIT_MS, ROW_WAIT_MS, rowButton, rowOf, setVisibility, swipe,
@@ -47,8 +47,8 @@ import type { Watched } from "./support/page";
 const EARLIER = "dev-menu (earlier)";
 // How long the bar has to say that the item changed, once hera has refused an answer to it.
 const CHANGED_WAIT_MS = 10_000;
-// Every read of one of the router's cards, whole: the path ends with the item's id, so no write to the item is named.
-const CARD_READS = "**/v1/items/qna:*";
+// Every read of a question that a session asks by its own call, whole: the path ends with the item's id, so no write to the item is named.
+const CARD_READS = "**/v1/items/page:*";
 // A test that pairs a device of its own, waits for the fleet's question and has answers refused in turn.
 const ROWS_TEST_MS = 240_000;
 // What a full swipe on dev-menu's row names before the finger lifts: its recommended option.
@@ -163,7 +163,7 @@ test("aTapOnAVersionHeraNoLongerHoldsIsRefusedAndTheBarThenReadsChanged", async 
   expect(answersTo(seen, id)[0]?.digest, "the digest of the version shown").toBe(shown);
   expect(shown, "the digest of hera's own item").not.toBe(heras);
   // The strip says that it was not sent, of the answer and of the session as the version shown named it, with hera's line (John's word of 2026-12-05).
-  await expect(page.getByTestId("strip-line")).toHaveText("Not sent \u00B7 Strict \u00B7 " + EARLIER + " \u00B7 Item changed: look again.");
+  await expect(page.getByTestId("strip-line")).toHaveText("Not sent \u00B7 " + STRICT + " \u00B7 " + EARLIER + " \u00B7 Item changed: look again.");
   // Since J104 the screen went on at the press, and hera's refusal brings nothing back: the strip says why, the
   // item is a row of the list again, and the screen is not taken back to it. In one column the list is one step
   // back from the item the pass went on to; where the pass ended at his press the list is in front already.

@@ -56,7 +56,7 @@ import { expect, LIVE_WAIT_MS, test } from "./fixtures";
 import { LIMITED, noNotice, noticeRow, openHealth, openHistory, openSettings, PROSE, raiseNotice, takeSettingsReports, toTheStream } from "./support/appPage";
 import { openSessionChat, ownDevice } from "./support/chat";
 import { readEnv } from "./support/env";
-import { openForm } from "./support/fleet";
+import { declareAtADialog, openForm } from "./support/fleet";
 import { lastFleet, noteFleet, openFleet, openSession } from "./support/fleetPage";
 import { ACT_WAIT_MS, HAND_MS, HOLD_S, itemWrites, letPass, member, onlyQuestions, open, openItem, openStream, question, ROW_START, ROW_WAIT_MS, rowButton, rowOf, SETTLE_MS, stopClock,
   takeSelectReports, waitedOut, watch, WRITE_WAIT_MS } from "./support/page";
@@ -525,7 +525,7 @@ test("commandKWorksInsideAFieldAndABareKeyDoesNot", async ({ fresh }, info) => {
 test("aComposerKeepsItsKeysWithControl", async ({ fresh }, info) => {
   test.skip(onAPhone(info), "the desktop projects: a keyboard");
   test.setTimeout(KEYS_TEST_MS);
-  openForm(MENU);
+  await declareAtADialog();
   const { page } = await ownDevice(fresh, NO_HOLD);
   // dev-menu's chat, opened from its question's menu, which types nothing: its composer, with two letters in it.
   await expect(question(page, MENU)).toBeVisible({ timeout: ROW_WAIT_MS });

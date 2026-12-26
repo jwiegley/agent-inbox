@@ -13,10 +13,10 @@ import { fixture } from "../test/support/node";
 import { expect, measured, pairIn, test } from "./fixtures";
 import { proseAsItBegan } from "./support/began";
 import { digestOf, objectOf } from "./support/digest";
-import { answerMenuInThePane, declare, later, menuOf, openForm, paneKeys, pauseLoop, resumeLoop, scan, settleMenu } from "./support/fleet";
+import { answerDialogInThePane, answerMenuInThePane, declare, later, openForm, pauseLoop, resumeLoop, scan, settleMenu, STRICT } from "./support/fleet";
 import { chatRow, openChat } from "./support/chat";
 import { uniqueName } from "./support/gateway";
-import { goOffline, goOnline, join, LIST_SETTLE_MS, listedIds, longStream, middleOf, nextOf, open, openListAnew, openStream, option, pressAtRest, question, ROW_START, ROW_WAIT_MS, rowButton, rowOf, SECOND_WORD_MS, sectionOf, SETTLE_MS, setVisibility, takeCutLines, takeSelectReports, waitedOut,
+import { aPollThatChanges, goOffline, goOnline, join, LIST_SETTLE_MS, listedIds, longStream, middleOf, nextOf, open, openListAnew, openStream, option, pressAtRest, question, ROW_START, ROW_WAIT_MS, rowButton, rowOf, SECOND_WORD_MS, sectionOf, SETTLE_MS, setVisibility, takeCutLines, takeSelectReports, waitedOut,
   WRITE_WAIT_MS } from "./support/page";
 import { heldOnTheStream, holdTheStream, letTheStreamGo, movedOver, streamsCanBeHeld, watchPanel, watchPoint, watchRows } from "./support/still";
 import type { Watched } from "./support/still";
@@ -671,12 +671,13 @@ test("aRowHeraTakesOverHisTapLeavesWhenHeScrollsTheList", async ({ fresh }, info
 // on the question he reads.
 test("aQuestionThatChangesLeavesItsRowAsItWasAndItsNewFormAtTheEnd", async ({ fresh }) => {
   test.setTimeout(240_000);
-  await answerMenuInThePane();
-  menuOf("form");
+  const { page } = await pairIn(fresh, uniqueName("still"));
+  await openStream(page);
+  const asked = await aPollThatChanges(page);
   try {
-    const { page } = await pairIn(fresh, uniqueName("still"));
-    await atTheList(page);
-    const menu = question(page, "dev-menu"), id = (await menu.getAttribute("data-item")) ?? "";
+    const { id } = asked, menu = rowOf(page, id);
+    await expect(menu).toBeVisible({ timeout: ROW_WAIT_MS });
+    await page.waitForTimeout(SECOND_WORD_MS);
     const first = (await menu.getByTestId("row-line").textContent()) ?? "";
     await menu.scrollIntoViewIfNeeded();
     const box = await menu.boundingBox();
@@ -684,8 +685,7 @@ test("aQuestionThatChangesLeavesItsRowAsItWasAndItsNewFormAtTheEnd", async ({ fr
     await page.mouse.move(box.x + ROW_START.x, box.y + ROW_START.y);
     await waitedOut(page, LIST_SETTLE_MS);
     const end = await watchRows(page);
-    paneKeys("dev-menu", ["Enter"]);
-    scan();
+    await asked.changes();
     const was = page.locator('[data-testid="row"][data-was="' + id + '"]');
     await expect(was, "the row of what was").toBeVisible({ timeout: ROW_WAIT_MS });
     await page.waitForTimeout(AFTER_MS);
@@ -694,10 +694,10 @@ test("aQuestionThatChangesLeavesItsRowAsItWasAndItsNewFormAtTheEnd", async ({ fr
     expect([seen.came, seen.stale], "the item's row came, and the row that stood says what became of its item").toEqual([[id + " (anew)"], { [id]: "changed: Changed: see the end" }]);
     await expect(was.getByTestId("row-line"), "the row of what was reads what it read").toHaveText(first);
     const anew = rowOf(page, id);
-    await expect(anew.getByTestId("row-line"), "the item's row reads the second step's words").not.toHaveText(first);
+    await expect(anew.getByTestId("row-line"), "the item's row reads the new question").not.toHaveText(first);
     expect(await sectionOf(anew), "the part of the list the item's row stands in").toBe("new");
   } finally {
-    settleMenu();
+    await asked.end();
   }
 });
 
@@ -808,12 +808,11 @@ test("whatStandsUnderARestingPointerIsChangedByNoHandButHis", async ({ fresh, gu
     await answerMenuInThePane();
     await expect(page.locator('[data-testid="row"][data-was="' + menu + '"]'), "the row of what was, over the pointer").toBeVisible({ timeout: ROW_WAIT_MS + 30_000 });
     await page.waitForTimeout(AFTER_MS);
-    // A question comes, and changes: dev-menu's form, whose first step is answered at its terminal.
-    menuOf("form");
-    await expect(question(page, "dev-menu")).toBeVisible({ timeout: ROW_WAIT_MS });
+    // A question comes, and changes.
+    const changing = await aPollThatChanges(page);
+    await expect(rowOf(page, changing.id)).toBeVisible({ timeout: ROW_WAIT_MS });
     await page.waitForTimeout(SECOND_WORD_MS);
-    paneKeys("dev-menu", ["Enter"]);
-    scan();
+    await changing.changes();
     await page.waitForTimeout(SECOND_WORD_MS);
     const seen = await end();
     expect(seen.frames, "the frames read").toBeGreaterThan(100);
@@ -999,7 +998,7 @@ test("aTailTakenAtTheFootDoesNotMoveTheRestingControl", async ({ fresh }, info) 
   await page.waitForTimeout(AFTER_MS);
   const point = await endPoint(), rows = await endRows();
   const menuId = await menu.getAttribute("data-item");
-  expect(point.stood, "the watch began on dev-menu's first answer").toBe("row " + menuId + " | row-action answer:1 | Strict");
+  expect(point.stood, "the watch began on dev-menu's first answer").toBe("row " + menuId + " | row-action answer:1 | " + STRICT);
   expect(rows.stood.at(-1), "the watched tail was the poll").toBe(asked);
   expect(rows.wasFrames[asked] ?? 0, "the tail was never painted as a row of what was").toBe(0);
   expect([point.changed, point.replaced, point.takes], "the control under the pointer").toEqual([[], [], true]);
@@ -1017,6 +1016,8 @@ test("aTailTakenAtTheFootDoesNotMoveTheRestingControl", async ({ fresh }, info) 
 
 test("aTakenOnlyRowLeavesNoBlankHeldRoom", async ({ fresh, guard, browserName }) => {
   test.setTimeout(240_000);
+  // The fleet's one risky poll is answered, so that the filter below shows the test's own alone.
+  await answerDialogInThePane();
   const { page } = await pairIn(fresh, uniqueName("still-empty"));
   await page.setViewportSize({ width: 390, height: 300 });
   await atTheList(page);
@@ -1029,7 +1030,7 @@ test("aTakenOnlyRowLeavesNoBlankHeldRoom", async ({ fresh, guard, browserName })
   await page.getByTestId("filter-risky").check();
   await page.getByTestId("filter-done").click();
   const rows = page.locator('[data-testid="stream"] [data-testid="row"]');
-  await expect(rows).toHaveCount(1);
+  await expect(rows).toHaveCount(1, { timeout: ROW_WAIT_MS });
   await expect(poll).toBeVisible();
   await page.waitForTimeout(SECOND_WORD_MS);
   await waitedOut(page, LIST_SETTLE_MS);
@@ -1048,6 +1049,8 @@ test("aTakenOnlyRowLeavesNoBlankHeldRoom", async ({ fresh, guard, browserName })
 test("aVisibleFilterControlStaysUnderTheRestingPointerWhenTheOnlyRowLeaves", async ({ fresh, guard, browserName }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a mouse");
   test.setTimeout(240_000);
+  // The fleet's one risky poll is answered, so that the filter below shows the test's own alone.
+  await answerDialogInThePane();
   const { page } = await pairIn(fresh, uniqueName("still-empty-tool"));
   await page.setViewportSize({ width: 1280, height: 230 });
   await atTheList(page);
@@ -1060,7 +1063,7 @@ test("aVisibleFilterControlStaysUnderTheRestingPointerWhenTheOnlyRowLeaves", asy
   await page.getByTestId("filter-risky").check();
   await page.getByTestId("filter-done").click();
   const rows = page.locator('[data-testid="stream"] [data-testid="row"]');
-  await expect(rows).toHaveCount(1);
+  await expect(rows).toHaveCount(1, { timeout: ROW_WAIT_MS });
   await page.waitForTimeout(SECOND_WORD_MS);
   await waitedOut(page, LIST_SETTLE_MS);
   const scroller = page.locator('[data-testid="stream"]').locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " scroll ")][1]');
@@ -1091,6 +1094,8 @@ test("aVisibleFilterControlStaysUnderTheRestingPointerWhenTheOnlyRowLeaves", asy
 test("anOpenFilterMenuStaysUnderTheRestingPointerWhenTheLastRowsLeave", async ({ fresh, guard, browserName }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: an overhanging filter menu");
   test.setTimeout(240_000);
+  // The fleet's one risky poll is answered, so that the filter below shows the test's own alone.
+  await answerDialogInThePane();
   const { page } = await pairIn(fresh, uniqueName("still-empty-menu"));
   await page.setViewportSize({ width: 1280, height: 270 });
   await atTheList(page);
@@ -1105,7 +1110,7 @@ test("anOpenFilterMenuStaysUnderTheRestingPointerWhenTheLastRowsLeave", async ({
   await page.getByTestId("filter-risky").check();
   await page.getByTestId("filter-done").click();
   const rows = page.locator('[data-testid="stream"] [data-testid="row"]');
-  await expect(rows).toHaveCount(2);
+  await expect(rows).toHaveCount(2, { timeout: ROW_WAIT_MS });
   await page.waitForTimeout(SECOND_WORD_MS);
   await waitedOut(page, LIST_SETTLE_MS);
   await page.getByTestId("filter-open").click();
@@ -1169,6 +1174,7 @@ const HELD_ANSWER = "__stillHeldAnswer";
 // a room taller than the scroller's whole view.)
 test("aTakingThatTakesTheShownRowsAndBringsOneRowLeavesNoScreenOfBlankRoom", async ({ fresh, guard, browserName }) => {
   test.setTimeout(240_000);
+  await answerDialogInThePane();
   const { page } = await pairIn(fresh, uniqueName("still-taken"));
   await page.setViewportSize({ width: 390, height: 420 });
   const read: unknown = JSON.parse(fixture("c17-poll"));
@@ -1195,7 +1201,7 @@ test("aTakingThatTakesTheShownRowsAndBringsOneRowLeavesNoScreenOfBlankRoom", asy
     await page.getByTestId("filter-risky").check();
     await page.getByTestId("filter-done").click();
     const rows = page.locator('[data-testid="stream"] [data-testid="row"]');
-    await expect(rows, "the list, filtered to the test's five polls").toHaveCount(5);
+    await expect(rows, "the list, filtered to the test's five polls").toHaveCount(5, { timeout: ROW_WAIT_MS });
     await waitedOut(page, LIST_SETTLE_MS);
     const scroller = page.locator('[data-testid="stream"]').locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " scroll ")][1]');
     await scroller.evaluate((one) => { one.scrollTop = one.scrollHeight; });
@@ -1297,6 +1303,7 @@ interface RunStage {
 const HELD_REST_MS = 600;
 
 async function aRunUnderAMouseAtRest(fresh: Parameters<typeof pairIn>[0], name: string): Promise<RunStage> {
+  await answerDialogInThePane();
   const { page } = await pairIn(fresh, uniqueName(name));
   await page.setViewportSize({ width: 390, height: 420 });
   const read: unknown = JSON.parse(fixture("c17-poll"));
@@ -1325,7 +1332,7 @@ async function aRunUnderAMouseAtRest(fresh: Parameters<typeof pairIn>[0], name: 
     await page.getByTestId("filter-risky").check();
     await page.getByTestId("filter-done").click();
     const rows = page.locator('[data-testid="stream"] [data-testid="row"]');
-    await expect(rows, "the list, filtered to the test's eight polls").toHaveCount(8);
+    await expect(rows, "the list, filtered to the test's eight polls").toHaveCount(8, { timeout: ROW_WAIT_MS });
     await waitedOut(page, LIST_SETTLE_MS);
     const scroller = page.locator('[data-testid="stream"]').locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " scroll ")][1]');
     // The rows in their order, each by its item, with its top and its height in what scrolls; and how far the scroller goes.
@@ -1699,6 +1706,7 @@ test("aRowOfWhatWasStandsUnderAMouseAtRestThroughTheKeyMapAndAPressAtRestAnswers
 test("aRowOfWhatWasStandsUnderAMouseAtRestThroughASheetOfTheItemsScreenBesideTheList", async ({ fresh, guard, browserName }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the desktop projects: a mouse at rest, and an item's screen beside the list");
   test.setTimeout(240_000);
+  await answerDialogInThePane();
   const { page } = await pairIn(fresh, uniqueName("still-item-sheet"));
   const sample = objectOf(JSON.parse(fixture("c17-poll")) as unknown);
   const poll = async (n: number, over: Record<string, unknown> = {}): Promise<Record<string, unknown>> => {
@@ -1726,7 +1734,7 @@ test("aRowOfWhatWasStandsUnderAMouseAtRestThroughASheetOfTheItemsScreenBesideThe
     await page.getByTestId("filter-risky").check();
     await page.getByTestId("filter-done").click();
     const rows = page.locator('[data-testid="stream"] [data-testid="row"]');
-    await expect(rows, "the list, filtered to the test's eight polls").toHaveCount(8);
+    await expect(rows, "the list, filtered to the test's eight polls").toHaveCount(8, { timeout: ROW_WAIT_MS });
     // The first poll's screen, in the pane beside the list: the list stands as it was.
     const shownId = await open(page, rowOf(page, ids[0] ?? ""));
     await expect(rows, "the list, beside the item's screen").toHaveCount(8);
@@ -1805,25 +1813,22 @@ test("aRowOfWhatWasStandsUnderAMouseAtRestThroughASheetOfTheItemsScreenBesideThe
 // The same rule on an item's own page (src/ui/item/Panel.tsx, `kept.seen`): an option he can see is never moved,
 // relabelled or taken from under him. Until 2026-12-03 an item whose question was answered at its terminal while he
 // read it lost its options in one drawing, and the panel was laid out anew around the line that took their place:
-// the first control of the bar stood 107 px lower. Here the first step of dev-menu's form is answered at its
-// terminal while its page is open, so that hera reads the question again and it then asks its second step under the
-// same id. Every control of the panel stands where it stood in every frame, with the words it had, disabled; what
+// the first control of the bar stood 107 px lower. Here a question changes under the same id while its page is open
+// (`aPollThatChanges`). Every control of the panel stands where it stood in every frame, with the words it had, disabled; what
 // the bar says now is laid over the screen's head and reaches no control; and his own press there, Show new version,
-// brings the second step.
+// brings the new question.
 test("anItemsOptionsStandAsTheyWereWhenItsQuestionChangesAndTheNewOnesComeAtHisPress", async ({ fresh }) => {
   test.setTimeout(240_000);
-  await answerMenuInThePane();
-  menuOf("form");
+  const { page } = await pairIn(fresh, uniqueName("still"));
+  await openStream(page);
+  const asked = await aPollThatChanges(page);
   try {
-    const { page } = await pairIn(fresh, uniqueName("still"));
-    await atTheList(page);
-    await open(page, question(page, "dev-menu"));
+    await open(page, rowOf(page, asked.id));
     const options = page.getByTestId("panel").getByTestId("option");
     await expect(options.first()).toBeEnabled({ timeout: ROW_WAIT_MS });
     const first = await options.allTextContents();
     const end = await watchPanel(page);
-    paneKeys("dev-menu", ["Enter"]);
-    scan();
+    await asked.changes();
     const changed = page.getByTestId("item-was").getByTestId("bar-changed");
     await expect(changed, "the bar says that the question changed").toBeVisible({ timeout: ROW_WAIT_MS + 30_000 });
     await page.waitForTimeout(AFTER_MS);
@@ -1834,13 +1839,13 @@ test("anItemsOptionsStandAsTheyWereWhenItsQuestionChangesAndTheNewOnesComeAtHisP
     // Each control stands as it was and takes no press.
     expect(await page.getByTestId("panel").locator("button").evaluateAll((all) => all.map((one) => (one as HTMLButtonElement).disabled)), "each control of the panel").not.toContain(false);
     expect(await options.allTextContents(), "the options, as they read").toEqual(first);
-    // His own press takes the new version: the second step's options, his to answer.
+    // His own press takes the new version: the new question's options, his to answer.
     await changed.click();
     await expect(page.getByTestId("item-was")).toHaveCount(0);
     await expect(options.first()).toBeEnabled({ timeout: ROW_WAIT_MS });
-    expect(await options.allTextContents(), "the second step's options").not.toEqual(first);
+    expect(await options.allTextContents(), "the new question's options").not.toEqual(first);
   } finally {
-    settleMenu();
+    await asked.end();
   }
 });
 
@@ -1970,25 +1975,21 @@ test("aSecondTapWhereHeAnsweredAnswersNothingInsideTheSettleTimeAndTheRowNowTher
   expect([sent, late.second], "what a second tap " + String(late.gap) + " ms after his answer sent, and what it landed on").toEqual([[early.asked, late.asked, under], under + " answer:A"]);
 });
 
-// A form's step whose next one does not come (J223, the owner's word of 2026-12-14: "it holds me while it sends the
-// answer until it shows me the next question. It should always instantly show me the next question"). Until that
-// word he answered a form's step, the step stood for its next one, and where none came the page gave way to the list
-// by itself, 15 s after his press, in one column, and beside the list the pane cleared: rows were drawn where the
-// step's options stood, and the list that came so was held for the rest time (REST_MS of
-// src/core/stream/stillness.ts, `cameUnasked`, which this case measured). Now nothing comes by itself there: at his
-// press the list's top row stands in the step's place, on its own screen, in one column as beside the list. Its
-// options wait their settle time, so that a second press where he pressed, 150 ms after the first, answers nothing;
-// with the fleet's loop held still, so that no next step comes, the screen is the same item's 16 s later, past the
-// time the step used to stand; and one press on its option then answers it.
-test("aFormsStepWhoseNextOneDoesNotComeShowsTheListsTopRowAtHisPressAndNoListComesByItself", async ({ fresh }) => {
+// An answer after which nothing comes (J223, the owner's word of 2026-12-14: "it holds me while it sends the answer
+// until it shows me the next question. It should always instantly show me the next question"). At his press the list's
+// top row stands in the item's place, on its own screen, in one column as beside the list, and no list comes by itself.
+// The options that came wait their settle time, so that a second press where he pressed, 150 ms after the first,
+// answers nothing; with the fleet's loop held still the screen is the same item's 16 s later, past the time that a
+// form's step used to stand for its next one; and one press on its option then answers it.
+test("anAnswerShowsTheListsTopRowAtHisPressAndNoListComesByItself", async ({ fresh }) => {
   test.setTimeout(240_000);
   const phone = test.info().project.name.includes("phone");
-  // From his press on the step to the second press at the same point: inside the settle time of the item that came.
+  // From his press on the option to the second press at the same point: inside the settle time of the item that came.
   const SECOND_PRESS_MS = 150;
-  // How long the step stood for its next one until J223, and a second.
+  // How long a form's step stood for its next one until J223, and a second.
   const STEP_STOOD_MS = 16_000;
   await answerMenuInThePane();
-  menuOf("form");
+  openForm("dev-menu");
   let held = false;
   try {
     const { page } = await pairIn(fresh, uniqueName("still"));
@@ -1998,23 +1999,23 @@ test("aFormsStepWhoseNextOneDoesNotComeShowsTheListsTopRowAtHisPressAndNoListCom
       if (request.method() === "POST" && found !== null) sent.push(decodeURIComponent(found[1] ?? ""));
     });
     await openStream(page);
-    // A poll of another session's, asked after the form: the newest of the questions, which is the list's top row once the list is opened anew.
-    const poll = "ask:" + declare("dev-prose", ["--ask", "Is this the item that stands where he pressed on the form's step?", ...KEEP_OR_NOT]);
+    // A poll of another session's, asked after dev-menu's question: the newest of the questions, which is the list's top row once the list is opened anew.
+    const poll = "ask:" + declare("dev-prose", ["--ask", "Is this the item that stands where he pressed?", ...KEEP_OR_NOT]);
     scan();
     await expect(rowOf(page, poll)).toBeVisible({ timeout: ROW_WAIT_MS });
     await question(page, "dev-menu").waitFor({ timeout: ROW_WAIT_MS });
     await page.waitForTimeout(SECOND_WORD_MS);
     await openListAnew(page);
     await expect(rowOf(page, poll)).toBeVisible({ timeout: ROW_WAIT_MS });
-    const form = (await question(page, "dev-menu").getAttribute("data-item")) ?? "";
+    const menu = (await question(page, "dev-menu").getAttribute("data-item")) ?? "";
     const rows = await listedIds(page);
-    expect([nextOf(rows, form), rows.includes(form)], "the poll is the list's top row, and the form is a row under it: " + rows.join(" ")).toEqual([poll, true]);
+    expect([nextOf(rows, menu), rows.includes(menu)], "the poll is the list's top row, and dev-menu's question is a row under it: " + rows.join(" ")).toEqual([poll, true]);
     await open(page, question(page, "dev-menu"));
     const item = page.getByTestId("item"), first = page.getByTestId("panel").getByTestId("option").first();
     await first.waitFor();
     await page.waitForTimeout(1_000);
     const box = await first.boundingBox();
-    if (box === null) throw new Error("the step's first option has no box");
+    if (box === null) throw new Error("the first option has no box");
     const x = box.x + box.width / 2, y = box.y + box.height / 2;
     // In the page: each press as it comes down, with its time, the item on screen, and what stood under it.
     await page.evaluate(() => {
@@ -2035,33 +2036,33 @@ test("aFormsStepWhoseNextOneDoesNotComeShowsTheListsTopRowAtHisPressAndNoListCom
         await page.mouse.up();
       }
     };
-    // No pass of the fleet's loop meanwhile, so that no next step comes.
+    // No pass of the fleet's loop meanwhile, so that nothing comes.
     pauseLoop();
     held = true;
-    // His answer to the step, and a second press at the same point inside the settle time of what came.
+    // His answer, and a second press at the same point inside the settle time of what came.
     await press();
     await page.waitForTimeout(SECOND_PRESS_MS);
     await press();
-    await expect.poll(() => sent, "his answer to the step").toEqual([form]);
-    // The list's top row stands in the step's place, on its own screen: no list came, and beside the list the pane is not clear.
+    await expect.poll(() => sent, "his answer").toEqual([menu]);
+    // The list's top row stands in the item's place, on its own screen: no list came, and beside the list the pane is not clear.
     await expect(item, "the list's top row, at his press").toHaveAttribute("data-item", poll);
     await expect(item).toHaveAttribute("data-bar", "options");
     if (phone) await expect(page.getByTestId("stream"), "in one column no list stands in the item's place").toBeHidden();
     const made = await taps(), gap = Math.round((made[1]?.[0] ?? 0) - (made[0]?.[0] ?? 0));
-    expect(made[0]?.[1], "what his first press landed on").toBe(form + " option");
+    expect(made[0]?.[1], "what his first press landed on").toBe(menu + " option");
     test.skip(gap >= SETTLE_MS - 40, "the second press came " + String(gap) + " ms after the first: this machine cannot press inside the settle time now");
     // The second press met the item that came, its option waiting or nothing of it under the point: it answered nothing.
     expect(made[1]?.[1], "what a second press " + String(gap) + " ms after his answer landed on").toMatch(new RegExp("^" + poll + " (option disabled|no control)$"));
     await page.waitForTimeout(1_500);
-    expect(sent, "what the two presses sent").toEqual([form]);
-    // Past the time the step used to stand for its next one: the same item, and nothing came by itself.
+    expect(sent, "what the two presses sent").toEqual([menu]);
+    // Past the time that a step used to stand: the same item, and nothing came by itself.
     await page.waitForTimeout(STEP_STOOD_MS);
     await expect(item, "the screen " + String(STEP_STOOD_MS) + " ms on").toHaveAttribute("data-item", poll);
     if (phone) await expect(page.getByTestId("stream")).toBeHidden();
-    expect(sent, "nothing was sent meanwhile").toEqual([form]);
+    expect(sent, "nothing was sent meanwhile").toEqual([menu]);
     // And the item is his to answer: one press on its option.
     await option(page, "A").click();
-    await expect.poll(() => sent, "his answer to the item that came").toEqual([form, poll]);
+    await expect.poll(() => sent, "his answer to the item that came").toEqual([menu, poll]);
   } finally {
     if (held) resumeLoop();
     settleMenu();
@@ -2073,12 +2074,13 @@ test("aFormsStepWhoseNextOneDoesNotComeShowsTheListsTopRowAtHisPressAndNoListCom
 // the pane once the Inbox listed nothing, by the whole count, which a filter leaves as it is: under a filter that hides
 // every row the list read empty and the item stood on beside it. It reads what the list shows now (the view's
 // `showing`; App.tsx): dev-menu's routine question is in the pane, and the filter is set to the polls that are risky,
-// of which the fleet has none (its risky item is a permission's yes or no), so that it hides every row: the pane is
+// of which the fleet has none (dev-permission's, its one risky poll, is answered first), so that it hides every row: the pane is
 // clear. The title keeps the whole number, and the filter's bar says what it hides.
 test("aFilterThatHidesEveryRowLeavesThePaneClearAsAtAnEmptyInbox", async ({ fresh, guard, browserName }, info) => {
   test.skip(info.project.name.endsWith("-phone"), "the projects that draw the list beside the item");
   test.setTimeout(240_000);
   await answerMenuInThePane();
+  await answerDialogInThePane();
   openForm("dev-menu");
   try {
     const { page } = await pairIn(fresh, uniqueName("still"));

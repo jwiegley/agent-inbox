@@ -33,11 +33,11 @@ import { formatWireTime, parseWireTime } from "../src/core/wire/time";
 import { fixture } from "../test/support/node";
 import { expect, LIVE_WAIT_MS, paced, pairIn, takeLines, test, UNAVAILABLE_LINE, VISIBILITY } from "./fixtures";
 import type { Guard } from "./fixtures";
-import { LIMITED, noticeRow, openHealth, openHistory, openSettings, takeSettingsReports } from "./support/appPage";
+import { declaredPoll, LIMITED, noticeRow, openHealth, openHistory, openSettings, takeSettingsReports } from "./support/appPage";
 import { openSessionChat } from "./support/chat";
 import { objectOf, withItem } from "./support/digest";
 import { readEnv } from "./support/env";
-import { declare, openForm, paneKeys, paneText, scan } from "./support/fleet";
+import { declare, endWardenDialog, openForm, paneText, scan, wardenHeld } from "./support/fleet";
 import { openFleet, openSession, paneRequests, setFleet, TOO_MANY_LINE } from "./support/fleetPage";
 import { revoke, uniqueName } from "./support/gateway";
 import { logEvents } from "./support/log";
@@ -51,7 +51,7 @@ import type { Watched } from "./support/page";
 import { holdBack, refuse, tabStops, unnamedControls } from "./support/parity";
 
 // The fixture fleet's sessions that these tests ask through, by their titles.
-const MENU = "dev-menu", PERMISSION = "dev-permission", POSITRON = "dev-positron", IDLE = "dev-idle";
+const MENU = "dev-menu", PERMISSION = "dev-permission", WARDEN = "dev-warden", POSITRON = "dev-positron", IDLE = "dev-idle";
 // What a sweep is given for each screen: a row of the later screens is opened as John opens it, by a load of the
 // stream, the navigation, a row and a control, and each of those has its own wait (as e2e/look.spec.ts gives it).
 const ROW_MS = 30_000;
@@ -60,8 +60,8 @@ const FLEET_TEST_MS = 240_000;
 
 // How many of the first characters of a control's markup a survey of support/parity.ts names it by.
 const NAMED_BY_CHARS = 120;
-// Every read of one of the router's cards, whole: the path ends with the item's id, so no write to the item is named.
-const CARD_READS = "**/v1/items/qna:*";
+// Every read of a question that a session asks by its own call, whole: the path ends with the item's id, so no write to the item is named.
+const CARD_READS = "**/v1/items/page:*";
 // A Markdown context of one link, and where it leads.
 const LINKED = "[fine](https://example.com/a)";
 const LINKED_TO = "https://example.com/a";
@@ -92,8 +92,6 @@ const SHORT = { width: 844, height: 390 }, TALLER = { width: 844, height: 600 };
 // How far a box may hold more than it shows and still count as showing it whole, in CSS pixels.
 const WHOLE_PX = 1;
 
-// What dev-permission's pane shows while its dialog is open.
-const DIALOG_OPEN = "Do you want to proceed?";
 
 // The reasons of the two notices that Select marks read, and for how long the batch is held back on its way to hera.
 const FIRST_HOLD = "first fixture hold", SECOND_HOLD = "second fixture hold";
@@ -603,28 +601,28 @@ test("aShortWindowPutsTheLongPanelBehindItsContextButton", async ({ page, profil
   }
 });
 
-// D.19. The pinned panel collapses while he writes and keeps a command whole: dev-permission's dialog, pinned over
-// its session's chat, shows its options and is whole; with `x` typed into the composer it is collapsed, and its
+// D.19. The pinned panel collapses while he writes and keeps a command whole: a call of dev-warden's that pi-warden
+// holds, pinned over its session's chat, shows its options and is whole; with `x` typed into the composer it is collapsed, and its
 // command reads as it read before the key, every character. The page decides that John writes by the composer's
 // focus (src/core/chat/writing.ts), and not by what the field holds: emptied, the composer still has the focus
 // and the panel stays collapsed; once the focus has left it the panel is whole again, with its options. The
-// dialog is answered in its pane at the end, whatever became of the test, so that the next spec finds none open.
+// session is taken away at the end, whatever became of the test.
 test("thePinnedPanelCollapsesWhileHeWritesAndKeepsACommandWhole", async ({ page }) => {
-  openForm(PERMISSION);
+  wardenHeld();
   try {
     await openStream(page);
-    const dialog = question(page, PERMISSION);
+    const dialog = question(page, WARDEN);
     await expect(dialog).toBeVisible({ timeout: ROW_WAIT_MS });
     const id = (await dialog.getAttribute("data-item")) ?? "";
-    await openSessionChat(page, PERMISSION);
+    await openSessionChat(page, WARDEN);
     const pinned = page.locator('[data-testid="pinned"][data-item="' + id + '"]'), composer = page.getByTestId("composer");
     const options = pinned.getByTestId("option"), command = pinned.getByTestId("panel-command");
     await expect(pinned).toHaveAttribute("data-bar", "options", { timeout: WRITE_WAIT_MS });
-    await expect(pinned, "the dialog's panel is whole").not.toHaveAttribute("data-collapsed");
+    await expect(pinned, "the held call's panel is whole").not.toHaveAttribute("data-collapsed");
     const keys = await keysOf(options);
-    expect(keys.length, "the dialog's options, pinned over the composer").toBeGreaterThan(1);
+    expect(keys.length, "the held call's options, pinned over the composer").toBeGreaterThan(1);
     const whole = await command.textContent();
-    expect(whole ?? "", "the dialog's command").not.toBe("");
+    expect(whole ?? "", "the held call's command").not.toBe("");
 
     await composer.click();
     await composer.pressSequentially("x");
@@ -643,9 +641,7 @@ test("thePinnedPanelCollapsesWhileHeWritesAndKeepsACommandWhole", async ({ page 
     expect(await keysOf(options), "the options are back").toEqual(keys);
     expect(await command.textContent()).toBe(whole);
   } finally {
-    if (paneText(PERMISSION).includes(DIALOG_OPEN)) paneKeys(PERMISSION, ["Enter"]);
-    await expect.poll(() => paneText(PERMISSION), "dev-permission's pane has left its dialog").not.toContain(DIALOG_OPEN);
-    scan();
+    endWardenDialog();
   }
 });
 
@@ -715,15 +711,15 @@ test("selectMarksSeveralNoticesReadInOneCall", async ({ page, profile }) => {
   }
 });
 
-// FM.7, D.33. A chat that hera cannot open shows her line: Chat on dev-menu's question is refused by the test in
+// FM.7, D.33. A chat that hera cannot open shows her line: Chat on a declared question is refused by the test in
 // hera's own form, `chat_unavailable`, and the line is read on the page's passing notice (`stream-line`), which is
 // where the item's screen puts a refused Chat's line (the opener says it on the session's line; W4's E21, as
 // noLineMovesAnOptionAsItComesAndGoes of e2e/item.spec.ts reads it). No chat opens, and the item is still on screen.
 test("aChatHeraCannotOpenShowsHerLine", async ({ page, profile, guard }) => {
-  openForm(MENU);
+  const id = declaredPoll("Does the chat that cannot open say why?");
   const seen = watch(profile.context);
   await openStream(page);
-  const id = await openItem(page, MENU);
+  await open(page, rowOf(page, id));
   const item = page.getByTestId("item"), chat = page.getByTestId("escape-chat"), notice = page.getByTestId("stream-line");
   await expect(chat).toBeEnabled();
   const lift = await refuse(page, "POST", "/chat", CHAT_REFUSED.status, CHAT_REFUSED.code, CHAT_REFUSED.line);
