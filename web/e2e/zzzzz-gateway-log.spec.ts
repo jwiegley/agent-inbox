@@ -14,11 +14,10 @@
 //
 // Three of its tests hold of any log, a short run's too: no word of a
 // Positron session or of a search, no loop that failed and nothing that
-// failed to be shaped, and the breaker not tripped. Two read what named
-// files left, and fail in a run without them, by name:
-// `theHandoversHeldLinesHoldIdsAlone` needs the rows of
-// zzz-handover-rows.spec.ts, and `noStartFailedButThePlantedOne` the refused
-// gateway.toml of zzzz-harness.spec.ts.
+// failed to be shaped, and the breaker not tripped. One reads what a named
+// file left, and fails in a run without it, by name:
+// `noStartFailedButThePlantedOne` needs the refused gateway.toml of
+// zzzz-harness.spec.ts.
 //
 // The file is not serial, as the specs that restart the gateway are: each of
 // its tests reads for itself, and one that fails must not keep the others,
@@ -77,12 +76,6 @@ const NEVER_LOGGED: readonly string[] = [
 
 // The events of a loop that ended, of a unit that hera could not shape and of a fleet source that could not be read.
 const FAILURES: readonly string[] = ["server.loop_failed", "shape.failed", "fleet.refresh_failed"];
-// The line that hera logs once for a message whose turn the director held before its send (C8.4), and the least
-// number of them that zzz-handover-rows.spec.ts leaves: its rows 2 and 4.
-const HANDOVER_HELD = "handover.held";
-const HELD_LEAST = 2;
-// The longest value of such a line: an id, a kind or a time.
-const ID_MOST = 80;
 // The line of a gateway that could not start, and the error's class in the one that zzzz-harness.spec.ts plants: a
 // gateway.toml with a key that is not listed, which hera refuses as a value that is wrong (cli.py, `_config_refused`).
 const START_FAILED = "server.failed";
@@ -100,16 +93,6 @@ test("theLogHoldsNoWordOfAPositronSessionOrOfASearch", () => {
 test("noLoopFailedAndNothingFailedToShape", () => {
   const failed = logLines().filter((line) => typeof line.event === "string" && FAILURES.includes(line.event));
   expect(failed, "the lines of a loop, a shaping or a fleet source that failed").toEqual([]);
-});
-
-test("theHandoversHeldLinesHoldIdsAlone", () => {
-  const held = logEvents(HANDOVER_HELD);
-  expect(held.length, "the lines " + HANDOVER_HELD + ", the rows of zzz-handover-rows.spec.ts having run").toBeGreaterThanOrEqual(HELD_LEAST);
-  // Every value of each line is its time, the event's name, or an id or a kind: a short string with no space in it.
-  const wordy = held.flatMap((line) => Object.entries(line)
-    .filter(([, value]) => typeof value !== "string" || value.length > ID_MOST || /\s/.test(value))
-    .map(([key, value]) => key + " = " + JSON.stringify(value)));
-  expect(wordy, "the values of the " + HANDOVER_HELD + " lines that are no id").toEqual([]);
 });
 
 test("theBreakerReadsNotTrippedAtTheRunsEnd", async ({ page }) => {

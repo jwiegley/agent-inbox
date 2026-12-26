@@ -554,7 +554,7 @@ test("aRowsButtonsAndMenuWithoutTouch", async ({ page }, info) => {
   expect(await overTheAge(), "a button at the row's end stands where the age stands").toBe(true);
   await expect(age, "the age is not drawn under the row's buttons").toHaveCSS("visibility", "hidden");
   expect(await age.boundingBox(), "the age keeps its room").toEqual(ageAt);
-  expect(await menu.getByTestId("row-action").evaluateAll((all) => all.map((one) => one.getAttribute("data-action")))).toEqual(["answer:1", "answer:2", "read", "flag"]);
+  expect(await menu.getByTestId("row-action").evaluateAll((all) => all.map((one) => one.getAttribute("data-action")))).toEqual(["answer:1", "answer:2", "read", "chat", "flag"]);
   // More opens the row's menu.
   await menu.getByTestId("row-more").click();
   await expect(menu.getByTestId("row-menu")).toBeVisible();

@@ -616,7 +616,7 @@ test("underAGatewayWithoutTheFlagItIsOfferedNowhereAndSDoesNothing", async ({ fr
   await expect(row).toBeVisible({ timeout: ROW_WAIT_MS });
   await waitedOut(page, LIST_SETTLE_MS);
   // The row, its end and its menu; each is there, and none has Flag.
-  expect((await actionsOf(row)).at(-1), "the row's last act").toBe("read");
+  expect((await actionsOf(row)).at(-1), "the row's last act").toBe("chat");
   if (phone) await row.dispatchEvent("contextmenu");
   else {
     await row.hover();
