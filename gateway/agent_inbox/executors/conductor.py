@@ -499,11 +499,12 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
     line that the record ended with (`record_mark`), and agent-deck's `session output` is not called at all; for
     any other, that last response's time and version.
 
-    An answer to a steward's question (op `answer`) is delivered by the session's own record alone, where one is
-    read (John's ruling of 2026-12-02 on J99): whatever agent-deck answered of a line that was typed, the record
-    is read for one more prompt of the text, and where it shows none within OWN_CONFIRM_S, as for a line typed
-    into a turn in progress, the send ends `sent` with the code UNSEEN and is watched (`_watch`, `watch_typed`),
-    never `uncertain` at once and never sent again.
+    An answer to a steward's question (op `answer` on an `stq:` item) is delivered by the session's own record
+    alone, where one is read (John's ruling of 2026-12-02 on J99): whatever agent-deck answered of a line that was
+    typed, the record is read for one more prompt of the text, and where it shows none within OWN_CONFIRM_S, as for
+    a line typed into a turn in progress, the send ends `sent` with the code UNSEEN and is watched (`_watch`,
+    `watch_typed`), never `uncertain` at once and never sent again. A declared poll's label, of the same op, is not
+    watched: agent-deck's answer that it was submitted is enough, and a queued label stays queued (C8.12).
 
     Then agent-deck's send, once, and its answer read as ever (`_outcome`). A Pi session's is sent without
     agent-deck's guard of the input prompt (`send_argv`), and agent-deck cannot say that a Pi session took its
@@ -640,8 +641,9 @@ async def _own_way(ctx: Context, send_id: str, attempt: _Send, text: str, flight
         with txn(ctx.db):
             ctx.db.execute(f"UPDATE conductor_sends SET baseline = json_set(baseline, '$.state.{_INTO}', ?) "
                            "WHERE send_id = ?", (ctx.clock.now(), send_id))
-    # a steward's line, his answer or one of its calls: delivered by its session's own record alone, where one is read
-    answer = attempt.op == "answer" or attempt.op in STEWARD_OPS
+    # A steward's line, his answer or one of its calls: delivered by its session's own record alone, where one is read.
+    # Not a declared poll's label, whose executor settles it by this one outcome (C8.12) and follows no watch.
+    answer = attempt.op in STEWARD_OPS or (attempt.op == "answer" and (attempt.item_id or "").startswith("stq:"))
     if typed is not None and (state == "uncertain" or (answer and state == "sent")
                               or (asked is not None and (state, code) == ("sent", None))):
         if await _typed_since(ctx, current, text, typed, stood.get(_FROM)):

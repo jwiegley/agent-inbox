@@ -7,6 +7,7 @@ question (the coordinator's ruling 3 on the plan), the answer then ending as the
 the session's reply joining its chat only where the store holds one; and an answer from a notification going the same
 way, not held."""
 import asyncio
+import dataclasses
 import json
 import sqlite3
 import uuid
@@ -33,13 +34,15 @@ from tests.helpers import scripted_polls  # noqa: F401  (autouse: this file scri
 
 # Test helpers
 from tests.test_conductor_route import LISTED, NOT_FOUND, STATUS, answering, failed, relisted   # that file's runner, and its failed exits
+from tests.test_claudenative import CLAUDE_ID, asst, prompt, text as said_block
+from tests.test_claudenative import write as write_transcript
 from tests.test_declared_accept import ARES, ARGV, BODY, HERA_UP, SESSIONS, declare, moved, said, verdict_of
 from tests.test_declared_accept import no_judging_failed  # noqa: F401  (autouse here too: no judging of this file fails)
 from tests.test_declared_chat import CHAT
 from tests.test_declared_leave import GONE, READS, johns_message_sent, stood
 from tests.test_declared_leave import no_evidence_failed  # noqa: F401  (autouse here too: no evidence of this file fails)
 from tests.test_ha_dispatch import never_begun, press, tapped   # a card's button, its tap awaited to its task's end, and an answer accepted with no task
-from tests.test_steward_answers import cut_off               # an executor at work cancelled, as a shutdown would
+from tests.test_steward_answers import Readings, cut_off, no_waits  # noqa: F401  (a reader of transcripts, an executor at work cancelled as a shutdown would, and a fixture)
 
 # The tests whose executor is made to fail, each with the events that say so (`tests.test_declared_accept`'s guard).
 FAILED = {"test_an_answer_from_a_notification_whose_executor_fails_is_settled_at_once": ["ha.dispatch_failed"],
@@ -298,6 +301,24 @@ def test_c8_12s_table_of_the_send(tmp_path, sent, state, code, text, item_state)
         assert verdict_of(ctx, made["id"])["ended_at"] is None               # and its declaration stands
     if item_state == "uncertain":
         assert (after["stream"], after["reason"]["text"]) == ("blocking", "Uncertain: check the session")
+
+@pytest.mark.parametrize("sent, state, text", [
+    (SENT, "answered", "✓ Recorded"),
+    ({"success": True, "tagged": False, "delivery": "queued"}, "uncertain", "Uncertain: check the session")])
+def test_a_label_that_the_sessions_record_shows_late_is_settled_by_agent_decks_answer(tmp_path, no_waits, sent, state, text):
+    ctx, made, item = declared_poll(tmp_path, sent=sent)         # a session whose own transcript the gateway reads
+    record = lambda *more: write_transcript(tmp_path / "claude", [prompt(), asst(said_block("Done."), stop="end_turn"), *more])
+    ctx.catalog._local[ARES] = dataclasses.replace(ctx.catalog._local[ARES], claude_session_id=CLAUDE_ID, transcript_path=str(record()))
+    ctx.pinative = Readings(claude_roots=(tmp_path / "claude",))
+    answer(ctx, item, "B")
+    row = ctx.db.execute("SELECT state, baseline FROM conductor_sends").fetchone()
+    assert json.loads(row["baseline"])["state"]["after"]     # the record was read before the send
+    assert (row["state"], conductor.watched(row["baseline"])) == ("sent", None)        # and no watch is kept, as a steward's line has
+    assert (now_item(ctx, item)["state"], receipt(ctx)["text"], len(sends(ctx))) == (state, text, 1)
+    record(prompt("Hold"))                                       # shown now, after the confirmation's bound
+    ctx.clock.t = ctx.sources.now = CTX_NOW + 20
+    run(ctx.engine.tick())
+    assert (now_item(ctx, item)["state"], receipt(ctx)["text"], len(sends(ctx))) == (state, text, 1)
 
 def test_a_session_stopped_or_gone_at_the_send_is_not_sent(tmp_path):
     ctx, made, item = declared_poll(tmp_path / "stopped")
