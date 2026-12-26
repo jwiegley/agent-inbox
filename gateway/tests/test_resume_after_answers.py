@@ -684,6 +684,15 @@ def test_words_that_do_not_arrive_are_never_typed_twice_and_the_question_says_so
         "Not done: the words were not sent; look at the session")
 
 
+def test_another_answer_in_that_turn_takes_nothing_from_them(tmp_path, monkeypatch):
+    ctx, pane, item = told(tmp_path, monkeypatch)
+    was = {"state": "paused", "since": 1.0, "event": None, "wrote": None, "at": ctx.clock.now()}
+    goalresume.answered(ctx, {**item, "id": "page:another", "direct": None}, PI, was, {"choice": "1"})
+    ends(ctx, pane)
+    turn(ctx, 5)
+    assert pane.sent == [tap.WORDS]
+
+
 def test_a_flag_drops_them_and_a_restart_does_not(tmp_path, monkeypatch):
     from agent_inbox import flags
     ctx, pane, _ = told(tmp_path / "flag", monkeypatch)

@@ -164,6 +164,17 @@ def test_a_ticket_that_was_used_or_has_expired_is_never_offered():
     assert offers(read(*third, says(f"Please reply `confirm {A}`."))) == [f"confirm {A}"]
 
 
+def test_a_ticket_that_stands_is_not_renewed_by_its_calls_being_held_again():
+    """pi-warden's `registerPending`: the fourth message after the first hold ends it all the same."""
+    third = [*push(1, A), says(), user("One."), says("1"), user("Two."), says("2"), user("Three.")]
+    held_again = [*third, *push(2, A), says()]
+    assert offers(read(*held_again)) == [f"confirm {A}"]  # the newest hold's own: nothing better can be sent
+    went_on = [*held_again, *worked(2), *push(3, B), says(f"Please reply `confirm {A} {B}`.")]
+    assert offers(read(*went_on)) == [f"confirm {B}"]
+    anew = [*third, user("Four."), *push(2, A), *worked(2), *push(3, B), says(f"Please reply `confirm {A} {B}`.")]
+    assert offers(read(*anew)) == [f"confirm {B} {A}"]  # it had gone, and holds anew
+
+
 def test_a_call_that_ran_inside_another_ends_its_ticket():
     made = ("bash", {"command": "git push"}, release(A))
     done = ("bash", {"command": "git push"}, None)
