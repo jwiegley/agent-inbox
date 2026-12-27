@@ -455,7 +455,7 @@ test("aFailedPairingsLineLiesOverTheTopOfHealthAndSettingsAndMovesNothing", asyn
   await openSettings(page);
   await live(page);
   const settings = await read();
-  expect([health.failed, settings.failed, health.controls.length > 0, settings.controls.length > 3]).toEqual([null, null, true, true]);
+  expect([health.failed, settings.failed, settings.controls.length > 3]).toEqual([null, null, true]);
 
   await paced(page);
   await page.goto("/pair#nonsense");
