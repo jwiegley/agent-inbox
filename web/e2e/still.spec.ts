@@ -535,7 +535,8 @@ async function tappedUnderARowHeraTook(page: Page): Promise<Tapped> {
   const first = await pollComes(page, "dev-positron", "Is this the poll he answers by his tap, under the row hera takes?");
   const second = await pollComes(page, "dev-prose", "Is this the poll that stands under his finger then?");
   await saidTwice(page, [menu, first, second]);
-  // Both polls on his screen, each with its answers: the first is a Positron item's, whose text the page reads once its row is there.
+  // Both polls on his screen, each with its answers: the first is a Positron item's, whose text the page reads once its row is on the screen.
+  await rowOf(page, first).scrollIntoViewIfNeeded();
   await rowButton(rowOf(page, first), "answer:A").scrollIntoViewIfNeeded();
   await rowOf(page, second).scrollIntoViewIfNeeded();
   await expect(rowButton(rowOf(page, second), "answer:A")).toBeVisible({ timeout: ROW_WAIT_MS });
