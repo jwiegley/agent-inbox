@@ -18,7 +18,7 @@ from agent_inbox.notify.webhook import NotAccepted
 from agent_inbox.receipts import HA_DEVICE, as_write, new_receipt
 from agent_inbox.store import get_item, meta_get, notification, put_item, txn
 from agent_inbox.vocab import RECEIPTS, REVIEW_FINISHED, GatewayError
-from tests.helpers import (CTX_NOW, NIX, blocking_chat, contract_blocks, ha_answer, ha_answer_row, ha_burst, ha_ctx,
+from tests.helpers import (CTX_NOW, blocking_chat, contract_blocks, ha_answer, ha_answer_row, ha_burst, ha_ctx,
                            ha_due, ha_reply_row, ha_step, poll)
 
 
@@ -812,7 +812,6 @@ def test_the_helpers_chat_answer_and_reply(tmp_path):
     chat = blocking_chat(ctx)
     assert chat["id"] == "chat:0a1b2c3d-1794000000" and chat["kind"] == "chat" and chat["chat"]["route"] == "conductor"
     assert (chat["blocking"]["value"], chat["stream"], chat["since"]) == (True, "blocking", ts(CTX_NOW))
-    assert blocking_chat(ctx, session=NIX, route="discussion", binding="d-1")["chat"]["binding"] == "d-1"
     answer = ha_answer("recorded", "✓ Recorded", choice="2")
     assert (answer["by"], answer["device_id"], answer["via"], answer["path"], answer["choice"]) == (
         "ha", None, "iphone", "notification", "2")

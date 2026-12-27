@@ -610,7 +610,7 @@ def not_done(ctx: Context, item_id: str, why: str, now: float) -> None:
         stored = get_item(ctx.db, item_id)
         if stored is None or stored["stream"] is not None:
             return
-        reach = escapes.reach(ctx.db, ctx.catalog, stored["asker"]["session_id"])
+        reach = escapes.reach(ctx.catalog, stored["asker"]["session_id"])
         item = put_item(ctx.db, close(stored, stored["state"], "not_done", now, ctx.cfg.tz, reach=reach,
                                       reason=RESUME_NOT_DONE[why]), now, ctx.tag_key)
         ctx.db.execute("UPDATE push_cards SET closed_at = NULL WHERE item_id = ?", (item_id,))

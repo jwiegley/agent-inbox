@@ -64,7 +64,7 @@ from agent_inbox.routercopy import CopyGuard
 from agent_inbox.sources import LiveSources
 from agent_inbox.store import get_messages, put_message
 from tests.helpers import (CTX_NOW, enrol, enrol_web, fake_runner, fixture_sources, kept_as, sign_headers, web_toml)
-from tests.test_discussion_chat import CHAT, DISC, chat
+from tests.test_chat_messages import CHAT, DISC, chat
 from tests.test_steward_answers import STQ, cut_off_send, in_flight
 
 DEVICE = "7c1e2b9a40d3"

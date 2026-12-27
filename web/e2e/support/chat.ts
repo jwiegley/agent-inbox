@@ -8,7 +8,7 @@
 // at the tap); a chat made long, by hera's own page with messages of the
 // test's put beside hera's; and the list scrolled as John scrolls it, by a
 // wheel and by a touch. And what the specs of the chat's rows and of the
-// handover share (chat.spec.ts, handover.spec.ts, zzz-handover-rows.spec.ts),
+// handover share (chat.spec.ts, handover.spec.ts),
 // which have it from here and keep no copy: a device of a test's own, a
 // message by its id, a message sent and its id taken from the request, how
 // many of the agent's messages stand after a message, the lines that

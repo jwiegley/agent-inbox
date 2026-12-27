@@ -11,19 +11,15 @@ import pytest
 
 from agent_inbox.api.app import build_app
 from agent_inbox.clock import ts
-from agent_inbox.currency import stands_undelivered, waits_on_held
+from agent_inbox.currency import stands_undelivered
 from agent_inbox.devfleet import fake_cli, wardenfleet
-from agent_inbox.engine import Engine, _fold_kept
 from agent_inbox.executors import discussion
 from agent_inbox.executors.conductor import match_replies
 from agent_inbox.lifecycle import close
 from agent_inbox.model import blank_message
 from agent_inbox.server import startup
 from agent_inbox.store import events_after, get_item, get_messages, open_items, put_item, put_message, txn
-from tests import test_discussion_chat as bound
-from tests import test_fold_kept as fold
-from tests.fakes import FakeSources
-from tests.helpers import client_for, enrol, make_ctx, run, signed
+from tests.helpers import client_for, enrol, run, signed
 from tests.helpers import scripted_polls  # noqa: F401  (autouse: this file scripts what a poll answers)
 from tests.test_chat_park import (CHAT, PATH, in_the_stream, johns, lifecycle, listed, newest_seq, opened, parking,
                                   stopped, streams_of)
@@ -123,33 +119,6 @@ def test_the_chat_that_his_undo_brought_back_stays_through_the_ticks_as_one_he_n
     assert lifecycle(ctx) == ("open", "rest", None, False)
     assert ten_minutes(ctx, engine, NOW + 5.0) is None
     assert set(streams_of(ctx, seq)) <= {"rest"}  # and no event ever took it out
-
-
-@pytest.mark.parametrize("typed", [True, False])
-def test_a_bound_chat_that_his_undo_brought_back_stays_through_the_ticks_as_one_he_never_wrote_in(tmp_path, typed):
-    ctx, d = bound.setup(tmp_path)
-    fake = FakeSources(now=float(NOW), stewards={}, sessions={bound.SID: bound.remote_session()},
-                       discussions=([bound.discussion()], []), hosts=listed_at(float(NOW)))
-    engine = Engine(ctx, fake)
-    run(engine.tick())
-    before = get_item(ctx.db, bound.CHAT)
-    assert before["stream"] == "rest"
-    if typed:
-        async def go():
-            async with client_for(build_app(ctx)) as c:
-                r = await bound.message(c, d, hold_ms=3000, park=True)
-                hold_id = (await r.json())["hold_id"]
-                assert get_item(ctx.db, bound.CHAT)["stream"] is None
-                assert (await bound.undo(c, d, hold_id)).status == 200
-                await ctx.holds.tick(NOW + 5)
-        run(go())
-        assert whole(get_item(ctx.db, bound.CHAT)) == whole(before) and bound.sends(ctx) == []
-    for step in range(1, int(MINUTES * 60 / EVERY_S) + 1):
-        fake.now = NOW + step * EVERY_S
-        fake.hosts = listed_at(fake.now)
-        run(engine.tick())
-        chat = get_item(ctx.db, bound.CHAT)
-        assert (chat["state"], chat["stream"]) == ("open", "rest"), (step * EVERY_S, chat["reason"])
 
 
 def test_the_chat_comes_back_unparked_though_an_earlier_message_of_his_still_waits_for_its_reply(tmp_path):
@@ -299,29 +268,6 @@ def a_message_of_his(ctx, chat_id, at, state, line=None):
     message.update(via="app", device_id=device, text="Made-up words.", delivery=discussion.delivery(state, line))
     with txn(ctx.db):
         put_message(ctx.db, message, at, discussion.turn_key(discussion.app_event(device, message_id)), False)
-
-
-@pytest.mark.parametrize("newer,waits", [(None, True), ("cancelled", True), ("sent", False), ("refused", False)])
-def test_a_turn_of_his_that_ended_held_is_waited_on_though_a_later_message_of_his_was_taken_back(tmp_path, newer,
-                                                                                               waits):
-    ctx, _ = bound.setup(tmp_path)
-    a_message_of_his(ctx, bound.CHAT, NOW + 10, "held_no_reply", "Held: no reply yet; check the session")
-    if newer is not None:
-        a_message_of_his(ctx, bound.CHAT, NOW + 20, newer)
-    assert waits_on_held(ctx.db, get_item(ctx.db, bound.CHAT)) is waits
-
-
-@pytest.mark.parametrize("state,kept", [("cancelled", True), ("in_hold", False), ("sent", False)])
-def test_a_bound_chat_keeps_the_page_it_reads_from_though_he_typed_after_it_and_took_the_line_back(tmp_path, state,
-                                                                                               kept):
-    # `engine._fold_kept`: a message of his after the page lets the fold go, and with it the chat's reading, by
-    # which rule 11 judges it. One that he took back is none.
-    ctx = make_ctx(tmp_path)
-    stored, shaped = fold.folded(ctx)
-    fold.message(ctx, "prose:k1", fold.PAGED)
-    a_message_of_his(ctx, fold.HERE, fold.PAGED + 5, state)
-    out = _fold_kept(ctx.db, stored, shaped, [])
-    assert (out["native"]["kind"] == "question") is kept and (out is shaped) is (not kept)
 
 
 # The fixture fleet's own Pi session, held by pi-warden with no dialog: its chat back for a Resume that did not go,

@@ -25,21 +25,17 @@ no question away; a chat comes back as any chat does, when its agent speaks agai
 
 Rule 10, the session has moved on: the turn that asked is no longer its session's newest. A chat whose turn is the
 agent's has had John's answer, from the app or from Discord, and its session works on it: it leaves as `moved_on`
-and comes back when the agent speaks again (`_stale`). And the read that withdrawal's rule 5 makes of an open
-discussion chat's session, once a minute, shows a session that went on by itself (`went_on`,
-`Withdrawal._chat_read`): at work again under a request that the chat knows, having said more under it, or under a
-newer request that John did not type.
+and comes back when the agent speaks again (`_stale`).
 
 Rule 11, nothing asked (`asks`; John's decision of 2026-12-01, J93): a chat is in the stream only where its newest
 agent turn "is really, genuinely asking me an actual question that needs my long-form response", and leaves as
 `nothing_asked` otherwise: a report, a status line, an offer of further work, a question that a yes or a no
 settles, a choice among options that the turn names. The judgment is strict, and a turn is shown only on a
 confident yes. The fixed rule is `asksrule.needs_words`: the turn's last sentence is an open question, no
-sign-off, no request for a go-ahead and no choice, and the turn is not laid out as a report. It judges the chat
-that a discussion binds and the chat whose newest agent message is a prose question that the scanner paged and
+sign-off, no request for a go-ahead and no choice, and the turn is not laid out as a report. It judges the chat whose newest agent message is a prose question that the scanner paged and
 the engine folded into it (`judged_for_asking`): the scanner's pages were most of what J93 calls useless, a
 session's status lines among them. Such a page is shown as well where it ends in a yes or no, a request for a
-go-ahead, a choice or a question's box (`asksrule.closed_ask`): the scanner pages what no card and no discussion
+go-ahead, a choice or a question's box (`asksrule.closed_ask`): the scanner pages what no item
 carries, so its session's chat is the one place where such a question can reach him, and he wants to see those.
 But a page under the scanner's own note of a box or a form, `(... box: answer in the session.)`, asks nothing by
 this rule, whatever it reads (BOX_NOTED; J123, J99, J148; the coordinator's ruling of 2026-12-04): the note says
@@ -71,9 +67,8 @@ route's reply, nor a prose question that the scanner paged brings it back (`With
 """
 import copy
 import json
-import re
 import sqlite3
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 from agent_inbox.asksrule import CLOSED_CLAUSES, OPEN_QUESTION, WORDS_CLAUSES, closed_clause, words_clause
@@ -85,7 +80,6 @@ from agent_inbox.notify.policy import arrive_again, level_of
 from agent_inbox.readers.scanstate import location_clean
 from agent_inbox.readers.wardenheld import SEND_OP as WARDEN_OP
 from agent_inbox.receipts import writer_of
-from agent_inbox.shape.chats import shown_digest
 from agent_inbox.shape.fleet import halted
 from agent_inbox.shape.pages import local_only
 from agent_inbox.sources import Snapshot
@@ -95,10 +89,6 @@ from agent_inbox.suggested import SEND_OP as SUGGESTED_OP
 if TYPE_CHECKING:  # the context's own module needs nothing of this one
     from agent_inbox.context import Context
 
-# A tool_use_id as `thread_transcript.py` reads one: Claude's `toolu_`, then the characters of the reader's TOKEN,
-# `[A-Za-z0-9_.-]`, 160 in all at most (director/thread_transcript.py:36).
-_TOOL_USE_ID = re.compile(r"toolu_[A-Za-z0-9_.-]{1,154}")
-_READS = ("pending", "completed")  # `thread_transcript.py`'s outcomes of a `question` read that read the transcript
 GONE_AFTER_S = 120.0  # rule 9: a session is gone once the listings have shown it gone for this long, and twice
 # A message of John's that its route has yet to type into its session (C2.2's delivery states): in its hold, being
 # sent, or saved with the director, whose worker has not sent it yet.
@@ -113,11 +103,8 @@ SECURITY_CHECKS = ("roster-unseen", "breaker", "ha-refused")
 # own did not take (the coordinator's ruling on the review of 8c4abc88): he must come to know it, however late.
 NEVER_EXPIRE = (*SECURITY_CHECKS, "not-applied", "not-delivered")
 _SEND_REPLY = "reply:send:"  # the source key's head of a reply to a send of the direct route's (`SEND_REPLY_KEY`)
-_APP_TURN_REPLY = "reply:app:"  # and of the reply to a discussion's turn whose event is the app's (C8.4)
-_APP_TURN = "turn:app:"  # and of such a turn's own message, John's (`executors.discussion.turn_key`)
 _PROSE = "prose:"  # and of a prose question that the scanner paged and the engine folded into the chat (CC-9)
 PAGED_LETTERS_LEAST = 16  # a page of fewer letters and digits than this is no evidence of the reply it stands in
-_SHOWN = "shown:"  # and of a message that the director showed after a hold (C8.3)
 READING_BACK_S = 3600.0  # rule 11: a chat stored closed while the model's reading was to come is looked at this long
 # One row for one question: a chat that a question of its session took out comes back no sooner than this after a
 # question of the session last stood, so that one call's item follows another without the chat showing between them. It
@@ -149,87 +136,13 @@ def in_flight(db: sqlite3.Connection, item: dict) -> bool:
                       (item["id"], json.dumps(_ON_ITS_WAY))).fetchone() is not None
 
 
-def _dicts(value: object) -> bool:
-    return isinstance(value, list) and all(isinstance(entry, dict) for entry in value)
-
-
-def _pending_calls(transcript: dict) -> list[dict] | None:
-    """The pending AskUserQuestion calls of a `question` result, as `thread_transcript.py` gives them: each with its
-    `tool_use_id`, in the form the reader gives one (`_TOOL_USE_ID`), and its `questions`; each question with its
-    text, its `options` and, if it has one, its boolean `multiSelect`, as Claude wrote it; each option with a `label`
-    and, if it has one, a `description`. The texts, the labels and the descriptions are text. A held read has none,
-    nor has the launcher's failure, which lacks the key. None for anything else: a result in another shape joins
-    nothing, so that no item serves an id the reader would not have given."""
-    calls = transcript.get("pending_questions", [])
-    if not (_dicts(calls) and all(isinstance(call.get("tool_use_id"), str)
-                                  and _TOOL_USE_ID.fullmatch(call["tool_use_id"]) and _dicts(call.get("questions"))
-                                  for call in calls)):
-        return None
-    for question in (question for call in calls for question in call["questions"]):
-        if not (isinstance(question.get("question"), str) and isinstance(question.get("multiSelect", False), bool)
-                and _dicts(question.get("options"))
-                and all(isinstance(choice.get("label"), str) and isinstance(choice.get("description"), str | None)
-                        for choice in question["options"])):
-            return None
-    return calls
-
-
-def pending_calls(result: dict) -> list[dict] | None:
-    """The calls that a `question` read shows pending, for `went_on`: the read's `pending_questions`
-    when it read the transcript, its `outcome` `pending` or `completed`, and names them, in the reader's form
-    (`_pending_calls`), an empty list for a transcript with no call pending. None for anything else, which
-    proves nothing of any call: a held read, the launcher's failure, any other outcome, a result that lacks the key,
-    and a list out of the reader's form."""
-    if result.get("outcome") not in _READS or "pending_questions" not in result:
-        return None
-    return _pending_calls(result)
-
-
-def went_on(result: dict, chat: dict, said: dict[str, tuple[str, str, str]]) -> bool:
-    """Whether `result`, a `question` read of the session of the open chat `chat` whose newest request is one that
-    the chat knows, shows that the session went on by itself since it asked (rule 10):
-
-    - its `outcome` is `pending` with no call pending, `pending_questions` an empty list in the reader's form
-      (`pending_calls`): it is at work again, with no question of its own open. A read that shows a
-      call pending proves nothing here, since that question has an item of its own, or is this one;
-    - its `outcome` is `completed` under a `request_id` and a `message_id` other than those of the first such read
-      made since the chat's newest agent message, which `said` keeps by the chat's id with the chat's `since`: it
-      has said more under the same request, and stopped again. The first read after a new agent message proves
-      nothing, and is what the next is held against; so a session that said more before that read is not found
-      out by this, and nothing is guessed of it.
-
-    A `held` read, a launcher's failure and a `completed` read that names no message prove nothing."""
-    if result.get("outcome") == "pending":
-        return pending_calls(result) == []
-    request, message = result.get("request_id"), result.get("message_id")
-    if result.get("outcome") != "completed" or not (isinstance(request, str) and isinstance(message, str)):
-        return False
-    now_said = (chat["since"], request, message)
-    before = said.get(chat["id"])
-    if before is None or before[0] != chat["since"]:
-        said[chat["id"]] = now_said
-        return False
-    return before != now_said
-
-
-def human_request(result: dict) -> str | None:
-    """The newest request that John typed, as a `question` read's `state` names it beside the newest request of any
-    kind (`withdrawal._observed_request`): the two differ only by a record that he did not type, as a task's
-    notification (C8.3). None for a read that names none, as an older copy's."""
-    state = result.get("state")
-    human = state.get("human_request_id") if isinstance(state, dict) else None
-    return human if isinstance(human, str) and human else None
-
-
 def judged_for_asking(item: dict) -> bool:
-    """Whether `item` is one that rule 11 judges (J93): the chat of a session whose questions the director bound as
-    discussions (`source` `discussion`), and a chat of any source while its newest agent message is a prose
-    question that the scanner paged and the engine folded into it (`folded_question`; CC-9), but neither while a
+    """Whether `item` is one that rule 11 judges (J93): a chat while its newest agent message is a prose
+    question that the scanner paged and the engine folded into it (`folded_question`; CC-9), but not while a
     declaration decorates it (`shape` `declared`; C8.12). A steward's question and a notice are never
     judged, nor is a chat of the direct route's own while it holds only John's own conversation with its
     session."""
-    return (item["chat"] is not None and item["shape"] != "declared"
-            and (item["source"] == "discussion" or folded_question(item)))
+    return item["chat"] is not None and item["shape"] != "declared" and folded_question(item)
 
 
 def folded_question(chat: dict) -> bool:
@@ -238,28 +151,16 @@ def folded_question(chat: dict) -> bool:
     return chat["native"].get("kind") == "question"
 
 
-def answers_john(db: sqlite3.Connection, chat: dict, key: str | None = None, *, said: str | None = None,
-                 words: str | None = None, discussions: Iterable[object] | None = None) -> bool:
+def answers_john(db: sqlite3.Connection, chat: dict, key: str | None = None, *,
+                 said: str | None = None) -> bool:
     """Whether the newest agent turn of `chat` is the reply to a message that John himself sent from the app (the
     coordinator's ruling 11): he asked for it and waits on it, so it is shown whether or not it asks. The gateway
-    knows it by the source key that the reply is stored under, which names what it answers (C2.2, C8.3, C8.6):
-
-    - `reply:<event>` with an event of the app's, `app:<device>:<message id>` or a notification's
-      `app:ha:<iphone|watch>:<message id>` (C8.4): the reply that the discussion's worker matched to a turn which
-      the app submitted. A turn whose event is a Discord message's id was written on Discord, and its reply is no
-      reply to a message from the app;
-    - `reply:send:<send id>` (`executors.discussion.SEND_REPLY_KEY`; `...:end` for a second one, CC-235) of a send
-      of the direct route's that typed a write of John's (`johns_write`): his message, a Send again, More, Digest,
-      an answer or a drop typed to a steward, and a declared poll's label. The reply to
-      his answer to an ask of the agent's own words, a suggested reply's or a held call's (CC-234) answers no message of
-      his, nor does one to a send that the store lacks;
-    - `shown:<discussion>:<digest>`, a message that the director showed after a hold (C8.3), where it is the
-      recovery post of a turn of his from the app that ended held: the late answer to his own message, which the
-      worker could match to no turn. The director names such a row by `shape.chats.shown_digest` of the turn's
-      event and the row's words, so the row answers him where its digest is that of a message of his in this
-      chat, stored under `turn:app:...`, whose delivery is held. The digest is over the words as the director
-      wrote them: `words`, where the caller has them, else those of the row of that key among `discussions`,
-      the tick's, else the stored message's text, which is the same wherever the sanitizer changed nothing.
+    knows it by the source key that the reply is stored under, which names what it answers (C2.2, C8.6):
+    `reply:send:<send id>` (`executors.discussion.SEND_REPLY_KEY`; `...:end` for a second one, CC-235) of a send
+    of the direct route's that typed a write of John's (`johns_write`): his message, a Send again, More, Digest,
+    an answer or a drop typed to a steward, and a declared poll's label. The reply to
+    his answer to an ask of the agent's own words, a suggested reply's or a held call's (CC-234) answers no message of
+    his, nor does one to a send that the store lacks.
 
     And a page of such a reply is that reply still (J93): where the newest agent message is a prose question that
     the scanner paged (`prose:<page key>`), the chat's newest agent message that is no page is read in its place
@@ -281,13 +182,11 @@ def answers_john(db: sqlite3.Connection, chat: dict, key: str | None = None, *, 
         if paged is None:
             return False
         key, text = paged
-    if key.startswith(_SEND_REPLY):
-        row = db.execute("SELECT op, message_id FROM conductor_sends WHERE send_id = ?",
-                         (key.removeprefix(_SEND_REPLY).partition(":")[0],)).fetchone()  # (`...:end`; CC-235)
-        return row is not None and johns_write(row["op"])
-    if key.startswith(_SHOWN):
-        return _shown_for_his_hold(db, chat, key, words, discussions, text)
-    return key.startswith(_APP_TURN_REPLY)
+    if not key.startswith(_SEND_REPLY):
+        return False
+    row = db.execute("SELECT op, message_id FROM conductor_sends WHERE send_id = ?",
+                     (key.removeprefix(_SEND_REPLY).partition(":")[0],)).fetchone()  # (`...:end`; CC-235)
+    return row is not None and johns_write(row["op"])
 
 
 def _letters(text: str | None) -> str:
@@ -313,60 +212,19 @@ def _paged_from(db: sqlite3.Connection, chat_id: str, page: str | None) -> tuple
     return (row["source_key"], text) if letters in _letters(text) else None
 
 
-def _shown_for_his_hold(db: sqlite3.Connection, chat: dict, key: str, words: str | None,
-                        discussions: Iterable[object] | None, text: str | None) -> bool:
-    """Whether the `shown:` row of `key` is the recovery post of a held turn of John's from the app in `chat`
-    (`answers_john`)."""
-    _, _, named = key.partition(":")
-    discussion_id, _, digest = named.rpartition(":")
-    if words is None:
-        words = next((row.context for discussion in discussions or () if discussion.id == discussion_id
-                      for row in discussion.rows if row.kind == "shown" and row.digest == digest), None)
-    if words is None and text is None:
-        stored = db.execute("SELECT data FROM messages WHERE source_key = ? AND chat_id = ?",
-                            (key, chat["id"])).fetchone()
-        text = None if stored is None else json.loads(stored["data"])["text"]
-    words = text if words is None else words
-    if not words:
-        return False
-    his = db.execute("SELECT source_key FROM messages WHERE chat_id = ? AND source_key >= ? AND source_key < ? AND "
-                     "json_extract(data, '$.from') = 'john' AND "
-                     "substr(json_extract(data, '$.delivery.state'), 1, 5) = 'held_'",
-                     (chat["id"], _APP_TURN, _APP_TURN[:-1] + ";")).fetchall()
-    return any(shown_digest(row["source_key"].removeprefix("turn:"), words) == digest for row in his)
-
-
-def waits_on_held(db: sqlite3.Connection, chat: dict) -> bool:
-    """Whether `chat` shows a message of John's that ended held and that the session has not answered: his newest
-    message in it that he did not take back (`his_newest`) is held (C2.2's `held_unsent`, `held_uncertain`,
-    `held_no_reply`) and no message of the agent's own stands after it, as the chat lists them (`at`, then `seq`).
-    A message that the director showed after a hold, a `shown:` row (C8.3), is none: it is the director's word
-    about the hold, the recovery post among them, and lands while the session may still be at work on his message,
-    so it does not end the wait (the re-review of the first fix). The chat came back to the stream for that hold's
-    line (C1.8's rule 10), and while it stands
-    so a session that is at work under a request the chat knows is, as far as anyone can tell, still at work on
-    his own message: rule 5's read does not take that for a session that went on (`Withdrawal._chat_read`). Read
-    from the store, so a restart loses nothing of it."""
-    his = his_newest(db, chat["id"])
-    if his is None or not str((his["delivery"] or {}).get("state")).startswith("held_"):
-        return False
-    return _none_of_the_agents_after(db, chat, his)
-
-
 def _none_of_the_agents_after(db: sqlite3.Connection, chat: dict, his: dict) -> bool:
-    """Whether no message of the agent's own stands after `his`, a message of John's in `chat`, as the chat lists
-    them (`at`, then `seq`); a message that the director showed after a hold, a `shown:` row, is none."""
+    """Whether no message of the agent's stands after `his`, a message of John's in `chat`, as the chat lists them
+    (`at`, then `seq`)."""
     after = db.execute(
         "SELECT 1 FROM messages WHERE chat_id = ? AND json_extract(data, '$.from') = 'agent' AND "
-        "(source_key IS NULL OR substr(source_key, 1, 6) != ?) AND (at > ? OR (at = ? AND seq > ?)) LIMIT 1",
-        (chat["id"], _SHOWN, his["at"], his["at"], his["seq"])).fetchone()
+        "(at > ? OR (at = ? AND seq > ?)) LIMIT 1", (chat["id"], his["at"], his["at"], his["seq"])).fetchone()
     return after is None
 
 
 def his_newest(db: sqlite3.Connection, chat_id: str) -> dict | None:
     """The chat's newest message of John's that he did not take back, placed as a chat lists its messages (`at`,
     then `seq`): one that his Undo `cancelled` (C2.2) was never sent and is no message of his for the rules that
-    read his newest one (`waits_on_held`, `stands_undelivered`, `engine._fold_kept`; CC-181), so that a line which
+    read his newest one (`stands_undelivered`; CC-181), so that a line which
     he typed and took back leaves a chat standing for what it stood for. None when the chat has none."""
     row = db.execute("SELECT data FROM messages WHERE chat_id = ? AND json_extract(data, '$.from') = 'john' AND "
                      "COALESCE(json_extract(data, '$.delivery.state'), '') != 'cancelled' "
@@ -379,10 +237,9 @@ def stands_undelivered(db: sqlite3.Connection, chat: dict) -> bool:
     (C3.4, C1.8; CC-180; the coordinator's rule of 2026-12-09): his newest message in it is one whose
     delivery says so (`executors.discussion.undelivered`) and that brought the chat back, its row of `answers`
     marked `park_back` (`executors.discussion.back_undelivered`), and no message of the agent's own stands after
-    it, as the chat lists them (`at`, then `seq`), a message that the director showed after a hold being none
-    (`waits_on_held`). He pressed a link, was told that it was sent, and the chat came back to say that it did not
+    it, as the chat lists them (`at`, then `seq`). He pressed a link, was told that it was sent, and the chat came back to say that it did not
     go: while it stands so it is a row until he puts it down or writes in it, or its session answers, and no rule
-    of the tick takes it out, whatever the session's state (`Currency._current`, and withdrawal's rules 3 and 5).
+    of the tick takes it out, whatever the session's state (`Currency._current`, and withdrawal's rule 3).
     His own Done for now closes it by its own call, his next message is then his newest, and the session's answer
     stands after it: each ends this, and the chat is judged as any again. Read from the store, so a restart loses
     nothing of it."""
@@ -419,14 +276,14 @@ DECIDED_MOST = 2000  # the items whose last logged clause is remembered (`asks`)
 
 
 def asks(ctx: "Context", item: dict, said: str | None = None, key: str | None = None, *,
-         sessions: Mapping[str, object] | None = None, discussions: Iterable[object] | None = None) -> bool | None:
+         sessions: Mapping[str, object] | None = None) -> bool | None:
     """Whether `item` asks John a question that needs his own written answer (rule 11; `asks_by`, which says all
     of it), and the log's line of the clause that decided: `asks.decided`, with the item's id and the clause's
     code, one of CLAUSES, and nothing else, no word of the turn, no title and no length. The line is written when
     the clause for that item is not the one last logged for it, so a chat judged at every tick has one line for
     each change of what decides for it, and one more after a restart. By it the rows that John dismisses are
     counted by clause, with no word of any session read (the coordinator's ruling of 2026-12-04, on J137)."""
-    asked, clause = asks_by(ctx, item, said, key, sessions=sessions, discussions=discussions)
+    asked, clause = asks_by(ctx, item, said, key, sessions=sessions)
     logged = ctx.asks_decided
     if logged.get(item["id"]) != clause:
         logged[item["id"]] = clause
@@ -437,8 +294,7 @@ def asks(ctx: "Context", item: dict, said: str | None = None, key: str | None = 
 
 
 def asks_by(ctx: "Context", item: dict, said: str | None = None, key: str | None = None, *,
-            sessions: Mapping[str, object] | None = None,
-            discussions: Iterable[object] | None = None) -> tuple[bool | None, str]:
+            sessions: Mapping[str, object] | None = None) -> tuple[bool | None, str]:
     """Whether `item` asks John a question that needs his own written answer, and the clause that decided, one
     of CLAUSES. The first of the two is what follows says, of `asks`; the second names the way by which it was
     reached: `not_judged`; `local_only`; `reply_to_john`; a page's closed ask by its form (`page_...`); the fixed
@@ -449,9 +305,9 @@ def asks_by(ctx: "Context", item: dict, said: str | None = None, key: str | None
     Whether `item` asks John a question that needs his own written answer (rule 11; J93): True for every item
     that the rule does not judge (`judged_for_asking`), and for a chat whose newest agent turn answers a message
     that John himself sent from the app (`answers_john`, with `key`, that turn's source key where the caller has
-    it, and `discussions`, the tick's, for a shown row's own words), which is shown whatever it asks and is never
+    it), which is shown whatever it asks and is never
     given to the model. So is a page of the scanner's (`folded_question`) that ends in a yes or no, a request for
-    a go-ahead, a choice or a question's box (`asksrule.closed_ask`): no card and no discussion carries what the
+    a go-ahead, a choice or a question's box (`asksrule.closed_ask`): no other item carries what the
     scanner pages, and the form of such a question is read here, with no model. But a page under the scanner's
     own note of a box or a form asks nothing, False under the clause `page_box_note`, whatever else it reads:
     only the session's terminal answers it (the module's rule 11). For any other judged item, the
@@ -483,7 +339,7 @@ def asks_by(ctx: "Context", item: dict, said: str | None = None, key: str | None
         turn = item["ask"] if newest is None else newest[1]["text"]
     if local_only(turn):
         return False, "local_only"
-    if answers_john(ctx.db, item, key, said=said if key is not None else None, discussions=discussions):
+    if answers_john(ctx.db, item, key, said=said if key is not None else None):
         return True, "reply_to_john"
     said = turn
     closed = closed_clause(said) if folded_question(item) else None
@@ -567,7 +423,7 @@ class Currency:
             note = box_noted(page)
             if note is None or page.owner not in snap.sessions or asked(page.owner):
                 continue
-            chat = get_item(self.ctx.db, f"chat:{page.owner}")  # which holds a discussion's page never
+            chat = get_item(self.ctx.db, f"chat:{page.owner}")
             if chat is not None and folded_question(chat) and chat["native"].get("dedupe_key") == page.key:
                 found[page.owner] = (page.key, chat["native"]["location"], note)
         for session_id in list(waits):
@@ -588,7 +444,7 @@ class Currency:
 
     def _under_question(self, chat: dict, now: float, *, entering: bool) -> bool:
         """Whether a question of its session keeps `chat` out of the stream (C1.8, "One row for one question"):
-        only a chat that a discussion binds, `source` `discussion`, and one whose newest agent message is a prose
+        only a chat whose newest agent message is a prose
         question that the scanner paged (`folded_question`), which is the scanner's reading of the same box. An
         open chat leaves only while a question of its session stands, as this tick noted (`_note_questions`). A
         chat that would enter or come back (`entering`) is kept out for longer, so that it does not show between
@@ -602,8 +458,7 @@ class Currency:
         its one row, and once he has acted on the poll the chat stays out as long as that message is the
         session's newest, whether or not it would enter (`piasks.NativeAsks._acted_on`)."""
         session_id = chat["chat"]["session_id"]
-        if session_id is None or not (chat["source"] == "discussion" or folded_question(chat)
-                                      or self._warden_holds(session_id)):  # the engine's other mixin's
+        if session_id is None or not (folded_question(chat) or self._warden_holds(session_id)):  # the engine's other mixin's
             return False
         if self._acted_on(session_id):  # his act on the poll of the session's newest message ended its ask (CC-234)
             return True
@@ -677,8 +532,7 @@ class Currency:
                     if code is None:
                         stored = self._store(back, chat, snap.now)
                         if ((chat["reason"] or {}).get("code") != "superseded" and level_of(stored) is not None
-                                and answers_john(self.ctx.db, stored, discussions=(
-                                    None if snap.discussions is None else snap.discussions[0]))):
+                                and answers_john(self.ctx.db, stored)):
                             arrive_again(self.ctx.db, chat_id, snap.now)
                     self._note_taken_out(chat_id, out=False)
             except Exception as error:
@@ -697,13 +551,10 @@ class Currency:
                 if item["chat"] is not None and stands_undelivered(self.ctx.db, item):
                     continue  # back for his message that did not go: a row until he or its session ends it
                 state, code = found
-                with txn(self.ctx.db):
-                    self._close(item, state, code, snap.now, None)
-                    # A discussion's chat that a question of its session took out comes back when the question
-                    # has gone. A folded question's does not: what it asked was the question's own box, so it
-                    # comes back as any chat does, with its session's next message or the scanner's next asking.
-                    if code == "superseded" and item["source"] == "discussion":
-                        self._note_taken_out(item["id"], out=True)
+                # A chat that a question of its session took out does not come back when the question has gone: what
+                # it asked was the question's own box, so it comes back as any chat does, with its session's next
+                # message or the scanner's next asking.
+                self._close(item, state, code, snap.now, None)
             except Exception as error:  # one item that no rule can read is not the others'
                 log_event("withdraw.failed", item=item["id"], error=type(error).__name__.lower())
         self._session_back(snap)
@@ -793,7 +644,7 @@ class Currency:
         to come: an open chat stays, since nothing leaves on doubt, and one out of the stream waits there, since
         nothing enters to leave at once. (None, False) for a chat that may be in the stream.
 
-        It is asked of an open chat by `_stale`, of a new chat before it is first stored (`_entering`), of a
+        It is asked of an open chat by `_stale`, of a
         chat that an agent's new message would bring back (`Withdrawal._chat_evidence`), and of one that a paged
         prose question would bring in (`_folding`)."""
         from agent_inbox.declared import standing  # the engine's other mixin's module, which imports withdrawal's
@@ -803,27 +654,10 @@ class Currency:
             return "superseded", True
         if chat["chat"]["turn"] == "agent" and standing(self.ctx.db, chat["id"]) is None:
             return "moved_on", True
-        asked = asks(self.ctx, chat, said, key, sessions=snap.sessions,
-                     discussions=None if snap.discussions is None else snap.discussions[0])
+        asked = asks(self.ctx, chat, said, key, sessions=snap.sessions)
         if asked is None:
             return None, True
         return (None, False) if asked else ("nothing_asked", False)
-
-    def _entering(self, chat: dict, snap: Snapshot, said: str | None = None, key: str | None = None) -> dict:
-        """`chat`, a new chat that the store does not hold yet, as it is first stored: as it is, in the stream, or
-        closed `resolved_elsewhere` for the reason that keeps it out (`_kept_out`), so that a chat which is not
-        current is listed in the history and never shown in the stream (the coordinator's ruling 10). One whose
-        reading by the model is still to come is stored closed as asking nothing meanwhile, and enters once the
-        reading says that it asks (`Withdrawal._chat_evidence`, which registration notes it for, and
-        `_reading_back` after a restart). `said` and `key` are its newest agent turn's text and source key, which
-        the store does not hold yet."""
-        code, waits = self._kept_out(chat, snap, said=said, key=key)
-        if code is None and not waits:
-            return chat
-        if code == "superseded":  # it enters once no question of its session stands (`_question_back`)
-            self._note_taken_out(chat["id"], out=True)
-        return close(chat, "resolved_elsewhere", code or "nothing_asked", snap.now, self.ctx.cfg.tz,
-                     reach=self._reach(chat))
 
     def _folding(self, folded: dict, before: dict | None, snap: Snapshot, said: str | None = None,
                  key: str | None = None) -> dict:
@@ -832,9 +666,9 @@ class Currency:
         where the fold brought it nowhere, and where the chat was in the stream already, which `_stale` judges at
         the tick's end; else as it is only where it is current (`_kept_out`), so that a page that asks nothing
         which needs John's own words never shows its chat for a tick (J93; the coordinator's ruling 10). A new
-        chat that is not current is stored closed `resolved_elsewhere` for the reason that keeps it out, as
-        `_entering` stores one. A chat that was out of the stream stays as it left, in its state and with its
-        reason, as a discussion's chat that takes a report does, and is parked no longer unless its entering
+        chat that is not current is stored closed `resolved_elsewhere` for the reason that keeps it out, so that it is
+        listed in the history and never shown in the stream. A chat that was out of the stream stays as it left, in its state and with its
+        reason, and is parked no longer unless its entering
         waits. The message is the chat's all the same, and the chat is reached from the Fleet. One whose entering
         waits on something that may pass, the model's reading or a turn of the agent's, is noted for rule 5 to
         bring in where it is then current (`Withdrawal._chat_evidence`; `_reading_back` after a restart); one

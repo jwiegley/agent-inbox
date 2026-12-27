@@ -84,7 +84,7 @@ interface Stage {
 // stream under a question the session asks now, long from its first read
 // on, opened from its row, and standing at its end.
 async function opened(fresh: BrowserContext, info: TestInfo, how: string): Promise<Stage> {
-  later(PROSE, "Where does this chat open " + how + ", " + info.project.name + "?", { unposted: true });
+  later(PROSE, "Where does this chat open " + how + ", " + info.project.name + "?");
   scan();
   const { page } = await ownDevice(fresh, 0);
   await expect(chatRow(page, PROSE)).toBeVisible({ timeout: ROW_WAIT_MS });

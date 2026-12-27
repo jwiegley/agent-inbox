@@ -1,7 +1,7 @@
 # gateway/tests/test_session_chats.py
 """Chats with any session that the catalog lists (phase 2A, Task 5a; the coordinator's ruling 1; C1.2, C3.4, C8.6,
-C8.9): `POST /v1/chats` opens an empty chat for hera's sessions and the remotes', its route `discussion` where the
-director has bound one, else `conductor`, the direct route; a message on the direct route to a host whose last listing
+C8.9): `POST /v1/chats` opens an empty chat for hera's sessions and the remotes', its route `conductor`, the direct
+route; a message on the direct route to a host whose last listing
 failed is `host_unreachable`, after the chat's checks and before the text's; and John's message, once it goes `sending`, brings an empty chat into the stream.
 
 Task 5b: Send again (C3.4, CC-20) takes C3.4's checks in their order, holds a new message under `resend_id` with the
@@ -14,27 +14,24 @@ import pytest
 
 from agent_inbox.api.app import build_app
 from agent_inbox.clock import ts
-from agent_inbox.copycaps import Capabilities
 from agent_inbox.engine import Engine
 from agent_inbox.executors.discussion import delivery
 from agent_inbox.launch import LAUNCHER
 from agent_inbox.model import blank_item, blank_message
 from agent_inbox.readers.catalog import Catalog, HostState
-from agent_inbox.readers.discussions import Discussion, Turn
 from agent_inbox.readers.run import RunResult
 from agent_inbox.lifecycle import close, reopen
 from agent_inbox.server import startup
 from agent_inbox.shape.escapes import _off, session_chat_escape
 from agent_inbox.store import get_item, prune, put_item, put_message, txn
 from tests.fakes import FIXTURES, FakeSources
-from tests.helpers import (STOOD, client_for, discussion_store_of, enrol, fake_runner, make_ctx, make_discussion_db, run,
-                           set_capabilities, signed, records)
+from tests.helpers import (STOOD, client_for, enrol, fake_runner, make_ctx, run, signed, records)
 from tests.helpers import scripted_polls  # noqa: F401  (autouse: this file scripts what a poll answers)
 
 NOW = 1794090010
 WORKER = "0a1b2c3d-1794000000"  # hera's ares-pipeline, a session of no conductor's
 REMOTE = "5e6f7a8b-1794000000"  # andoria-08's andoria-job
-BOUND = "c3d4e5f6-1794010000"  # hera's ingest-worker-3, whose questions the director bound as a discussion
+BOUND = "c3d4e5f6-1794010000"  # hera's ingest-worker-3, 
 STEWARD = "5e6f7a8b-1794003600"  # hera's conductor-nix-steward
 DISC = "9a8b7c6d5e4f3a2b1c0d9e8f"
 MID = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
@@ -94,15 +91,11 @@ async def fleet(ctx, *, remote=True):
 
 def setup(tmp_path):
     """A context of the fixture fleet whose catalog lists the worker, ingest-worker-3 and the steward on hera and
-    andoria-job on andoria-08, whose discussion store binds ingest-worker-3 to an active discussion, and whose
+    andoria-job on andoria-08, and whose
     programs answer as `direct` does, agent-deck's sends by `ctx.sends` while it holds any."""
     ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx); ctx.calls = []; ctx.sends = []
     ctx.run = direct(ctx.calls, ctx.sends)
     run(fleet(ctx))
-    store = discussion_store_of(ctx.cfg, tmp_path)
-    store.parent.mkdir(parents=True)
-    make_discussion_db(store, [{"id": DISC, "location": "local/ingest-worker-3", "identity": {"session": BOUND},
-                                "context": "Which layout?", "state": "active", "created": NOW - 600.0}], [], r2=True)
     return ctx, d
 
 
@@ -171,15 +164,6 @@ def test_a_remote_session_opens_and_an_unlisted_one_does_not(tmp_path):
     assert get_item(ctx.db, "chat:ffffffff-1794000000") is None
 
 
-def test_a_bound_session_opens_its_discussion_chat(tmp_path):
-    ctx, d = setup(tmp_path)
-    assert calls(ctx, d, ("/v1/chats", {"session": BOUND}))[0] == (200, {"chat_id": f"chat:{BOUND}", "created": True})
-    chat = get_item(ctx.db, f"chat:{BOUND}")
-    assert (chat["source"], chat["chat"]["route"], chat["chat"]["binding"]) == ("conductor", "discussion", DISC)
-    assert chat["escapes"]["chat"] == {"enabled": True, "via": "discussion", "reason": None}
-    assert empty_fields(chat) == ("done_for_now", None, None, "john", ts(NOW))
-
-
 def test_a_conductors_session_opens_its_conductors_chat_empty(tmp_path):
     ctx, d = setup(tmp_path)
     assert calls(ctx, d, ("/v1/chats", {"session": STEWARD}))[0][0] == 200
@@ -244,14 +228,6 @@ def test_a_chat_done_for_now_by_john_is_not_reopened_by_his_message(tmp_path):
     chat = get_item(ctx.db, f"chat:{WORKER}")
     assert (chat["state"], chat["reason"]["code"]) == ("done_for_now", "done_for_now")  # only an empty chat comes in
     assert len(agent_deck_sends(ctx)) == 1
-
-
-def test_a_bound_session_takes_the_direct_route_while_the_discussion_store_cannot_be_read(tmp_path):
-    ctx, d = setup(tmp_path)
-    discussion_store_of(ctx.cfg, tmp_path).unlink()  # no store to read: no binding known
-    assert calls(ctx, d, ("/v1/chats", {"session": BOUND}))[0][0] == 200
-    chat = get_item(ctx.db, f"chat:{BOUND}")
-    assert (chat["chat"]["route"], chat["chat"]["binding"]) == ("conductor", None)
 
 
 def test_a_stored_chat_whose_session_is_no_longer_listed_is_unavailable(tmp_path):
@@ -440,7 +416,7 @@ def held_original(ctx, d, chat_id, binding=DISC):
     (f"chat:{BOUND}", AGAIN, ("unlist", "rate"), 422, "resend_needs_pane"),
     (f"chat:{BOUND}", AGAIN, ("unreachable", "rate"), 503, "host_unreachable"),
     (f"chat:{BOUND}", AGAIN, ("rate",), 429, "device_rate"),
-    (f"chat:{BOUND}", AGAIN, ("drift", "no_r2"), 202, None),
+    (f"chat:{BOUND}", AGAIN, ("drift",), 202, None),
 ])
 def test_send_again_of_a_discussions_message_checks_in_order(tmp_path, chat, payload, after, status, code):
     ctx, d = setup(tmp_path)
@@ -462,8 +438,6 @@ def test_send_again_of_a_discussions_message_checks_in_order(tmp_path, chat, pay
         ctx.cfg.kill_switch_path.write_text("")
     if "drift" in after:
         ctx.switches.pause_path("discussion", "router_drift", float(NOW))
-    if "no_r2" in after:
-        set_capabilities(ctx, Capabilities(True, False, False, False))
     if "rate" in after:
         from agent_inbox.limits import TYPED_BURST                 # the device's whole burst of typed operations
         for _ in range(TYPED_BURST):                               # (§13.9; CC-146)
@@ -487,57 +461,15 @@ def blank_message_of(chat_id, message_id, device_id):
     return out
 
 
-# Send again of a discussion turn held before its send, whose message the engine shapes again from R2's row whenever
-# the chat's read moves, and at each start (C3.4: the original's `resend` turns false at acceptance, and back to true
-# only if the hold is undone or dropped).
-
-def held_turn_sources(ctx, d, now, *, status="waiting"):
-    """The engine's sources at `now`: BOUND's discussion with John's turn ORIGINAL held `not-sent` by R2, and the
-    catalog's sessions, BOUND's row in `status`, so that a change of it moves the chat's read."""
-    discussion = Discussion(id=DISC, location="local/ingest-worker-3", identity={"session": BOUND},
-                            context="Which layout?", state="active", thread=None, created=NOW - 3600, request="r1")
-    held = Turn(event=f"app:{d}:{ORIGINAL}", discussion=DISC, body=ORIGINAL_TEXT, state="held", created=NOW - 100,
-                result=None, wait=None, wait_at=None, sent_at=None, hold="not-sent", request=None)
-    sessions = dict(ctx.catalog.sessions())
-    sessions[BOUND] = dataclasses.replace(sessions[BOUND], status=status)
-    return FakeSources(now=now, discussions=([discussion], [held]), stewards={}, sessions=sessions,
-                       hosts=ctx.catalog.hosts())
-
+# Send again of a message held before its send: the original's `resend` turns false at acceptance, and back to true only
+# if the hold is undone or dropped (C3.4).
 
 def held_turn(ctx, d):
-    """An engine that has shaped BOUND's chat with the held turn, which offers Send again; and the chat's id."""
-    engine = Engine(ctx, held_turn_sources(ctx, d, NOW))
-    run(engine.tick())
-    offered = message(ctx, ORIGINAL)["delivery"]
-    assert (offered["state"], offered["line"], offered["resend"]) == (
-        "held_unsent", "Held: nothing sent", True)
-    return engine, f"chat:{BOUND}"
-
-
-def reshaped(ctx, d, engine, now, status):
-    """The engine's tick at `now` with BOUND's row moved to `status`, which shapes the chat's messages again."""
-    engine.sources = held_turn_sources(ctx, d, now, status=status)
-    run(engine.tick())
-    return message(ctx, ORIGINAL)["delivery"]
-
-
-def test_send_again_of_a_discussion_turn_is_offered_once_whatever_the_engine_shapes(tmp_path):
-    ctx, d = setup(tmp_path)
-    engine, chat_id = held_turn(ctx, d)
-    ((status, _),) = calls(ctx, d, (resend_path(chat_id), AGAIN))
-    assert status == 202 and message(ctx, ORIGINAL)["delivery"]["resend"] is False
-    # during the hold: the session's row moves, the chat is shaped again, and the original still offers nothing
-    assert reshaped(ctx, d, engine, NOW + 1, "running")["resend"] is False
-    ((status, body),) = calls(ctx, d, (resend_path(chat_id), {"resend_id": RESEND_2, "hold_ms": 3000}), tick=NOW + 4)
-    assert (status, body["error"]["code"]) == (409, "resend_unavailable")
-    assert message(ctx, RESEND)["delivery"]["state"] == "sent"
-    # after the send: again shaped, by this engine and by a fresh one, as at a start
-    assert reshaped(ctx, d, engine, NOW + 6, "waiting")["resend"] is False
-    run(Engine(ctx, held_turn_sources(ctx, d, NOW + 8, status="running")).tick())
-    assert message(ctx, ORIGINAL)["delivery"]["resend"] is False
-    ((status, body),) = calls(ctx, d, (resend_path(chat_id), {"resend_id": RESEND_2, "hold_ms": 0}), tick=NOW + 12)
-    assert (status, body["error"]["code"]) == (409, "resend_unavailable")
-    assert [stdin for _, stdin in agent_deck_sends(ctx)] == [ORIGINAL_TEXT]   # typed once
+    """BOUND's chat with John's message ORIGINAL, a turn of an old discussion's held before its send, which offers
+    Send again; the chat's id."""
+    calls(ctx, d, ("/v1/chats", {"session": BOUND}))
+    held_original(ctx, d, f"chat:{BOUND}")
+    return f"chat:{BOUND}"
 
 
 def resend_rows(ctx):
@@ -549,7 +481,7 @@ def test_a_send_again_stands_past_its_month_while_the_chat_stores_its_original(t
     # again stands by its row alone: the row is kept while the chat still stores the message that it sent again, so
     # that the original is never offered, and never typed, a second time (C3.4)
     ctx, d = setup(tmp_path)
-    engine, chat_id = held_turn(ctx, d)
+    chat_id = held_turn(ctx, d)
     assert calls(ctx, d, (resend_path(chat_id), AGAIN), tick=NOW + 4)[0][0] == 202
     day = 86400
     with txn(ctx.db):  # Done for now, 25 days on: out of the stream, and kept for 30 days more
@@ -560,7 +492,7 @@ def test_a_send_again_stands_past_its_month_while_the_chat_stores_its_original(t
     assert prune(ctx.db, NOW + 31 * day) == 0
     assert resend_rows(ctx) == 1  # and a message's row of the same age went, as before
     assert ctx.db.execute("SELECT count(*) FROM answers WHERE op = 'message'").fetchone()[0] == 0
-    assert reshaped(ctx, d, engine, NOW + 6, "running")["resend"] is False
+    assert message(ctx, ORIGINAL)["delivery"]["resend"] is False
     ((status, body),) = calls(ctx, d, (resend_path(chat_id), {"resend_id": RESEND_2, "hold_ms": 0}), tick=NOW + 12)
     assert (status, body["error"]["code"]) == (409, "resend_unavailable")
     assert [stdin for _, stdin in agent_deck_sends(ctx)] == [ORIGINAL_TEXT]   # typed once
@@ -572,7 +504,7 @@ def test_a_stale_offer_is_no_second_send_again(tmp_path):
     # the stored flag put back by hand, as any writer of the message might: the call's own look at the Send again that
     # stands refuses it
     ctx, d = setup(tmp_path)
-    _, chat_id = held_turn(ctx, d)
+    chat_id = held_turn(ctx, d)
     assert calls(ctx, d, (resend_path(chat_id), AGAIN), tick=NOW + 4)[0][0] == 202
     original = message(ctx, ORIGINAL)
     with txn(ctx.db):
@@ -585,9 +517,9 @@ def test_a_stale_offer_is_no_second_send_again(tmp_path):
 @pytest.mark.parametrize("ended", ["undo", "restart"])
 def test_send_again_undone_or_dropped_is_offered_again_and_stays_so(tmp_path, ended):
     ctx, d = setup(tmp_path)
-    engine, chat_id = held_turn(ctx, d)
+    chat_id = held_turn(ctx, d)
     ((_, body),) = calls(ctx, d, (resend_path(chat_id), AGAIN))
-    assert reshaped(ctx, d, engine, NOW + 1, "running")["resend"] is False
+    assert message(ctx, ORIGINAL)["delivery"]["resend"] is False
     if ended == "undo":
         async def undo():
             async with client_for(build_app(ctx)) as c:
@@ -597,11 +529,10 @@ def test_send_again_undone_or_dropped_is_offered_again_and_stays_so(tmp_path, en
     else:
         run(startup(ctx))
     assert message(ctx, ORIGINAL)["delivery"]["resend"] is True
-    assert reshaped(ctx, d, engine, NOW + 6, "waiting")["resend"] is True  # and a reshape leaves it offered
     ((status, got),) = calls(ctx, d, (resend_path(chat_id), {"resend_id": RESEND_2, "hold_ms": 1000}), tick=NOW + 8)
     assert status == 202, got
     assert [stdin for _, stdin in agent_deck_sends(ctx)] == [ORIGINAL_TEXT]
-    assert reshaped(ctx, d, engine, NOW + 10, "running")["resend"] is False
+    assert message(ctx, ORIGINAL)["delivery"]["resend"] is False
 
 
 def test_a_restart_drops_send_again_and_offers_the_original_again(tmp_path):
@@ -642,7 +573,7 @@ def page(ctx, item_id, kind="notice", source="page", *, session=WORKER):
     item = blank_item(item_id, kind, source)
     item.update(since=ts(NOW), stream="rest")
     item["asker"].update(session_id=session, title="ares-pipeline", tool="claude")
-    item["escapes"]["chat"] = session_chat_escape(True, False) if kind == "notice" else _off()
+    item["escapes"]["chat"] = session_chat_escape(True) if kind == "notice" else _off()
     with txn(ctx.db):
         put_item(ctx.db, item, float(NOW), ctx.tag_key)
     return item
@@ -792,7 +723,7 @@ def test_the_fold_and_the_call_make_the_same_stewards_chat(tmp_path):
 def stored_unnamed(ctx, **asker):
     """The steward's chat as a maker that did not know its steward stored it: its session's title, no steward."""
     session = ctx.catalog.session(STEWARD)
-    chat = empty(shape_session_chat(STEWARD, session, host="hera", route="conductor", binding=None,
+    chat = empty(shape_session_chat(STEWARD, session, host="hera",
                                     positron_hosts=()), float(NOW))
     chat["asker"].update(asker)
     with txn(ctx.db):
@@ -1029,22 +960,33 @@ def test_a_row_that_names_a_conductor_it_is_not_still_takes_johns_message(tmp_pa
     assert (argv[1:3] == ["remote", "andoria-08"]) is (session_id == REMOTE)
 
 
-def test_a_discussion_chat_that_no_tick_shapes_any_more_follows_its_session_into_positron(tmp_path):
-    # a chat that its discussions made, none of them active now: the engine shapes it no more, and its flag still
-    # follows the catalog
+@pytest.mark.parametrize("group,positron", [("Positron", True), (None, None)])
+def test_a_chat_that_a_discussion_filled_takes_the_direct_route_at_the_first_tick_that_lists_its_session(
+        tmp_path, group, positron):
+    # a chat that a gateway before CC-276 stored: closed, bound, its turn the director's; it stays in the history as
+    # it left, with its messages, and a message of John's now goes by the direct route
     ctx, d = setup(tmp_path)
     chat = blank_item(f"chat:{WORKER}", "chat", "discussion")
-    chat.update(since=ts(NOW), stream="rest")
+    chat.update(since=ts(NOW), fingerprint=DISC)
     chat["asker"].update(session_id=WORKER, title="ares-pipeline")
-    chat["chat"] = {"session_id": WORKER, "route": "discussion", "binding": None, "turn": "john", "live_line": None,
-                    "quick_replies": [], "last_agent_at": None, "parked": False}
+    chat["chat"] = {"session_id": WORKER, "route": "discussion", "binding": DISC, "turn": "agent", "live_line": None,
+                    "quick_replies": [], "last_agent_at": ts(NOW), "parked": False}
+    opening = {**blank_message(chat["id"], None, "agent", ts(NOW)), "text": "Which layout?", "binding": DISC}
     with txn(ctx.db):
-        put_item(ctx.db, chat, float(NOW), ctx.tag_key)
-    run(relisted(ctx, hera=regrouped("Positron")))
+        put_item(ctx.db, close(chat, "resolved_elsewhere", "moved_on", NOW, ctx.cfg.tz), float(NOW), ctx.tag_key)
+        put_message(ctx.db, opening, NOW, f"disc:{DISC}", False)
+    if group is not None:
+        run(relisted(ctx, hera=regrouped(group)))
     tick(ctx, an_engine(ctx), NOW + 5.0)
     after = get_item(ctx.db, chat["id"])
-    assert (after["positron"], after["source"], after["chat"]["route"], after["asker"]["title"]) == (
-        True, "discussion", "discussion", "ares-pipeline")  # the flag alone
+    assert (after["state"], after["reason"]["code"], after["stream"]) == ("resolved_elsewhere", "moved_on", None)
+    assert (after["source"], after["chat"]["route"], after["chat"]["binding"], after["chat"]["turn"],
+            after["fingerprint"], after["escapes"]["chat"]) == (
+        "conductor", "conductor", None, "john", None, {"enabled": True, "via": "conductor", "reason": None})
+    if positron:
+        assert after["positron"] is True
+    assert [json.loads(row["data"])["text"] for row in ctx.db.execute("SELECT data FROM messages")] == ["Which layout?"]
+    assert calls(ctx, d, (f"/v1/chats/{chat['id']}/messages", msg()))[0][0] == 202
 
 
 def test_each_chat_follows_the_catalog_by_its_own_positron_rule(tmp_path):

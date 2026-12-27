@@ -60,7 +60,6 @@ def test_unreadable_ledger_closes_no_steward_question(tmp_path):
 import pytest
 from agent_inbox.clock import ts
 from agent_inbox.lifecycle import close, mark_read
-from agent_inbox.readers.discussions import Discussion, Turn
 from agent_inbox.store import due_returns, events_after, open_items, set_return_at
 
 TZ = "America/Los_Angeles"
@@ -272,62 +271,24 @@ def test_a_topic_since_written_after_the_question_was_asked_closes_nothing(tmp_p
 
 # Rule 5: chats.
 
-DISCUSSION = Discussion(id="9a8b7c6d5e4f3a2b1c0d9e8f", location="local/ingest-worker-3",
-                        identity={"session": "c3d4e5f6-1794010000"}, context="Which constraints matter to you?",
-                        state="active", thread=None, created=T0 - 3600, request="native:r1")
 CHAT = "chat:c3d4e5f6-1794010000"
 
-def turn(event, at, request):
-    # Its reply asks, so that the chat stays in the stream: one that only reports leaves it (C1.8's rule 11).
-    return Turn(event=event, discussion=DISCUSSION.id, body="Append speed.", state="done", created=at - 10,
-                result="Done. Who owns it now?", wait=None, wait_at=None, sent_at=at, hold=None, request=request)
-
-def chat_sources(now, turns, observed=None):
-    # A session at rest under `observed`: a read that is `pending` with no call pending is one at work again, which
-    # C1.8's rule 10 takes for the session moving on (tests/test_currency.py).
-    read = {"outcome": "completed", "state": {"observed_request_id": observed}, "pending_questions": []}
-    return FakeSources(now=now, stewards={}, discussions=([DISCUSSION], turns),
-                       question=None if observed is None else read)
-
-def test_a_request_the_gateway_did_not_send_closes_the_chat_a_minute_at_a_time(tmp_path):
-    # Amended for the coordinator's ruling on Task 26 (in 30c): the chat is read at its own second of the minute, the
-    # first time too, so not at its first sight but at T0 + 10 (`slot_after`), and then a minute on.
-    ctx = make_ctx(tmp_path)
-    turns = [turn("1435990000000000000", T0 - 3000, "native:r2")]
-    first = slot_after(CHAT, T0)
-    engine, reads = Engine(ctx, chat_sources(T0, turns)), []
-    for now, observed, state in ((T0, "native:r9", "open"),  # its first sight
-                                 (first, "native:r2", "open"),  # the request its own turn made
-                                 (first + 30, "native:r9", "open"), (first + 60, "native:r9", "resolved_elsewhere")):
-        engine.sources = chat_sources(now, turns, observed)
-        run(engine.tick())
-        reads.append(len([call for call in engine.sources.calls if call[0] == "question"]))
-        assert get_item(ctx.db, CHAT)["state"] == state
-    chat = get_item(ctx.db, CHAT)
-    assert (chat["state"], chat["stream"], chat["reason"]["text"]) == ("resolved_elsewhere", None,
-                                                                       "Answered at the terminal")
-    assert reads == [0, 1, 0, 1]
-
-def test_a_chat_whose_turn_has_no_request_on_record_is_never_read(tmp_path):
-    ctx = make_ctx(tmp_path)
-    engine = Engine(ctx, chat_sources(T0, [turn("1435990000000000000", T0 - 3000, None)], "native:r9"))
-    run(engine.tick())
-    assert get_item(ctx.db, CHAT)["state"] == "open"
-    assert not [call for call in engine.sources.calls if call[0] == "question"]
+def put_away(ctx, chat_id, state="done_for_now", code="done_for_now"):
+    """A chat of the direct route's, out of the stream and parked on a turn of John's."""
+    item = session_item(ctx, chat_id, "chat", "conductor", chat_id.removeprefix("chat:"), ts(T0 - 3000), stream="rest")
+    item["chat"] = {"session_id": chat_id.removeprefix("chat:"), "route": "conductor", "binding": None, "turn": "john",
+                    "parked": True, "live_line": None, "quick_replies": [], "last_agent_at": ts(T0 - 3000)}
+    return put_item(ctx.db, close(item, state, code, T0 + 1, TZ), T0 + 1, ctx.tag_key)
 
 @pytest.mark.parametrize("state,code", [("done_for_now", "done_for_now"), ("resolved_elsewhere", "answered_in_pane")])
 def test_a_new_agent_message_brings_the_chat_back(tmp_path, state, code):
     ctx = make_ctx(tmp_path)
-    one, two = turn("1435990000000000000", T0 - 3000, None), turn("1435990000000000001", T0, None)
-    engine = Engine(ctx, chat_sources(T0, [one]))
+    put_away(ctx, CHAT, state, code)
+    engine = Engine(ctx, FakeSources(now=T0 + 5, stewards={}))
     run(engine.tick())
-    chat = close(get_item(ctx.db, CHAT), state, code, T0 + 1, TZ)
-    put_item(ctx.db, {**chat, "chat": {**chat["chat"], "parked": True}}, T0 + 1, ctx.tag_key)
-    engine.sources = chat_sources(T0 + 5, [one])
-    run(engine.tick())
-    run(Engine(ctx, chat_sources(T0 + 6, [one])).tick())  # a restart shapes the chat again from what is stored
     assert get_item(ctx.db, CHAT)["state"] == state  # nothing new
-    engine.sources = chat_sources(T0 + 10, [one, two])
+    engine._new_agent_messages.add(CHAT)
+    engine.sources = FakeSources(now=T0 + 10, stewards={})
     run(engine.tick())
     chat = get_item(ctx.db, CHAT)
     assert (chat["state"], chat["stream"], chat["reason"], chat["chat"]["parked"]) == ("open", "rest", None, False)
@@ -516,92 +477,47 @@ def test_a_return_waits_while_no_pass_can_be_read(tmp_path):
 
 import logging
 import sqlite3
-import zlib
-
-def slot_after(chat_id, now):
-    """The first time after `now` that falls in a later minute of the chat's reads, a minute that starts at the second
-    a CRC-32 of its id gives it."""
-    slot = zlib.crc32(chat_id.encode()) % 60
-    return slot + 60 * ((now - slot) // 60 + 1)
 
 def test_a_tick_whose_rule_5_raises_keeps_its_bookkeeping_for_the_next_tick(tmp_path):
     ctx = make_ctx(tmp_path)
-    one, two = turn("1435990000000000000", T0 - 3000, None), turn("1435990000000000001", T0, None)
-    engine = Engine(ctx, chat_sources(T0, [one]))
-    run(engine.tick())
-    chat = close(get_item(ctx.db, CHAT), "done_for_now", "done_for_now", T0 + 1, TZ)
-    put_item(ctx.db, {**chat, "chat": {**chat["chat"], "parked": True}}, T0 + 1, ctx.tag_key)
+    put_away(ctx, CHAT)
+    engine = Engine(ctx, FakeSources(now=T0 + 10, stewards={}))
+    engine._new_agent_messages.add(CHAT)
     async def raising(snap):
         raise sqlite3.OperationalError("database is locked")
     engine._chat_evidence = raising
-    engine.sources = FakeSources(now=T0 + 10, stewards={},
-                                 discussions=([DISCUSSION], [one, two]), question=TRANSCRIPT)
     with pytest.raises(sqlite3.OperationalError):
         run(engine.tick())
-    assert get_item(ctx.db, CHAT)["state"] == "done_for_now"  # the reply is stored, and the chat not yet back
-    assert engine._new_agent_messages == {CHAT}
+    assert get_item(ctx.db, CHAT)["state"] == "done_for_now" and engine._new_agent_messages == {CHAT}
     del engine._chat_evidence  # the rule as it is
-    engine.sources = chat_sources(T0 + 15, [one, two])
+    engine.sources = FakeSources(now=T0 + 15, stewards={})
     run(engine.tick())
     chat = get_item(ctx.db, CHAT)
     assert (chat["state"], chat["chat"]["parked"]) == ("open", False)
     assert engine._new_agent_messages == set()
 
 OTHER_CHAT = "chat:5e6f7a8b-1794003600"
-OTHER = Discussion(id="0f1e2d3c4b5a69788796a5b4", location="local/conductor-nix-steward",
-                   identity={"session": "5e6f7a8b-1794003600"}, context="Which layout?", state="active", thread=None,
-                   created=T0 - 3600, request="native:o1")
-
-def other_turn(event, at):
-    return dataclasses.replace(turn(event, at, None), discussion=OTHER.id)
-
-def two_chats(now, turns):
-    return FakeSources(now=now, stewards={}, discussions=([DISCUSSION, OTHER], turns))
-
 def test_each_chat_comes_back_on_its_own_and_one_that_fails_is_tried_again(tmp_path, caplog):
     caplog.set_level(logging.INFO, logger="agent_inbox")
     ctx = make_ctx(tmp_path)
-    first = [turn("1435990000000000000", T0 - 3000, None), other_turn("1435990000000000100", T0 - 3000)]
-    engine = Engine(ctx, two_chats(T0, first))
-    run(engine.tick())
+    engine = Engine(ctx, FakeSources(now=T0 + 10, stewards={}))
     for chat_id in (CHAT, OTHER_CHAT):
-        put_item(ctx.db, close(get_item(ctx.db, chat_id), "done_for_now", "done_for_now", T0 + 1, TZ), T0 + 1,
-                 ctx.tag_key)
+        put_away(ctx, chat_id)
+        engine._new_agent_messages.add(chat_id)
     store = engine._store
     def failing(item, stored, now):
         if item["id"] == CHAT and stored is not None and (stored["state"], item["state"]) == ("done_for_now", "open"):
             raise sqlite3.OperationalError("disk I/O error")
         return store(item, stored, now)
     engine._store = failing
-    replies = [*first, turn("1435990000000000001", T0, None), other_turn("1435990000000000101", T0)]
-    engine.sources = two_chats(T0 + 10, replies)
     run(engine.tick())
     assert [get_item(ctx.db, chat_id)["state"] for chat_id in (CHAT, OTHER_CHAT)] == ["done_for_now", "open"]
     logged = [json.loads(record.getMessage()) for record in caplog.records if record.name == "agent_inbox"]
     assert [(e["item"], e["error"]) for e in logged if e["event"] == "withdraw.failed"] == [(CHAT, "operationalerror")]
     del engine._store
-    engine.sources = two_chats(T0 + 15, replies)
+    engine.sources = FakeSources(now=T0 + 15, stewards={})
     run(engine.tick())
     assert get_item(ctx.db, CHAT)["state"] == "open"
-
-def test_each_chats_reads_fall_at_its_own_second_of_the_minute(tmp_path):
-    # Two chats whose ids hash to the 20th and the 6th second: each is read once in each of its own minutes, the first
-    # time at its own second too, so the reads of many chats spread over the minute instead of falling due together.
-    assert [zlib.crc32(chat_id.encode()) % 60 for chat_id in (CHAT, OTHER_CHAT)] == [20, 6]
-    ctx = make_ctx(tmp_path)
-    turns = [turn("1435990000000000000", T0 - 3000, "native:r2"), other_turn("1435990000000000100", T0 - 3000)]
-    turns[1] = dataclasses.replace(turns[1], request="native:o2")
-    engine = Engine(ctx, two_chats(T0, turns))
-    read = {CHAT: [], OTHER_CHAT: []}
-    for now in range(int(T0), int(T0) + 130, 5):
-        engine.sources = two_chats(float(now), turns)
-        run(engine.tick())
-        for call in engine.sources.calls:
-            if call[0] == "question":
-                read[f"chat:{call[1]['session']}"].append(now - T0)
-    # CHAT's minutes start at T0 + 10 and the other's at T0 + 56, which the next tick, at T0 + 60, reads.
-    assert (slot_after(CHAT, T0), slot_after(OTHER_CHAT, T0)) == (T0 + 10, T0 + 56)
-    assert read == {CHAT: [10, 70], OTHER_CHAT: [60, 120]}
 
 # The coordinator's rulings on Tasks 26 and 30 (applied in Task 30c): rule 1's winner for a row with no reply, an error
 # page's clean location, a page's kind as the item keeps it, the receipt of an answer still being sent to a steward
@@ -775,7 +691,7 @@ def test_a_marked_read_missed_menu_comes_back_only_while_its_session_waits_in_it
 # The review of Task 3, I1: Mark read gives an item a closed item's escapes, its session's chat unheld; back by the
 # return, a missed menu, which no tick re-shapes, has its own again, and a card never offers that chat while open.
 
-LISTED = {"listed": True, "bound": False}
+LISTED = {"listed": True}
 
 def test_a_missed_menu_back_by_its_return_has_reply_and_chat_present_and_disabled(tmp_path):
     ctx = make_ctx(tmp_path)
@@ -859,47 +775,6 @@ def test_an_open_item_whose_kind_cannot_be_read_holds_no_place_for_its_sessions_
 # not send; a re-read that fails closes nothing.
 
 JOHNS = "app:7c1e2b9a40d3:4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"  # John's turn from the app, its request not yet kept
-
-class Racing(FakeSources):
-    """Sources whose discussion store moves on while the `question` read runs: `after`, the store as the re-read finds
-    it, or None for one that cannot be read then."""
-    def __init__(self, *, after, **fields):
-        super().__init__(**fields)
-        self.after = after
-    async def question(self, identity, tool):
-        result = await super().question(identity, tool)
-        self.discussion_rows = self.after
-        return result
-
-def johns_turn(state):
-    return dataclasses.replace(turn(JOHNS, T0, None), state=state, result=None, sent_at=None if state == "received"
-                               else T0)
-
-def raced(tmp_path, before, after, observed):
-    """The chat at its read's second, its snapshot's turns `before`, the store's at the re-read `after` (turns, or None),
-    and the read's newest request `observed`: the chat's state and the calls made."""
-    ctx = make_ctx(tmp_path)
-    old = turn("1435990000000000000", T0 - 3000, "native:r2")
-    engine = Engine(ctx, chat_sources(T0, [old]))
-    run(engine.tick())
-    at = slot_after(CHAT, T0)
-    read = {"outcome": "completed", "state": {"observed_request_id": observed}, "pending_questions": []}
-    engine.sources = Racing(now=at, stewards={}, discussions=([DISCUSSION], [old, *before]),
-                            question=read, after=None if after is None else ([DISCUSSION], [old, *after]))
-    run(engine.tick())
-    return get_item(ctx.db, CHAT)["state"], [call[0] for call in engine.sources.calls if call[0] != "snapshot"]
-
-@pytest.mark.parametrize("before", [[johns_turn("received")], []])  # received at the snapshot, or saved after it
-def test_a_turn_of_johns_sent_during_the_read_is_no_request_the_gateway_did_not_send(tmp_path, before):
-    assert raced(tmp_path, before, [johns_turn("waiting")], "native:r5") == ("open", ["question", "discussions"])
-
-def test_a_request_from_the_pane_while_johns_turn_still_waits_unsent_closes_the_chat(tmp_path):
-    assert raced(tmp_path, [johns_turn("received")], [johns_turn("received")], "native:r9") == (
-        "resolved_elsewhere", ["question", "discussions"])
-
-def test_a_re_read_of_the_discussion_store_that_fails_closes_nothing(tmp_path):
-    assert raced(tmp_path, [], None, "native:r9") == ("open", ["question", "discussions"])
-
 
 # Rule 3 for a prose question's chat (phase 2A, Task 6; CC-9): the chat leaves as `Answered at the terminal` when a clean
 # pass begun after its question finds no question at its location and no send of the gateway's to its session is in

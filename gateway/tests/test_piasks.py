@@ -13,15 +13,14 @@ from agent_inbox.clock import ts
 from agent_inbox.currency import GONE_AFTER_S, QUESTION_QUIET_S, UNDER_QUESTION, asks, judged_for_asking
 from agent_inbox.engine import Engine
 from agent_inbox.lifecycle import close, counts, reopen
-from agent_inbox.model import snapshot
+from agent_inbox.model import blank_message, snapshot
 from agent_inbox.notify import policy
 from agent_inbox.piasks import is_native
 from agent_inbox.readers.catalog import HostState, parse_session
-from agent_inbox.readers.discussions import Discussion, Turn
 from agent_inbox.readers.pinative import NONE, Asked, Reading, call_key, unknown
 from agent_inbox.readers.scanstate import StateView, parse_pass
 from agent_inbox.shape.piask import OPTIONS_MOST, native_id, shape_pi_ask
-from agent_inbox.store import events_after, get_item, meta_get, newest_message, open_items, put_item
+from agent_inbox.store import events_after, get_item, meta_get, open_items, put_item, put_message
 from agent_inbox.vocab import ANSWER_IN_PANE, NO_TERMINAL, SEVERAL_CHOICES, SEVERAL_QUESTIONS, TYPED_ANSWER
 from agent_inbox.withdrawal import asks as holds_place
 from tests.fakes import FakeSources
@@ -394,20 +393,6 @@ def test_a_call_whose_session_was_seen_stopped_is_over_though_its_file_still_sho
     assert state_of(ctx, native_id(SID, "call_2")) == ("open", "blocking", None)
 
 
-def test_a_dead_call_keeps_no_chat_out_and_a_queued_session_counts_as_a_stopped_one(tmp_path):
-    ctx, engine = engine_of(tmp_path)
-    talk(ctx, engine, T0)
-    talk(ctx, engine, T0 + 5, pending())
-    assert state_of(ctx, CHAT)[2] == "superseded"
-    tick(ctx, engine, T0 + 10, None, sessions={SID: dataclasses.replace(PI, status="queued")},
-         discussions=([DISCUSSION], []))
-    assert state_of(ctx)[2] == "session_ended"
-    talk(ctx, engine, T0 + 15, pending())
-    talk(ctx, engine, T0 + 10 + QUIET, pending())                    # the file still shows the call: it holds nothing
-    talk(ctx, engine, T0 + 15 + QUIET, pending())
-    assert state_of(ctx, CHAT) == ("open", "rest", None) and state_of(ctx)[2] == "session_ended"
-
-
 def test_a_session_in_error_or_missing_from_a_listing_ends_no_call(tmp_path):
     ctx, engine = engine_of(tmp_path)
     tick(ctx, engine, T0, pending())
@@ -476,16 +461,20 @@ def test_a_missed_menu_of_the_session_leaves_once_the_calls_item_asks_its_questi
 # call's own item, that session's discussion chat is not in the stream beside it.
 
 CHAT = f"chat:{SID}"
-DISCUSSION = Discussion(id="9a8b7c6d5e4f3a2b1c0d9e8f", location="local/pi-work", identity={"session": SID},
-                        context="Which constraints matter to you?", state="active", thread=None, created=T0 - 3600,
-                        request="native:r1")
-REPORT = dataclasses.replace(DISCUSSION, context="The index is rebuilt.")
 QUIET = QUESTION_QUIET_S
 
 
-def talk(ctx, engine, at, reading=None, *, discussion=DISCUSSION, turns=(), read_at=None):
-    """One tick at `at` with the session's discussion bound, and the reader's last reading of the session."""
-    tick(ctx, engine, at, reading, read_at=read_at, discussions=([discussion], list(turns)))
+def talk(ctx, engine, at, reading=None, *, read_at=None):
+    """One tick at `at` with the session's chat stored, its newest agent message a page of the scanner's that asks,
+    and the reader's last reading of the session."""
+    if get_item(ctx.db, CHAT) is None:
+        item = session_item(ctx, CHAT, "chat", "conductor", SID, SINCE, stream="rest", native_kind="question")
+        item["chat"] = {"session_id": SID, "route": "conductor", "binding": None, "turn": "john", "parked": False,
+                        "live_line": None, "quick_replies": [], "last_agent_at": SINCE}
+        message = {**blank_message(CHAT, None, "agent", SINCE), "text": "Which constraints matter to you?"}
+        put_message(ctx.db, message, at, "prose:local-pi-work-0001", False)
+        put_item(ctx.db, {**item, "ask": message["text"]}, at, ctx.tag_key)
+    tick(ctx, engine, at, reading, read_at=read_at)
 
 
 def chat_events(ctx, after=0):
@@ -498,7 +487,7 @@ def head(ctx):
     return ctx.db.execute("SELECT COALESCE(MAX(seq), 0) FROM events").fetchone()[0]
 
 
-def test_a_chat_in_the_stream_leaves_when_a_question_of_its_session_stands_and_comes_back_when_none_does(tmp_path):
+def test_a_chat_in_the_stream_leaves_when_a_question_of_its_session_stands_and_stays_out(tmp_path):
     ctx, engine = engine_of(tmp_path)
     talk(ctx, engine, T0)
     assert state_of(ctx, CHAT) == ("open", "rest", None)
@@ -506,164 +495,32 @@ def test_a_chat_in_the_stream_leaves_when_a_question_of_its_session_stands_and_c
     talk(ctx, engine, T0 + 5)
     assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "superseded")
     assert get_item(ctx.db, CHAT)["reason"]["text"] == "Superseded"
-    talk(ctx, engine, T0 + 10)
-    talk(ctx, engine, T0 + 300)
-    assert state_of(ctx, CHAT)[2] == "superseded"                    # for as long as it stands
     close_question(ctx, T0 + 301)
     talk(ctx, engine, T0 + 305)
-    talk(ctx, engine, T0 + 300 + QUIET - 1)
-    assert state_of(ctx, CHAT)[2] == "superseded"                    # not at once: another row of the box may follow
-    talk(ctx, engine, T0 + 300 + QUIET)
-    assert state_of(ctx, CHAT) == ("open", "rest", None)             # its newest turn still asks: the ordinary rules
+    talk(ctx, engine, T0 + 305 + QUIET)
+    assert state_of(ctx, CHAT)[2] == "superseded"                    # what it asked was the question's own box
 
 
-def test_a_chat_that_is_new_while_a_question_stands_is_stored_out_of_the_stream_and_enters_when_it_is_gone(tmp_path):
-    ctx, engine = engine_of(tmp_path)
-    tick(ctx, engine, T0, pending())                                 # the call's own item stands first
-    assert state_of(ctx) == ("open", "blocking", None)
-    talk(ctx, engine, T0 + 5, pending())
-    assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "superseded") and chat_events(ctx) == []
-    talk(ctx, engine, T0 + 10, NONE)                                 # answered in the pane
-    assert state_of(ctx)[2] == "answered_in_pane"
-    talk(ctx, engine, T0 + 15, NONE)
-    assert chat_events(ctx) == []
-    talk(ctx, engine, T0 + 10 + QUIET, NONE)
-    assert state_of(ctx, CHAT) == ("open", "rest", None) and chat_events(ctx) == ["open"]
-
-
-@pytest.mark.parametrize("discussion,turns,back", [
-    (DISCUSSION, (), True),                                          # its newest turn still asks
-    (REPORT, (), False),                                             # it only reports: the ordinary rules keep it out
-    (DISCUSSION, "his", True),                                       # a report that answers his own message
-])
-def test_once_the_question_is_answered_in_the_pane_the_chat_comes_back_by_the_ordinary_rules(tmp_path, discussion,
-                                                                                            turns, back):
-    if turns == "his":
-        turns = (Turn(event="app:7c1e2b9a40d3:4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", discussion=DISCUSSION.id,
-                      body="Go on.", state="done", created=T0 - 60, result="Done: the append path is settled.",
-                      wait=None, wait_at=None, sent_at=T0 - 50, hold=None, request="native:r2"),)
-    ctx, engine = engine_of(tmp_path)
-    talk(ctx, engine, T0, discussion=DISCUSSION, turns=turns)        # in the stream: it asks, or it answers him
-    assert state_of(ctx, CHAT) == ("open", "rest", None)
-    talk(ctx, engine, T0 + 5, pending(), discussion=discussion, turns=turns)
-    assert state_of(ctx) == ("open", "blocking", None) and state_of(ctx, CHAT)[2] == "superseded"
-    talk(ctx, engine, T0 + 10, NONE, discussion=discussion, turns=turns)
-    assert state_of(ctx)[2] == "answered_in_pane"
-    talk(ctx, engine, T0 + 10 + QUIET, NONE, discussion=discussion, turns=turns)
-    talk(ctx, engine, T0 + 15 + QUIET, NONE, discussion=discussion, turns=turns)
-    assert state_of(ctx, CHAT) == (("open", "rest", None) if back else ("resolved_elsewhere", None, "superseded"))
-
-
-def test_the_answer_to_his_own_message_that_comes_while_a_question_stands_waits_for_the_question_to_go(tmp_path):
-    # The coordinator's ruling 11 brings his chat back with the reply to a message of his own, whatever it says;
-    # but not beside a question of the same session: it stays out until the question is gone, and then returns.
-    event = "app:7c1e2b9a40d3:4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
-    working = Turn(event=event, discussion=DISCUSSION.id, body="Go on.", state="waiting", created=T0 - 6, result=None,
-                   wait=None, wait_at=None, sent_at=T0 + 4, hold=None, request="native:r2")
-    done = dataclasses.replace(working, state="done", result="Done: the append path is settled.")
+@pytest.mark.parametrize("restarted", [False, True])
+def test_a_message_that_comes_under_a_question_brings_its_chat_back_once_the_question_is_gone(tmp_path, restarted):
     ctx, engine = engine_of(tmp_path)
     talk(ctx, engine, T0)
-    talk(ctx, engine, T0 + 5, turns=[working])                       # his message is sent: the session works on it
-    assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "moved_on")
-    question(ctx)                                                    # and then it asks, by a call
-    since = head(ctx)
-    for dt in (10, 15, 20, 60):
-        talk(ctx, engine, T0 + dt, turns=[done])                     # its answer to him is there, under the question
-        assert state_of(ctx, CHAT)[0] == "resolved_elsewhere", dt
-    assert newest_message(ctx.db, CHAT, "agent")[0] == f"reply:{event}" and chat_events(ctx, since) == []
-    close_question(ctx, T0 + 62)
-    talk(ctx, engine, T0 + 65, turns=[done])
-    talk(ctx, engine, T0 + 60 + QUIET - 1, turns=[done])
-    assert chat_events(ctx, since) == []                             # not between two rows of one box
-    talk(ctx, engine, T0 + 60 + QUIET, turns=[done])
-    assert state_of(ctx, CHAT) == ("open", "rest", None) and get_item(ctx.db, CHAT)["ask"] is None
-    assert chat_events(ctx, since) == ["open"]                       # and then it returns, once, though it only reports
-
-
-APP = "app:7c1e2b9a40d3:4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
-WORKING = Turn(event=APP, discussion=DISCUSSION.id, body="Go on.", state="waiting", created=T0 - 6, result=None,
-               wait=None, wait_at=None, sent_at=T0 + 4, hold=None, request="native:r2")
-
-
-def test_the_answer_that_came_under_a_question_still_brings_his_chat_back_after_a_restart(tmp_path):
-    # The re-review's minor 2: the chat waits out as `moved_on`, noted for its return in memory alone; a restart
-    # dropped the note, and the chat stayed out for good.
-    done = dataclasses.replace(WORKING, state="done", result="Done: the append path is settled.")
-    ctx, engine = engine_of(tmp_path)
-    talk(ctx, engine, T0)
-    talk(ctx, engine, T0 + 5, turns=[WORKING])
-    assert state_of(ctx, CHAT)[2] == "moved_on"
-    question(ctx)
-    talk(ctx, engine, T0 + 10, turns=[done])                         # his answer arrives under the question
-    assert state_of(ctx, CHAT)[2] == "moved_on"
-    close_question(ctx, T0 + 12)
-    again = Engine(ctx, listing(T0 + 15))                            # a new process: its note of the message is gone
-    talk(ctx, again, T0 + 15, turns=[done])
-    assert state_of(ctx, CHAT)[2] == "moved_on"
-    talk(ctx, again, T0 + 15 + QUIET, turns=[done])
-    assert state_of(ctx, CHAT) == ("open", "rest", None)
-
-
-def test_a_chat_taken_out_whose_turn_is_the_agents_when_the_question_goes_still_returns_when_that_turn_ends_held(
-        tmp_path):
-    # The re-review's minor 3: the return pass forgot a chat that it found out by its turn, and the held turn's own
-    # return looks for `moved_on`, which a chat taken out by a question is not.
-    held = dataclasses.replace(WORKING, state="held", hold="no-reply")
-    ctx, engine = engine_of(tmp_path)
-    talk(ctx, engine, T0)
-    question(ctx)
-    talk(ctx, engine, T0 + 5, turns=[WORKING])                       # taken out by it, his message sent meanwhile
-    assert state_of(ctx, CHAT)[2] == "superseded"
-    close_question(ctx, T0 + 7)
-    for dt in (10, 10 + QUIET, 20 + QUIET, 120):                     # the question gone: but its turn is the agent's
-        talk(ctx, engine, T0 + dt, turns=[WORKING])
-        assert state_of(ctx, CHAT)[2] == "superseded", dt
-    talk(ctx, engine, T0 + 3700, turns=[held])                       # the turn ends held, with no reply to come
-    talk(ctx, engine, T0 + 3705, turns=[held])
-    assert state_of(ctx, CHAT) == ("open", "rest", None)
-
-
-def test_a_chat_that_the_ordinary_rules_keep_out_for_good_is_forgotten_by_the_return_pass(tmp_path):
-    ctx, engine = engine_of(tmp_path)
-    talk(ctx, engine, T0)
-    question(ctx)
-    talk(ctx, engine, T0 + 5, discussion=REPORT)
-    assert json.loads(meta_get(ctx.db, UNDER_QUESTION)) == [CHAT]
-    close_question(ctx, T0 + 7)
-    talk(ctx, engine, T0 + 10 + QUIET, discussion=REPORT)            # it asks nothing: nothing more to wait for
-    assert state_of(ctx, CHAT)[2] == "superseded" and json.loads(meta_get(ctx.db, UNDER_QUESTION)) == []
-
-
-def test_the_chat_comes_back_after_a_restart_and_a_chat_superseded_by_something_else_does_not(tmp_path):
-    ctx, engine = engine_of(tmp_path)
-    talk(ctx, engine, T0)
-    question(ctx)
-    talk(ctx, engine, T0 + 5)
-    assert state_of(ctx, CHAT)[2] == "superseded"
-    close_question(ctx, T0 + 7)
-    again = Engine(ctx, listing(T0 + 10))                            # a new process: what it kept in memory is gone
-    talk(ctx, again, T0 + 10)
-    assert state_of(ctx, CHAT)[2] == "superseded"                    # it waits its while from its own start
-    talk(ctx, again, T0 + 10 + QUIET)
-    assert state_of(ctx, CHAT) == ("open", "rest", None)
-
-    ctx, engine = engine_of(tmp_path / "new")                        # a chat that was new while the question stood
-    question(ctx)
-    talk(ctx, engine, T0)
-    assert state_of(ctx, CHAT)[2] == "superseded" and chat_events(ctx) == []
-    close_question(ctx, T0 + 2)
-    again = Engine(ctx, listing(T0 + 5))                             # the note that it took a new message is gone
-    talk(ctx, again, T0 + 5)
-    talk(ctx, again, T0 + 5 + QUIET)
-    assert state_of(ctx, CHAT) == ("open", "rest", None) and chat_events(ctx) == ["open"]
-
-    ctx, engine = engine_of(tmp_path / "declared")                   # one that a declared poll took out (C8.12)
-    talk(ctx, engine, T0)
-    put_item(ctx.db, close(get_item(ctx.db, CHAT), "resolved_elsewhere", "superseded", T0 + 1, ctx.cfg.tz), T0 + 1,
+    put_item(ctx.db, close(get_item(ctx.db, CHAT), "done_for_now", "done_for_now", T0 + 1, ctx.cfg.tz), T0 + 1,
              ctx.tag_key)
-    for dt in (5, 10, QUIET + 10, 10 * QUIET):
-        talk(ctx, engine, T0 + dt)
-    assert state_of(ctx, CHAT)[2] == "superseded"                    # it comes back with its agent's next message
+    question(ctx)
+    engine._new_agent_messages.add(CHAT)                                      # an agent's new message, under the question
+    since = head(ctx)
+    talk(ctx, engine, T0 + 5)
+    assert state_of(ctx, CHAT)[0] == "done_for_now" and json.loads(meta_get(ctx.db, UNDER_QUESTION)) == [CHAT]
+    close_question(ctx, T0 + 7)
+    if restarted:                                                    # what is kept is in the store: nothing is lost
+        engine = Engine(ctx, listing(T0 + 10))
+    talk(ctx, engine, T0 + 10)
+    talk(ctx, engine, T0 + 5 + QUIET - 1)
+    assert chat_events(ctx, since) == []                             # not at once: another row of the box may follow
+    talk(ctx, engine, T0 + 10 + QUIET)
+    assert state_of(ctx, CHAT) == ("open", "rest", None) and chat_events(ctx, since) == ["open"]
+    assert json.loads(meta_get(ctx.db, UNDER_QUESTION)) == []
 
 
 def test_a_chat_of_the_direct_routes_own_and_a_chat_with_his_write_on_its_way_are_left_where_they_are(tmp_path):
@@ -675,7 +532,7 @@ def test_a_chat_of_the_direct_routes_own_and_a_chat_with_his_write_on_its_way_ar
     question(ctx)
     tick(ctx, engine, T0 + 5)
     tick(ctx, engine, T0 + 10)
-    assert state_of(ctx, CHAT) == ("open", "rest", None)             # only a chat that a discussion binds is judged
+    assert state_of(ctx, CHAT) == ("open", "rest", None)             # only a page of the scanner's is the same box
 
     ctx, engine = engine_of(tmp_path / "held")
     talk(ctx, engine, T0)

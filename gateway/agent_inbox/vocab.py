@@ -209,7 +209,6 @@ NATIVE_NOT_SENT = {
     # the direct route's own refusals before it types (C8.6)
     "working": "Not sent: the session is working",
     "menu": "Not sent: a question or a draft is open in the session",
-    "turn_unsettled": "Not sent: another message to the session is still on its way",
     "session_stopped": "Not sent: the session is stopped",
     "session_changed": "Not sent: the session is not as it was listed",
     # a question that takes several options (C8.16, "A question that takes several options"; CC-179): boxes
@@ -365,7 +364,6 @@ NOT_DELIVERED: dict[str, str] = {
     "no_session": "the steward's session is not listed",
     "menu": "a question or a draft is open in the session",
     "working": "the session is working",
-    "turn_unsettled": "another message to the session is still on its way",
     "session_stopped": "the session is stopped",
     "session_changed": "the session is not as it was listed",
 }

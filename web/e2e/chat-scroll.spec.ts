@@ -424,7 +424,7 @@ async function heldInALongChat(
   }
   if (p.answered === true) {
     atItsPrompt();
-    later(MENU, "The policy is settled.", { unposted: true });
+    later(MENU, "The policy is settled.");
   }
   const restore = await (p.long ?? ((one: Page) => longChat(one, { before: BEFORE, after: AFTER })))(page, chatId);
   try {
@@ -723,7 +723,7 @@ test("draggingTheScrollBarWhileTheSessionSaysMoreLeavesTheListWhereHePutIt", asy
   test.skip(isPhone(info), DESKTOP_ONLY);
   test.setTimeout(LONG_TEST_MS);
   // The chat is brought into the unread stream, by a question of the session's that a pass pages, and opened from its row.
-  later(PROSE, "Which bar do you drag, " + info.project.name + "?", { unposted: true });
+  later(PROSE, "Which bar do you drag, " + info.project.name + "?");
   scan();
   const { page, seen } = await ownDevice(fresh, 0);
   await openChat(page, PROSE);
@@ -740,7 +740,7 @@ test("draggingTheScrollBarWhileTheSessionSaysMoreLeavesTheListWhereHePutIt", asy
     const says = async (words: string): Promise<void> => {
       const wait = newestRead(seen) + AFTER_THE_NEWEST_MS - Date.now();
       if (wait > 0) await page.waitForTimeout(wait);
-      later(PROSE, words, { unposted: true });
+      later(PROSE, words);
       scan();
       const joined = page.getByTestId("message").filter({ hasText: words });
       await expect(joined, "the message joins the list").toHaveCount(1, { timeout: ROW_WAIT_MS });
@@ -1035,7 +1035,7 @@ test("aChatWithUnreadMessagesOpensAtItsEnd", async ({ fresh }, info) => {
 test("aLongChatOpenedFromItsRowStandsAtItsEnd", async ({ fresh }, info) => {
   test.setTimeout(LONG_TEST_MS);
   // The chat is brought into the unread stream, by a question of the session's that a pass pages.
-  later(PROSE, "Where does this chat open, " + info.project.name + "?", { unposted: true });
+  later(PROSE, "Where does this chat open, " + info.project.name + "?");
   scan();
   const { page } = await ownDevice(fresh, 0);
   await expect(chatRow(page, PROSE)).toBeVisible({ timeout: ROW_WAIT_MS });
@@ -1536,7 +1536,7 @@ test("theChatIsLaidOutAtTheThreeWidths", async ({ fresh }, info) => {
 // after this one, which open it from its row.
 test("aChatOpensInASecondTabByItsTag", async ({ fresh }, info) => {
   test.setTimeout(LONG_TEST_MS);
-  later(PROSE, "Which tab do you read this in, " + info.project.name + "?", { unposted: true });
+  later(PROSE, "Which tab do you read this in, " + info.project.name + "?");
   scan();
   const { page, seen } = await ownDevice(fresh, 0);
   await openChat(page, PROSE);
@@ -1592,7 +1592,7 @@ test("aChatOpensInASecondTabByItsTag", async ({ fresh }, info) => {
   } finally {
     // The session asks again, and a pass pages it: the chat is a row of the stream again, for the tests after this
     // one, which open it from its row, and where a check above failed too.
-    later(PROSE, "And which tab now, " + info.project.name + "?", { unposted: true });
+    later(PROSE, "And which tab now, " + info.project.name + "?");
     scan();
   }
   await expect(chatRow(page, PROSE), "the chat's row is back in the stream").toBeVisible({ timeout: ROW_WAIT_MS });

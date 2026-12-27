@@ -48,7 +48,7 @@ def a_pass(now, pages=(), *, pass_started=None, clean=True, where=WHERE, kind="q
     `(detail, key)`, of `kind` at `where`. With `clean` false the pass has an error at the steward's own location; with
     `monitored` false it did not monitor that location at all, its `session_ids` naming another."""
     started = now - 30 if pass_started is None else pass_started
-    made = tuple(Page(key, "page:" + key[:32], where, "hera", kind, detail, NIX, None, None) for detail, key in pages)
+    made = tuple(Page(key, "page:" + key[:32], where, "hera", kind, detail, NIX) for detail, key in pages)
     p = PassResult(started, started + 20, made, frozenset(), frozenset() if clean else frozenset({WHERE}),
                    frozenset(), {WHERE if monitored else WHERE + "-2": NIX})
     return StateView(1, p, {})

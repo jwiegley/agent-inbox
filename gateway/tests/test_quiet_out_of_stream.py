@@ -8,16 +8,13 @@ carries no marker `handover`, the next shaping of a chat that discussions fill g
 second undoing the first. A chat that stays out of the stream now keeps its discussions' own through the fold.
 And a third rewrite changed nothing that an event carries: an item out of the stream whose snapshot is the same
 is stored with no event at all."""
-import dataclasses
 
 import pytest
 
-from agent_inbox.engine import _as_shaped
 from agent_inbox.model import snapshot
-from agent_inbox.store import events_after, get_item, head_seq, put_item
+from agent_inbox.store import events_after, get_item, put_item
 from tests import test_engine_register as R
-from tests.test_chats_ask import CHAT, YES_NO, lifecycle
-from tests.test_fold_kept import EVERY, WORK, Shaped
+from tests.test_chats_ask import CHAT, lifecycle
 from tests.test_store import KEY, T0, d1
 
 
@@ -35,63 +32,7 @@ def reads(ctx):
     return chat["since"], chat["ask"], chat["chat"]["last_agent_at"], chat["chat"]["quick_replies"], chat["risk"]
 
 
-def dismissed(tmp_path, **more):
-    """A discussion's chat that John marked Done for now, out of the stream."""
-    fleet = Shaped(tmp_path, **more)
-    fleet.tick([])
-    chat = get_item(fleet.ctx.db, CHAT)
-    assert chat["source"] == "discussion"
-    put_item(fleet.ctx.db, {**chat, "state": "done_for_now", "stream": None,
-                            "reason": {"code": "done_for_now", "text": "Done for now", "at": chat["since"],
-                                       "by": None}}, fleet.now, fleet.ctx.tag_key)
-    return fleet
-
-
 # The two writers.
-
-@WORK
-def test_a_dismissed_chat_takes_one_event_for_a_page_and_none_for_the_shaping_after_it(tmp_path, positron):
-    fleet = dismissed(tmp_path, handover=False, positron=positron)
-    own = reads(fleet.ctx)                                           # its discussions' own newest
-    for n in range(4):
-        head = head_seq(fleet.ctx.db)
-        fleet.tick([status(n)])                                      # a page of its session that asks nothing
-        assert len(events(fleet.ctx, head)) == 1                     # the page's key, for the fold
-        assert lifecycle(fleet.ctx) == ("done_for_now", None, "done_for_now") and reads(fleet.ctx) == own
-        head = head_seq(fleet.ctx.db)
-        fleet.moved(n)                                               # its session's row moves: shaped again
-        fleet.tick([status(n)], new_pass=False)
-        fleet.turns = [dataclasses.replace(fleet.turns[0], wait_at=float(n))]   # and a turn's row changes
-        fleet.tick([status(n)], new_pass=False)
-        assert events(fleet.ctx, head) == [] and reads(fleet.ctx) == own
-    texts = [message["text"] for message in R.agent_messages(fleet.ctx, CHAT)]
-    assert all(status(n)["question"] in texts for n in range(4))     # each page is a message of the chat all the same
-    native = get_item(fleet.ctx.db, CHAT)["native"]
-    assert native["kind"] == "question" and native["dedupe_key"]     # and the fold is the newest page's
-
-
-@WORK
-def test_under_the_marker_the_two_agreed_already_on_the_pages_own(tmp_path, positron):
-    fleet = dismissed(tmp_path, handover=True, positron=positron)
-    own = reads(fleet.ctx)
-    head = head_seq(fleet.ctx.db)
-    fleet.tick([status(0)])
-    assert len(events(fleet.ctx, head)) == 1 and reads(fleet.ctx) != own   # the chat reads from its newest message
-    assert reads(fleet.ctx)[1] == status(0)["question"]
-    page, head = reads(fleet.ctx), head_seq(fleet.ctx.db)
-    fleet.moved(0)
-    fleet.tick([status(0)], new_pass=False)
-    assert events(fleet.ctx, head) == [] and reads(fleet.ctx) == page
-
-
-@EVERY
-def test_a_page_that_brings_its_chat_into_the_stream_gives_it_its_own_ask_as_before(tmp_path, handover):
-    fleet = dismissed(tmp_path, handover=handover)
-    fleet.tick([YES_NO])                                             # a yes or no: his to answer
-    assert lifecycle(fleet.ctx) == ("open", "rest", None)
-    ask = get_item(fleet.ctx.db, CHAT)["ask"]
-    assert ask is not None and ask in YES_NO["question"] and reads(fleet.ctx)[0] == R.ts(fleet.now)
-
 
 def test_a_chat_of_no_discussion_reads_from_its_page_in_or_out_of_the_stream(tmp_path):
     fleet = R.ProseFleet(tmp_path)                                   # no discussion binds its session: no shaper
@@ -101,23 +42,6 @@ def test_a_chat_of_no_discussion_reads_from_its_page_in_or_out_of_the_stream(tmp
     fleet.tick([status(1)])
     chat = get_item(fleet.ctx.db, CHAT)
     assert chat["stream"] is None and chat["ask"] == status(1)["question"] and chat["since"] == R.ts(fleet.now)
-
-
-def test_the_fold_keeps_each_of_the_five_that_the_shaper_gives_and_takes_the_pages_place_and_key():
-    before = {"source": "discussion", "stream": None, "since": "s0", "ask": "a0", "risk": {"level": "routine"},
-              "chat": {"last_agent_at": "l0", "quick_replies": ["Yes"], "turn": "john"}, "native": {"kind": None}}
-    folded = {"source": "discussion", "stream": None, "since": "s1", "ask": "a1", "risk": {"level": "protected"},
-              "chat": {"last_agent_at": "l1", "quick_replies": [], "turn": "john"},
-              "native": {"kind": "question", "dedupe_key": "k", "location": "local/dev-prose"}}
-    kept = _as_shaped(folded, before, False)
-    assert (kept["since"], kept["ask"], kept["risk"]) == ("s0", "a0", {"level": "routine"})
-    assert kept["chat"] == before["chat"] and kept["native"] == folded["native"]   # the fold is the page's
-    assert folded["since"] == "s1" and kept["risk"] is not before["risk"]          # a copy of each
-    assert _as_shaped(folded, before, True) is folded                              # under the marker: the page's
-    assert _as_shaped(folded, None, False) is folded                               # a new chat
-    assert _as_shaped(folded, {**before, "stream": "rest"}, False) is folded       # one that was in the stream
-    assert _as_shaped({**folded, "stream": "rest"}, before, False)["ask"] == "a1"  # one that the page brings in
-    assert _as_shaped(folded, {**before, "source": "conductor"}, False) is folded  # one that no discussion fills
 
 
 # The store: nothing an event carries, no event.

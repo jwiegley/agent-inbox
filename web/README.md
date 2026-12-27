@@ -820,7 +820,7 @@ between them. First each session whose last response is not its first is
 made to ask nothing: dev-positron, whose first response asks nothing, says
 that response again, and dev-prose, whose first asks, says a line of the
 suite's own that asks nothing, where its last response ends with a question
-mark; all of it unposted. Once hera has read a pass in which neither asks,
+mark. Once hera has read a pass in which neither asks,
 which is what makes a question asked in the same words a new asking to
 her, dev-prose says its first response again, and each pane that shows a
 typed line or whose session said anything is started again. Then a chat
@@ -1416,40 +1416,25 @@ X9 of the chat plan` where it does not.
 
 What the chat's specs meet in the fleet, beside its limits above:
 
-- **A session is bound once for a fleet.** `bind(title, { channel })` is
-  `dev-fleet bind`: a thread's discussion without a thread, or with
-  `channel` one with a main-channel surface. A session bound without it is
-  refused `--channel` until the fleet is started again (`gateway/README.md`,
-  "The development gateway", step 5); bound with it, a second bind without
-  it is taken (seen).
-- **A later message is posted only under a main-channel discussion that
-  stands under the session's last request.** `later(title, text)` is
-  `dev-fleet later`, and on a `dev-prose` that a test has written to since
-  the bind, or that was bound without `channel`, the session says the text
-  and the command fails, `no main-channel discussion stands under that
-  request`, which `later` throws: seen so after this file's own message.
-  With `unposted` the session says the text and nothing is posted, on any
-  fleet. `laterSoon(title, text)` is the unposted saying and then a pass, as
-  processes that the test's next line does not wait for; its promise
-  resolves once both have ended. A text that ends with a question mark is
-  paged by that pass as a prose question, a message of its own in the chat.
+- **A session speaks by itself.** `later(title, text)` is `dev-fleet later`:
+  the session says the text with no prompt before it. `laterSoon(title,
+  text)` is the saying and then a pass, as processes that the test's next
+  line does not wait for; its promise resolves once both have ended. A text
+  that ends with a question mark is paged by that pass as a prose question,
+  a message of its own in the chat.
 - **The loop is held still by a signal.** `pauseLoop()` and `resumeLoop()`
   send SIGSTOP and SIGCONT to the loop's process, as the run's file names it
   (`loopPid`) and only while `ps` shows that process to be the run's loop: a
   loop ends by itself at its fifth failed pass in a row, and its id may be
-  another process's later. Held, the loop begins no pass and no tick; the signal
-  stops the loop's own process and no child of it, so a pass or a tick that
-  it had begun (the launcher's `dev-scan`, `dev-tick`) runs on to its end.
+  another process's later. Held, the loop begins no pass; the signal
+  stops the loop's own process and no child of it, so a pass that
+  it had begun (the launcher's `dev-scan`) runs on to its end.
   `loopState()` is that process's state as `ps` gives it (`ps -o stat= -p
   <pid>`), whose first letter is `T` while it is stopped:
   `theLoopHoldsStillAndGoesOn` of the harness's proof reads `T` after the
   one signal and no `T` after the other, and makes a pass by hand beside
   the loop; it shows what the signals did to the process, not that nothing
-  ticks. A loop stopped in the middle of a pass may hold what another
-  command of the fleet waits for: row 7 of the handover's run holds the
-  loop for 15 s with a pass by hand and a `dev-fleet later` beside it, and
-  each ended with nothing waiting on the stopped loop (below, "Row 7 as it
-  was seen"). A test holds the loop no longer than it must, and lets it go
+  ticks. A test holds the loop no longer than it must, and lets it go
   on in a `finally`.
 - **The fleet is started again as new by `restartFleet()`**: the loop ended,
   by its id, and awaited; `dev-fleet reset`; and a new loop started, its id
@@ -2048,8 +2033,9 @@ by running them:
 A test that fails leaves Playwright's report of it under `test-results/`,
 which git ignores and the next run clears.
 
-**The W3 runbook rows** (`e2e/chat.spec.ts`, `e2e/handover.spec.ts`,
-`e2e/zzz-handover-rows.spec.ts`). The rows of "Phase 2A's dialog run" that
+**The W3 runbook rows** (`e2e/chat.spec.ts`, `e2e/handover.spec.ts`, and
+until CC-276 `e2e/zzz-handover-rows.spec.ts`, whose rows were of a chat that
+a discussion of the director's bound, which no gateway makes any more). The rows of "Phase 2A's dialog run" that
 are the chat's own, 7 to 11, and the rows of "The handover's run" of both
 runbooks (`gateway/README.md`, rows 1 to 4, 6 and 7; the native app's, rows
 1 to 6), each a test named for it against the fixture fleet, and beside
@@ -2107,9 +2093,6 @@ open decision 3; W7 takes them should one engine not be enough).
 | `aQuickReplyThatReadsAsACommandGoesAtOnceAsOne` | handover | John's J253 (CC-227): his own reply `/status` is sent once, at the tap, with `as_command` true, and hera takes it; no confirmation is drawn at any moment (a `MutationObserver` in the page notes any), and the pane holds the reply once | all four |
 | `aStewardsControlInAQuickReplyIsAskedOfHimAndNothingGoesUntilHeConfirms` | handover | the coordinator's ruling on the review of CC-227 (SEC-1): hera's `confirm_control` for his own reply `pause`, staged for its first send alone in her own form, is drawn as her question, and nothing more is sent while it stands; his confirmation sends the same message again, under its id and with its first tap's value, `confirm` naming the control, which hera takes, and the pane holds the reply once | all four |
 | `aCommandHeraReadsInAQuickReplyIsConfirmedAtOnceAndNeverDrawn` | handover | J253: hera's `confirm_command` for his own reply `Status, please.`, which the page's rule reads as no command, staged for its first send alone; the page sends the same message again at once, under its id and with its first tap's value, `as_command` true, which hera takes; nothing is drawn at any moment, and the pane holds the reply once | all four |
-| `row1AReplyUnderADiscussionsMessageIsTypedBare` | zzz-handover-rows | a reply under a discussion's message names that message, and is typed bare, with no lead of the director's (CC-271); the session's reply joins after it | `chromium-desktop` |
-| `row3ALaterMessageBringsTheChatBackToTheStream` | zzz-handover-rows | the gateway's row 3, seen apart, and the app's row 3: a chat left by Done for now is back in the stream within 15 s of a later message, which the chat holds once, as its newest; where the list stands away from its top, as in a whole run, whose list is longer than its window and was scrolled to the chat's row at its opening, the row waits behind the pill as every arrival does (S5.7), and the case presses the pill | chromium-desktop |
-| `row6AReplyUnderAMessageTheDirectorDoesNotHoldGoesByTheDirectRoute` | zzz-handover-rows | the gateway's row 6, the app's row 5: a reply under a prose question's page in a chat that a discussion binds names that page, reads `Sent; no reply matched yet`, is typed bare, one line and no lead of the director's, and the session's reply joins; the chat stays in the stream and its row never reads `Answered in the pane` | chromium-desktop |
 
 What these rows found of hera, of the fleet and of the page:
 
@@ -2350,7 +2333,7 @@ and its cells are that day's.
 | 3 | `row3UndoInsideTheHoldSendsNothing` | B, then Undo inside the hold: back on the poll with its options enabled, hera's hold `cancelled` for that item, and the lines typed into the pane as they were, 8 s on and again once the poll has left | passed | passed | passed | passed |
 | 4 | `row4ThePollAnsweredFromTheChatsBar` | Chat on the poll's bar opens the session's chat with the poll pinned over the composer; A on that bar: `Answered A \u00B7 dev-prose` with Undo, then `\u2713 Recorded`; the pane was typed `> Ship` and no other line, and a message of the agent's joins the chat | passed | passed | passed | passed |
 | 5 | `row5AMessageOfHisOwnAnswersThePollAsText` | a message sent in that chat: `Message to dev-prose` with Undo; after its hold the pinned poll is resolved, reads `Answered (text)`, offers no option, and Next stands; the pane was typed the message and no other line, and no answer was sent; the History's row reads `Answered (text)`, as served | passed | passed | passed | passed |
-| 6 | `row6ThePollLeavesWhenTheSessionMovesOn` | `dev-fleet later --unposted dev-prose "Never mind."`: the poll, open on screen, stays the item shown, reads `Resolved in the session` with Next and no option; nothing was written and nothing typed; the History's row reads the same, as served | passed | passed | passed | passed |
+| 6 | `row6ThePollLeavesWhenTheSessionMovesOn` | `dev-fleet later dev-prose "Never mind."`: the poll, open on screen, stays the item shown, reads `Resolved in the session` with Next and no option; nothing was written and nothing typed; the History's row reads the same, as served | passed | passed | passed | passed |
 | 7 | `row7ADeclaredChatIsBlockingUntilHeReplies` | a question with no options, declared blocking: `CHAT`, `dev-prose` in the blocking run, the `counts.badge` of a sync one more than before, and the Inbox's own badge the number of the rows it lists, the chat's among them, which is another number (J126: every run's rows, where hera's counts the blocking and time-sensitive alone); the question is the chat's newest message; his message is typed into the pane, once; the chat's row is then in the rest, a sync's `counts.badge` what it was, and the Inbox's badge the number of its rows still | passed | passed | passed | passed |
 | 9 | `row9AMenuAnsweredInThePaneLeavesByThatLine` | `1` and Enter in the pane, the card left alone and open on screen: it stays the item shown and reads `Answered in the pane` with Next and no option; nothing was written; the History's row reads `Answered in the pane`, as served; and the row has left the stream | passed | passed | passed | passed |
 | 10 | `row10ATapInsideItsHoldIsNotSentOnceItsQuestionIsAnsweredInThePane` | the device's hold doubled by Settings' own control, to 10 s; 2 is tapped, its body carrying `"hold_ms":10000`, and hera answers 202; then `1` and Enter go into the pane: the strip's line changes to `Not sent`, to `Not sent: already answered in the pane`, or to the refusal that says no input was sent; the pane reads `Using Strict (Recommended) for the evaluation.` and was typed nothing more, 13 s on; one answer, 2, by the path `screen`; the History's row reads `Answered at the terminal`, as served. Until CC-272 the question was a router card, which a pass of the scanner closed | passed | passed | passed | passed |
@@ -2887,8 +2870,8 @@ What the tests found of the page, of hera and of the engines:
   effect, where the chat's other tests undo theirs, since only a chat that
   has left the stream has a row in the History; and every later spec needs
   `dev-prose`'s chat in the stream. So the test has the session ask twice,
-  each time with no prompt before it and paged by a pass (`dev-fleet later
-  --unposted`, `scan`): once before, so that the chat stands in the stream
+  each time with no prompt before it and paged by a pass (`dev-fleet later`,
+  `scan`): once before, so that the chat stands in the stream
   whatever a test before left of it, and is put down only once that
   question is its newest message, nothing of the session's being then on
   its way to bring it back too soon; and once in a `finally`, which brings

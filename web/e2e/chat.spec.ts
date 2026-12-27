@@ -761,7 +761,7 @@ test("aChipSendsItsWord", async ({ fresh }, info) => {
   const chips = page.getByTestId("chips"), composer = page.getByTestId("composer");
   // The session asks a yes/no question, in words of this project's own, and a pass pages it: the chat's newest message.
   const asked = "Shall I run the evaluation again, " + info.project.name + "?";
-  later(PROSE, asked, { unposted: true });
+  later(PROSE, asked);
   scan();
   await expect(page.locator(AGENTS).filter({ hasText: asked }).last()).toBeVisible({ timeout: ROW_WAIT_MS });
   await expect(chips).toBeVisible({ timeout: ROW_WAIT_MS });
@@ -1279,7 +1279,7 @@ test("aHeldPressOnAChipSendsItOnceWhileJohnWrites", async ({ fresh }, info) => {
   // that the chat's newest message is the yes/no question still. The declared ask ends with no question mark, so
   // that no pass pages it as a prose question of its own.
   const asked = "Shall I hold this press down, " + info.project.name + "?";
-  later(PROSE, asked, { unposted: true });
+  later(PROSE, asked);
   scan();
   const { page, seen } = await ownDevice(fresh, 0);
   await expect(chatRow(page, PROSE)).toBeVisible({ timeout: ROW_WAIT_MS });
@@ -1722,7 +1722,7 @@ test("aChipAndAPinnedOptionTakeNoTapForTheSettleTimeAfterTheBottomChanged", asyn
   // The clock is the test's own from before the first page of the profile.
   await fresh.clock.install();
   const asked = "Shall I wait out the settle time, " + info.project.name + "?";
-  later(PROSE, asked, { unposted: true });
+  later(PROSE, asked);
   scan();
   const { page, seen } = await ownDevice(fresh, 0);
   await expect(chatRow(page, PROSE)).toBeVisible({ timeout: ROW_WAIT_MS });

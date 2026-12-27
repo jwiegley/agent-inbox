@@ -412,7 +412,7 @@ def test_mark_read_brings_an_item_back_once_at_most():
 # A closed item's escapes (C1.2).
 
 OFF = {"enabled": False, "via": None, "reason": "Answer at the terminal: the session on hera"}
-LISTED = {"listed": True, "bound": False}
+LISTED = {"listed": True}
 
 def card_with_router_escapes():
     i = item("qna:2b3b5c56de32", blocking=True)
@@ -430,16 +430,13 @@ def test_closing_a_card_leaves_its_sessions_chat_unheld():
     out = close(card_with_router_escapes(), "answered", "answered", NOW, TZ, key="1", secs=3, reach=LISTED)
     assert out["escapes"]["reply"] is None
     assert out["escapes"]["chat"] == {"enabled": True, "via": "conductor", "reason": None}
-    bound = close(card_with_router_escapes(), "answered", "answered", NOW, TZ, key="1", secs=3,
-                  reach={"listed": True, "bound": True})
-    assert bound["escapes"]["chat"] == {"enabled": True, "via": "discussion", "reason": None}
     assert close(card_with_no_session(), "resolved_elsewhere", "question_gone", NOW, TZ)["escapes"]["chat"] == OFF
     assert close(card_with_router_escapes(), "refused", "refused", NOW, TZ,
                  reach=LISTED)["escapes"]["reply"]["via"] == "router-text"
 
 def test_a_closed_card_whose_session_the_catalog_no_longer_lists_has_chat_off():
     out = close(card_with_router_escapes(), "answered", "answered", NOW, TZ, key="1", secs=3,
-                reach={"listed": False, "bound": False})
+                reach={"listed": False})
     assert out["escapes"]["chat"] == OFF
     assert close(card_with_router_escapes(), "answered", "answered", NOW, TZ, key="1", secs=3)["escapes"]["chat"] == OFF
 
@@ -482,8 +479,8 @@ def test_a_missed_menu_marked_read_then_back_has_its_escapes_present_and_disable
 
 def test_a_card_back_in_its_run_has_escapes_with_no_route():
     card = card_with_router_escapes()
-    closed = close(card, "marked_read", "marked_read", NOW, TZ, reach={"listed": True, "bound": True})
-    assert closed["escapes"]["chat"]["via"] == "discussion"
+    closed = close(card, "marked_read", "marked_read", NOW, TZ, reach={"listed": True})
+    assert closed["escapes"]["chat"]["via"] == "conductor"
     assert reopen(closed)["escapes"] == {"reply": OFF, "chat": OFF, "more": None, "drop": None}
 
 def test_a_steward_question_back_in_its_run_has_reply_and_chat_disabled_and_keeps_more_and_drop():

@@ -5,7 +5,6 @@ from agent_inbox.clock import parse_ts, ts
 from agent_inbox.engine import Engine, merge
 from agent_inbox.readers.scanstate import parse_pass, StateView
 from agent_inbox.readers.catalog import parse_session
-from agent_inbox.readers.discussions import Discussion, Turn
 from agent_inbox.store import get_item, head_seq, put_item
 from tests.fakes import FakeSources
 from tests.helpers import REQUIRED_KEYS, run, make_ctx, events, session_item
@@ -23,14 +22,13 @@ from agent_inbox.clock import FakeClock
 from agent_inbox.lifecycle import close, mark_read
 from agent_inbox.model import blank_item
 from agent_inbox.readers.catalog import Catalog, HostState
-from agent_inbox.readers.routerstore import RouterUnavailable
 from agent_inbox.readers.run import RunResult
 from agent_inbox.readers.transcripts import Transcripts
 from agent_inbox.sources import LiveSources, stewards_dir
-from agent_inbox.store import events_after, get_messages, open_items, txn
+from agent_inbox.store import events_after, open_items, txn
 from agent_inbox.suggested import RESUME, SEND_OP
 from agent_inbox.vocab import ANSWER_IN_PANE
-from tests.helpers import CTX_NOW, fake_runner, make_discussion_db
+from tests.helpers import CTX_NOW, fake_runner
 
 FIX = Path(__file__).parent / "fixtures"
 T0 = 1794090010.0
@@ -63,27 +61,6 @@ def test_merge_keeps_gateway_fields():
     m = merge(stored, shaped)
     assert (m["ask"], m["since"], m["state"], m["answer"], m["marks"]["rereading"], m["marks"]["needs_pane"]) == (
         "new", "2026-11-07T22:08:10.000Z", "uncertain", {"answer_id": "x"}, True, "Labels differ: answer at the terminal")
-
-def test_chat_since_follows_the_newest_agent_message_and_a_tick_keeps_parked(tmp_path):
-    ctx = make_ctx(tmp_path)
-    d = Discussion(id="9a8b7c6d5e4f3a2b1c0d9e8f", location="local/ingest-worker-3", identity={"session": "c3d4e5f6-1794010000"},
-                   context="Which constraints matter to you?", state="active", thread=None, created=T0 - 3600, request="r1")
-    def done(event, sent_at):
-        return Turn(event=event, discussion=d.id, body="Append speed.", state="done", created=sent_at - 10, result="Done.",
-                    wait=None, wait_at=None, sent_at=sent_at, hold=None, request=None)
-    one, two = done("1435990000000000000", T0 - 3000), done("1435990000000000001", T0 - 60)
-    engine = Engine(ctx, FakeSources(now=T0, discussions=([d], [one]), stewards={}))
-    run(engine.tick())
-    assert get_item(ctx.db, "chat:c3d4e5f6-1794010000")["since"] == ts(T0 - 3000)
-    engine.sources = FakeSources(now=T0 + 5, discussions=([d], [one, two]), stewards={})
-    run(engine.tick())
-    chat = get_item(ctx.db, "chat:c3d4e5f6-1794010000")
-    assert chat["since"] == ts(T0 - 60)
-    put_item(ctx.db, {**chat, "state": "done_for_now", "stream": None, "chat": {**chat["chat"], "parked": True}}, T0 + 6, ctx.tag_key)
-    engine.sources = FakeSources(now=T0 + 10, discussions=([d], [one, two]), stewards={})
-    run(engine.tick())
-    chat = get_item(ctx.db, "chat:c3d4e5f6-1794010000")
-    assert (chat["state"], chat["chat"]["parked"]) == ("done_for_now", True)
 
 def test_a_tick_after_17_00z_keeps_the_steward_deadline(tmp_path):
     ctx = make_ctx(tmp_path)
@@ -210,78 +187,7 @@ def test_a_steward_question_the_shaper_refuses_is_logged_and_the_rest_go_on(tmp_
 
 # Pages (§8.2).
 
-def test_pages_are_read_from_a_new_pass_only_and_one_whose_row_is_read_is_that_rows(tmp_path):
-    ctx = make_ctx(tmp_path)
-    bound = {"question": "Which of the two archive layouts should I keep?", "status": "waiting",
-             "where": "local/ingest-worker-3", "discussion_id": "9a8b7c6d5e4f3a2b1c0d9e8f"}
-    fake = FakeSources(now=T0, discussions=chat_parts(),
-                       sessions=SESSIONS, stewards={}, hosts=LISTED_HOSTS,
-                       state=view(1, questions=[*RAW["questions"], bound]))
-    fake.discussion_rows[0][0] = dataclasses.replace(fake.discussion_rows[0][0], identity={})  # its chat is not made
-    run(Engine(ctx, fake).tick())
-    assert [item["id"] for item in open_items(ctx.db)] == []
-    fake.state_changed = True
-    run(Engine(ctx, fake).tick())
-    locations = {item["native"]["location"] for item in open_items(ctx.db)}
-    assert "local/ingest-worker-3" not in locations and len(locations) == 4
-
 # Chats (§7).
-
-def chat_parts(state="active", created=T0 - 3600, turns=()):
-    d = Discussion(id="9a8b7c6d5e4f3a2b1c0d9e8f", location="local/ingest-worker-3",
-                   identity={"session": "c3d4e5f6-1794010000"}, context="Which constraints matter to you?",
-                   state=state, thread=None, created=created, request="r1")
-    return [d], list(turns)
-
-def turn(event, created, state="done", **changes):
-    fields = dict(event=event, discussion="9a8b7c6d5e4f3a2b1c0d9e8f", body="Append speed.", state=state,
-                  created=created, result="Done." if state == "done" else None, wait=None, wait_at=None,
-                  sent_at=created + 10 if state == "done" else None, hold=None, request=None)
-    return Turn(**{**fields, **changes})
-
-@pytest.mark.parametrize("parts,made", [
-    (chat_parts(created=T0 - 31 * 86400), False),
-    (chat_parts(created=T0 - 31 * 86400, turns=[turn("1435990000000000000", T0 - 86400)]), True),
-    (chat_parts(state="settled"), False),
-    (chat_parts(state="new"), True),
-])
-def test_a_chat_is_made_for_a_session_with_a_discussion_open_in_the_last_30_days(tmp_path, parts, made):
-    ctx = make_ctx(tmp_path)
-    run(Engine(ctx, FakeSources(now=T0, discussions=parts, stewards={})).tick())
-    assert (get_item(ctx.db, "chat:c3d4e5f6-1794010000") is not None) is made
-
-def test_a_positron_chats_messages_are_kept_whole_and_announced_withheld(tmp_path):
-    ctx = make_ctx(tmp_path)
-    run(Engine(ctx, FakeSources(now=T0, stewards={},
-                                discussions=chat_parts(turns=[turn("1435990000000000000", T0 - 3000)]))).tick())
-    chat = get_item(ctx.db, "chat:c3d4e5f6-1794010000")
-    messages, _ = get_messages(ctx.db, chat["id"], None, 10)
-    assert chat["positron"] and [m["text"] for m in reversed(messages)] == [
-        "Which constraints matter to you?", "Append speed.", "Done."]
-    sent = [e["data"] for e in events_after(ctx.db, 0, 100) if e["type"] == "message"]
-    assert len(sent) == 3 and all(m["withheld"] and m["text"] is None for m in sent)
-
-def test_a_chat_is_shaped_again_only_when_what_it_reads_moves(tmp_path, monkeypatch):
-    shaped = []
-    real = engine_module.shape_discussion_chat
-    monkeypatch.setattr(engine_module, "shape_discussion_chat", lambda *a, **k: shaped.append(a[0]) or real(*a, **k))
-    ctx = make_ctx(tmp_path)
-    session = dataclasses.replace(SESSIONS[ARES], id="c3d4e5f6-1794010000")
-    fake = FakeSources(now=T0, stewards={}, sessions={session.id: session},
-                       discussions=chat_parts(turns=[turn("1435990000000000000", T0 - 3000)]))
-    engine = Engine(ctx, fake)
-    run(engine.tick())
-    fake.now = T0 + 5
-    fake.sessions = {session.id: dataclasses.replace(session, last_activity_at=T0, viewer_activity=(T0,))}
-    run(engine.tick())
-    assert len(shaped) == 1
-    fake.discussion_rows = chat_parts(turns=[turn("1435990000000000000", T0 - 3000), turn("app:x", T0, state="received")])
-    run(engine.tick())
-    fake.now = T0 + 130
-    run(engine.tick())  # a received turn's line counts its age
-    assert len(shaped) == 3
-    delivery = [m for m in get_messages(ctx.db, "chat:c3d4e5f6-1794010000", None, 10)[0] if m["from"] == "john"][0]
-    assert delivery["delivery"]["state"] == "not_picked_up"
 
 # Missed menus (§4.3 row 19).
 
@@ -433,42 +339,30 @@ def test_live_sources_read_the_stores_state_json_and_the_stewards(tmp_path):
     listing = json.loads((FIX / "catalog_list.json").read_text())
     cfg, src = live(tmp_path, fake_runner({"transcript": TRANSCRIPT, ("list",): listing}, calls_made))
     director = cfg.conductor_dir / "director"
-    make_discussion_db(director / "direct-threads.sqlite3",
-                       [{"id": "9a8b7c6d5e4f3a2b1c0d9e8f", "location": "local/ingest-worker-3",
-                         "identity": {"session": "c3d4e5f6-1794010000"}, "context": "Which?", "state": "active",
-                         "created": T0 - 3600}], [])
     shutil.copy(FIX / "state_pass.json", director / "state.json")
     async def go():
         await src._catalog.refresh_local()
         first = await src.snapshot(T0)
         second = await src.snapshot(T0 + 5)
         transcript = await src.question({"session": ARES}, "claude")
-        return first, second, transcript, await src.discussions()
-    first, second, transcript, again = run(go())
-    assert [d.id for d in first.discussions[0]] == ["9a8b7c6d5e4f3a2b1c0d9e8f"] and first.discussion_source == "ok"
-    assert again == first.discussions  # rule 5's read of the store again, as the snapshot reads it (F12)
+        return first, second, transcript
+    first, second, transcript = run(go())
     assert (first.state_changed, first.state.pass_result.completed_at, first.state_source) == (
         True, PASS.completed_at, "ok")
     assert (second.state_changed, second.state, second.now) == (False, first.state, T0 + 5)
     assert set(first.stewards) == {"nix-steward"} and ARES in first.sessions and set(first.hosts) == {"hera"}
     assert transcript == TRANSCRIPT and json.loads(calls_made[-1][1])["identity"]["tool"] == "claude"
 
-def test_live_sources_say_which_store_they_could_not_read(tmp_path, monkeypatch):
+def test_live_sources_say_that_state_json_could_not_be_read(tmp_path):
     cfg, src = live(tmp_path, fake_runner({}, []))
     director = cfg.conductor_dir / "director"
     nothing = run(src.snapshot(T0))
-    assert (nothing.discussions, nothing.discussion_source, nothing.state, nothing.state_changed,
-            nothing.state_source) == (None, "unreadable", None, False, "unreadable")
-    assert run(src.discussions()) is None  # rule 5's read again of a store that cannot be read (F12)
+    assert (nothing.state, nothing.state_changed, nothing.state_source) == (None, False, "unreadable")
     shutil.copy(FIX / "state_pass.json", director / "state.json")
     good = run(src.snapshot(T0)).state
     (director / "state.json").write_text('{"last_full_monitor_pass": {')
-    def locked(*args):
-        raise RouterUnavailable("locked")
-    monkeypatch.setattr("agent_inbox.sources.read_discussions", locked)
     stale = run(src.snapshot(T0 + 5))
-    assert (stale.discussions, stale.discussion_source, stale.state, stale.state_changed, stale.state_source) == (
-        None, "locked", good, False, "stale")
+    assert (stale.state, stale.state_changed, stale.state_source) == (good, False, "stale")
 
 def test_live_sources_read_a_last_response_by_its_content_version(tmp_path):
     replies = [{"success": True, "content": RESPONSE, "content_version": "v1"},
@@ -576,21 +470,6 @@ def test_a_q_line_page_of_a_steward_the_snapshot_lacks_is_logged_once(tmp_path, 
         {"event": "engine.steward_unknown", "steward": "nix-steward"}]
     assert get_item(ctx.db, "stq:nix-steward:nix-4") is None  # no evidence of anything (the ruling on Task 26, (a))
 
-def test_a_chat_keeps_its_state_and_parked_whatever_its_shaper_says(tmp_path):
-    ctx = make_ctx(tmp_path)
-    fake = FakeSources(now=T0, stewards={},
-                       discussions=chat_parts(turns=[turn("1435990000000000000", T0 - 3000)]))
-    engine = Engine(ctx, fake)
-    run(engine.tick())
-    chat = get_item(ctx.db, "chat:c3d4e5f6-1794010000")
-    put_item(ctx.db, {**chat, "state": "held", "stream": None, "chat": {**chat["chat"], "parked": True}}, T0 + 1,
-             ctx.tag_key)
-    fake.now = T0 + 5
-    fake.discussion_rows = chat_parts(turns=[turn("1435990000000000000", T0 - 3000), turn("1435990000000000001", T0)])
-    run(engine.tick())
-    chat = get_item(ctx.db, "chat:c3d4e5f6-1794010000")
-    assert (chat["state"], chat["chat"]["parked"], chat["since"]) == ("held", True, ts(T0 + 10))
-
 def test_a_locked_store_in_the_copy_check_leaves_the_tick_alive(tmp_path, caplog):
     caplog.set_level(logging.INFO, logger="agent_inbox")
     ctx = make_ctx(tmp_path)
@@ -691,70 +570,6 @@ def test_a_missed_menu_is_read_from_the_store_after_its_pane_is_captured(tmp_pat
         fake.now = now
         run(engine.tick())
     assert marked == [T0 + 390] and get_item(ctx.db, f"menu:{ARES}")["state"] == "marked_read"
-
-def test_a_discussion_row_with_no_text_loses_only_its_chat(tmp_path, caplog):
-    caplog.set_level(logging.INFO, logger="agent_inbox")
-    ctx = make_ctx(tmp_path)
-    good, _ = chat_parts(turns=[turn("1435990000000000000", T0 - 3000)])
-    def bad(n, **changes):  # a discussion of a session of its own, a column of it NULL
-        return dataclasses.replace(good[0], id=f"{n:024x}", identity={"session": f"a{n}-1794010000"}, **changes)
-    nameless, textless, silent = bad(1, location=None), bad(2, context=None), bad(3)
-    turns = [turn("1435990000000000000", T0 - 3000),
-             turn("1435990000000000003", T0 - 60, discussion=silent.id, body=None)]
-    report = run(Engine(ctx, FakeSources(now=T0, stewards={},
-                                         discussions=([*good, nameless, textless, silent], turns))).tick())
-    assert get_item(ctx.db, "chat:c3d4e5f6-1794010000") is not None and report.created == 1
-    assert sorted(e["item"] for e in events(caplog) if e["event"] == "shape.failed") == [
-        "chat:a1-1794010000", "chat:a2-1794010000", "chat:a3-1794010000"]
-
-def test_a_saved_turn_of_a_stopped_session_reads_session_stopped(tmp_path):
-    ctx = make_ctx(tmp_path)
-    session = dataclasses.replace(SESSIONS[ARES], id="c3d4e5f6-1794010000", status="stopped",
-                                  last_activity_at=T0 - 600)
-    fake = FakeSources(now=T0, stewards={}, sessions={session.id: session},
-                       discussions=chat_parts(turns=[turn("app:x", T0 - 30, state="received")]))
-    engine = Engine(ctx, fake)
-    def delivery():
-        (john,) = [m for m in get_messages(ctx.db, "chat:c3d4e5f6-1794010000", None, 10)[0] if m["from"] == "john"]
-        return john["delivery"]["state"], john["delivery"]["line"]
-    run(engine.tick())
-    assert delivery() == ("session_stopped", "Session stopped 14:10; your message was not sent")
-    fake.now, fake.sessions, fake.hosts = T0 + 5, {}, {"hera": HostState(False, T0, T0 - 600)}
-    run(engine.tick())  # gone from a listing that was not got: nothing is known of it
-    assert delivery()[0] == "saved"
-    fake.now, fake.hosts = T0 + 10, {"hera": HostState(True, 0.0, T0 + 10)}
-    run(engine.tick())  # gone from one clean listing of its host, which may predate the session
-    assert delivery()[0] == "saved"
-    fake.now = T0 + 15
-    run(engine.tick())  # the same listing again counts once
-    assert delivery()[0] == "saved"
-    fake.now, fake.hosts = T0 + 20, {"hera": HostState(True, 0.0, T0 + 20)}
-    run(engine.tick())  # gone from two clean listings in a row (the ruling on Task 25c, applied in Task 30c)
-    assert delivery() == ("session_stopped", "Session stopped 14:19; your message was not sent")
-
-def test_a_listing_that_names_the_session_again_starts_its_absence_over(tmp_path):
-    ctx = make_ctx(tmp_path)
-    session = dataclasses.replace(SESSIONS[ARES], id="c3d4e5f6-1794010000", status="waiting")
-    fake = FakeSources(now=T0, stewards={}, sessions={}, hosts={"hera": HostState(True, 0.0, T0)},
-                       discussions=chat_parts(turns=[turn("app:x", T0 - 30, state="received")]))
-    engine = Engine(ctx, fake)
-    def delivery():
-        (john,) = [m for m in get_messages(ctx.db, "chat:c3d4e5f6-1794010000", None, 10)[0] if m["from"] == "john"]
-        return john["delivery"]["state"]
-    run(engine.tick())
-    assert delivery() == "saved"  # one listing lacks it
-    fake.now, fake.sessions, fake.hosts = T0 + 10, {session.id: session}, {"hera": HostState(True, 0.0, T0 + 10)}
-    run(engine.tick())  # the next names it
-    assert delivery() == "saved"
-    fake.now, fake.sessions, fake.hosts = T0 + 20, {}, {"hera": HostState(True, 0.0, T0 + 20)}
-    run(engine.tick())  # one listing lacks it again: one, not two
-    assert delivery() == "saved"
-    fake.now, fake.hosts = T0 + 30, {"hera": HostState(False, T0 + 30, T0 + 20)}
-    run(engine.tick())  # a listing that was not got says nothing
-    assert delivery() == "saved"
-    fake.now, fake.hosts = T0 + 40, {"hera": HostState(True, T0 + 40, T0 + 40)}
-    run(engine.tick())  # the next clean one lacks it too: twice in a row of the listings got
-    assert delivery() == "session_stopped"
 
 def test_a_steward_line_in_colour_is_still_the_stewards_question(tmp_path):
     ctx = make_ctx(tmp_path)
@@ -965,26 +780,6 @@ def test_a_listener_that_fails_is_logged_and_keeps_no_other_listener_or_item_fro
     assert (heard, report.closed) == ([first, second], 2)
     assert (get_item(ctx.db, first)["state"], get_item(ctx.db, second)["state"]) == ("answered", "answered")
 
-def test_a_chat_message_the_store_refuses_keeps_no_other_message_of_the_chat_from_its_write(tmp_path, caplog,
-                                                                                            monkeypatch):
-    caplog.set_level(logging.INFO, logger="agent_inbox")
-    ctx = make_ctx(tmp_path)
-    real, tried = engine_module.put_message, []
-    def put_message(db, message, now, source_key, positron):
-        tried.append(source_key)
-        if len(tried) == 1:
-            raise sqlite3.IntegrityError("one message the store refuses")
-        return real(db, message, now, source_key, positron)
-    monkeypatch.setattr(engine_module, "put_message", put_message)
-    report = run(Engine(ctx, FakeSources(now=T0, stewards={},
-                                         discussions=chat_parts(turns=[turn("1435990000000000000", T0 - 3000)]))).tick())
-    chat = get_item(ctx.db, "chat:c3d4e5f6-1794010000")
-    messages, _ = get_messages(ctx.db, chat["id"], None, 10)
-    assert [(e["event"], e["item"], e["error"]) for e in events(caplog) if e["event"] == "message.failed"] == [
-        ("message.failed", chat["id"], "integrityerror")]
-    assert (len(tried), len(messages), report.created) == (3, 2, 1)  # the chat and its two other messages written
-
-
 def test_a_question_page_keeps_the_form_it_first_registered_in(tmp_path):
     # M11 of the whole-branch review: the page's session moves out of its menu and into it again; the page stays the
     # menu it first was, its kind, source and display digest with it. Amended for phase 2A's Task 6 (CC-9): a page
@@ -1011,9 +806,7 @@ def test_a_question_page_keeps_the_form_it_first_registered_in(tmp_path):
 
 # Escapes (C1.2, C8.9).
 
-from agent_inbox.copycaps import Capabilities
 
-R6 = Capabilities(True, True, True, False)
 ROUTED = {"reply": {"enabled": True, "via": "router-text", "reason": None},
           "chat": {"enabled": True, "via": "router-chat", "reason": None}, "more": None, "drop": None}
 APP_REPLY = "app:7c1e2b9a40d3:screen:0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"  # an answer of the app's, not yet settled
@@ -1028,7 +821,7 @@ def test_a_missed_menu_detected_again_takes_its_shaped_escapes(tmp_path):
         run(engine.tick())
     menu = get_item(ctx.db, f"menu:{ARES}")
     put_item(ctx.db, close(menu, "resolved_elsewhere", "question_gone", T0 + 190, "America/Los_Angeles",
-                           reach={"listed": True, "bound": False}), T0 + 190, ctx.tag_key)
+                           reach={"listed": True}), T0 + 190, ctx.tag_key)
     for now, substate in ((T0 + 200, "idle-at-empty-prompt"), (T0 + 210, "interactive-menu"),
                           (T0 + 390, "interactive-menu")):
         fake.now, fake.sessions = now, {ARES: dataclasses.replace(SESSIONS[ARES], substate=substate)}
@@ -1170,16 +963,8 @@ def test_a_done_chat_comes_back_with_the_next_prose_question(tmp_path):
 NAMED = [{"question_id": "0123456789ab"}, {"discussion_id": "9a8b7c6d5e4f3a2b1c0d9e8f"}]
 
 @pytest.mark.parametrize("named", NAMED)
-@pytest.mark.parametrize("unread", [False, True])
-def test_a_question_that_names_a_row_no_store_holds_is_in_its_sessions_chat_once(tmp_path, named, unread):
+def test_a_question_that_names_a_row_no_store_holds_is_in_its_sessions_chat_once(tmp_path, named):
     fleet = ProseFleet(tmp_path)
-    if unread:  # the store cannot be read
-        made = fleet.sources
-        def sources(questions):
-            fake = made(questions)
-            fake.discussion_rows = None
-            return fake
-        fleet.sources = sources
     fleet.tick([{**PROSE_PAGE, **named}])
     chat = get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")
     assert (chat["state"], chat["stream"], chat["ask"]) == ("open", "rest", PROSE_ASK)
@@ -1428,7 +1213,7 @@ def test_a_question_that_another_page_of_its_session_followed_brings_no_chat_bac
 
 def test_a_prose_question_joins_the_chat_a_session_already_has(tmp_path):
     fleet = ProseFleet(tmp_path)
-    made = empty(shape_session_chat(PROSE_SESSION, DEV_PROSE, host="hera", route="conductor", binding=None,
+    made = empty(shape_session_chat(PROSE_SESSION, DEV_PROSE, host="hera",
                                     positron_hosts=()), fleet.now)
     put_item(fleet.ctx.db, made, fleet.now, fleet.ctx.tag_key)  # opened by John, empty and out of the stream
     fleet.tick([PROSE_PAGE])

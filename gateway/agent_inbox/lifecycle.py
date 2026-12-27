@@ -43,7 +43,7 @@ _GROUPS = {"poll": "questions", "yesno": "questions", "chat": "chats"}
 # asks or says is no row of the Inbox, and nothing counts it or notifies of it (`said`): it is read on that
 # steward's or conductor's own screen in the Fleet, and in the history. The sources that are theirs by the source
 # alone: a steward's question. C1.3's `conductor` is not one: it is the wire's name for the gateway's direct route,
-# which every chat that no discussion made has, an ordinary session's and its prose question's among them (CC-9); a
+# which every chat has, an ordinary session's and its prose question's among them (CC-9); a
 # conductor's own chat, and a steward's, is told by its asker.
 SAID_SOURCES = ("steward",)
 # `said` as SQL, over a row of the table `items`, for the queries that read the stream without parsing each item.
@@ -114,7 +114,7 @@ def close(item: dict, state: str, code: str, now: float, tz: str, *, variant: in
     value a KeyError.
 
     In a state outside ESCAPES_KEPT the item takes the escapes of a closed item (`escapes.closed_escapes`, C1.2): no
-    Reply, and its Chat its session's chat, unheld, by `reach`, the caller's `{"listed", "bound"}` for the item's
+    Reply, and its Chat its session's chat, unheld, by `reach`, the caller's `{"listed"}` for the item's
     session (`escapes.reach`, or the engine's tick). Read here, at the close, and never again. With no `reach` the
     Chat fails closed, present and disabled."""
     if state not in _STATES:
@@ -131,7 +131,7 @@ def close(item: dict, state: str, code: str, now: float, tz: str, *, variant: in
             else line(template, tz, **values))
     out["reason"] = {"code": code, "text": text, "at": ts(now)}
     if state not in ESCAPES_KEPT:
-        out["escapes"] = closed_escapes(out, **(reach or {"listed": False, "bound": False}))
+        out["escapes"] = closed_escapes(out, **(reach or {"listed": False}))
     return out
 
 

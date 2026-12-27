@@ -244,7 +244,7 @@ function heard(title: string): void {
   if (text.includes(MENU_OPEN) || text.includes(DIALOG_OPEN)) return;
   if (title === "dev-menu" && declaredAtADialog) {
     declaredAtADialog = false;
-    later(title, "Never mind.", { unposted: true });
+    later(title, "Never mind.");
   }
   const id = session(title).split("_").at(-1) ?? "", live = join(readEnv().fleetDir, "live");
   const said = existsSync(live) ? readdirSync(live).find((name) => name.startsWith(id)) : undefined;
@@ -341,53 +341,14 @@ export function declare(title: string, args: string[]): string {
   return done.stdout.trim();
 }
 
-// The fixture session `title` bound an active discussion through the approved
-// copy (`dev-fleet bind <title>`; gateway/README.md, "The development
-// gateway", step 5): a thread's without a thread, or with `channel` one with
-// a main-channel surface, in which a hold is followed by the session's
-// current message and under which a later message is posted. A session that
-// was bound without `channel` is refused one with it until the fleet is
-// started again (restartFleet). A bind that the fleet refuses throws what it
-// wrote on its standard error.
-export function bind(title: string, options: { channel?: boolean } = {}): void {
-  const done = fleet(["bind", title, ...(options.channel === true ? ["--channel"] : [])]);
-  if (done.status !== 0) throw new Error("dev-fleet bind " + title + " failed: " + done.stderr.trimEnd());
-}
-
 // The fixture session `title` says `text` as a further response with no
-// prompt of John's before it, posted as a later message of its main-channel
-// discussion (`dev-fleet later <title> <text>`); with `unposted` the session
-// says it and nothing is posted, so that the chat gains it only as the
-// message shown after the next hold, or, where the text ends with a question
-// mark, as a prose question's message once a pass has paged it. A refusal
-// throws what the fleet wrote on its standard error.
-//
-// A posted message is said and posted with the fleet's loop held still, and
-// the loop is let go on after (the integration pass of J82). The command has
-// the session say the text first and posts the discussion's row for it only
-// then, two starts of the approved copy later; and a pass of the loop that
-// reads the pane in between pages a text that ends with a question mark as a
-// prose question of no discussion, since the row that makes it a
-// discussion's own message is not there yet (`questions`, `own_discussion`
-// of the fleet). hera then folds that page into the chat as a message of its
-// own, and the row's message joins it: the chat lists the text twice, for
-// good. Since J82 the handover's rows have every later message end with a
-// question, so that the chat stays in the stream, and row 3's fell on the
-// loop's second scan, a minute after the fleet's start, in a whole run of
-// its file: `row3ALaterMessageBringsTheChatBackToTheStream` then found two
-// messages of its text. A pass that the loop had begun before it was
-// stopped read the pane before the session said anything, and pages nothing
-// of the text; the next one finds the row. A loop that a test holds already
-// is left as it stands.
-export function later(title: string, text: string, options: { unposted?: boolean } = {}): void {
-  const held = options.unposted !== true && !loopState().startsWith("T");
-  if (held) pauseLoop();
-  try {
-    const done = fleet(["later", ...(options.unposted === true ? ["--unposted"] : []), title, text]);
-    if (done.status !== 0) throw new Error("dev-fleet later " + title + " failed: " + done.stderr.trimEnd());
-  } finally {
-    if (held) resumeLoop();
-  }
+// prompt of John's before it (`dev-fleet later <title> <text>`): the chat
+// gains it, where the text ends with a question mark, as a prose question's
+// message once a pass has paged it. A refusal throws what the fleet wrote on
+// its standard error.
+export function later(title: string, text: string): void {
+  const done = fleet(["later", title, text]);
+  if (done.status !== 0) throw new Error("dev-fleet later " + title + " failed: " + done.stderr.trimEnd());
 }
 
 // The fixture steward asks its question again, under the next id (`dev-fleet
@@ -443,13 +404,13 @@ async function soon(args: string[]): Promise<void> {
   if (done.status !== 0) throw new Error("dev-fleet " + args.join(" ") + " failed: " + done.stderr.trimEnd());
 }
 
-// The session `title` says `text`, unposted, and then a pass is made, while
+// The session `title` says `text`, and then a pass is made, while
 // the test's next lines run: the first command is begun before this
 // returns, neither is awaited by the caller's next line, and the promise
 // resolves once both have ended, the pass after the saying. For a test that
 // acts on the page while a message of the session's is on its way to it.
 export async function laterSoon(title: string, text: string): Promise<void> {
-  await soon(["later", "--unposted", title, text]);
+  await soon(["later", title, text]);
   await soon(["scan"]);
 }
 
@@ -646,7 +607,7 @@ export function proseStandsAsItBegan(): boolean {
   });
 }
 
-// What a prose session says, unposted, so that a pass of the scanner's finds it asking nothing: no word of it is a
+// What a prose session says, so that a pass of the scanner's finds it asking nothing: no word of it is a
 // question's, and it is no scripted reply of any session.
 const ASKS_NOTHING = "Nothing is asked here: the browser suite puts this session back as the fleet began it.";
 
@@ -684,7 +645,7 @@ const ASKS_NOTHING = "Nothing is asked here: the browser suite puts this session
 // whose chat went on reading the reply for the 90 s it was awaited, a pass having been made a second before).
 //
 // **The first step**, made here: a session whose last response is not its first, and whose first asks nothing,
-// says its first again (`later`, unposted); one whose first asks says ASKS_NOTHING where its last response ends
+// says its first again (`later`); one whose first asks says ASKS_NOTHING where its last response ends
 // with a question mark, and nothing where it does not; and one pass is made, in which neither session asks. Each
 // declared poll of a session that said more then leaves as resolved in its session.
 //
@@ -708,8 +669,8 @@ export function prosePutBack(): ProsePutBack {
     began.push({ title, asks: asks ? first.split("\n").at(-1) ?? null : null });
     const typed = typedIn(title).length > 0;
     if (last !== first) {
-      if (!asks) later(title, first, { unposted: true });
-      else if (last.endsWith("?")) later(title, ASKS_NOTHING, { unposted: true });
+      if (!asks) later(title, first);
+      else if (last.endsWith("?")) later(title, ASKS_NOTHING);
       if (asks) again.push(title);
       said = true;
     }
@@ -727,7 +688,7 @@ export function prosePutBack(): ProsePutBack {
   return {
     began, changed, since,
     finish: () => {
-      for (const title of again) later(title, responsesOf(title).first, { unposted: true });
+      for (const title of again) later(title, responsesOf(title).first);
       for (const title of panes) composerAnew(title);
       if (again.length > 0) scan();
     },

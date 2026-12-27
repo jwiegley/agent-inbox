@@ -469,7 +469,7 @@ def test_a_decision_and_a_digest_whose_time_c0_3_cannot_carry_are_left_out_and_t
     def fed(at):
         files = dict(run(ctx.sources.stewards())); nix = files["nix-steward"]
         files["nix-steward"] = replace(nix, decisions=(*nix.decisions[:-1], replace(nix.decisions[-1], at=at)))
-        ctx.fleet.feed(Snapshot(ctx.clock.now(), ([], []), None, False, files, ctx.catalog.sessions(), ctx.catalog.hosts()))
+        ctx.fleet.feed(Snapshot(ctx.clock.now(), None, False, files, ctx.catalog.sessions(), ctx.catalog.hosts()))
     async def detail():
         async with client_for(build_app(ctx)) as c:
             response = await get(ctx, c, d, "/v1/stewards/nix-steward", "digest=1")

@@ -33,7 +33,6 @@ _HERA_SEGMENTS = ("local", "local_scan", "steward")  # the first segment of a `w
 _STALL_DETAIL = "No meaningful pane progress for the policy threshold."  # `deliver_attention`'s detail for a stall
 _STATUS_ERROR = "session status is error"  # what the scanner records for a session in error, before it restarts it
 _RECOVERED = ("Continue", "errored-session recovery")  # the action and reason it records once the restart has worked
-_QUESTION_IDS = ("observation_id", "question_id", "discussion_id")  # what a question entry may carry, `where` aside
 # What the scanner adds to a hold's reason to make the detail of its `held_keys` entry (its `withhold`; C8.10)
 HOLD_TAIL = "; answer or recover it in the session."
 
@@ -48,8 +47,6 @@ class Page:
     # the question, or the scanner's own line for a stall, a stale steward STATUS, a withheld key or an error
     detail: str
     session_id: str  # the agent-deck id the scanner keyed the page by; "" where `where` is no monitored location
-    question_id: str | None  # the router's card, for a question it registered
-    discussion_id: str | None  # the discussion store's, for a question it opened a discussion for
     # The agent-deck id of the session whose location `where` is or lies under (`_owner`), "" for none: the scanner keys
     # an error at a session's sub-location (`/restart`, `/attach`, `/direct-capture`) with identity "", and the page is
     # that session's all the same (the whole-branch review's F10).
@@ -184,18 +181,16 @@ def _session_ids(raw: object) -> dict[str, str]:
 def _page(item: dict, session_ids: dict[str, str]) -> Page:
     """The page for `item`, keyed as `deliver_attention` keys it: by the session's identity and the item itself, or for
     an item that carries an `observation_id`, a question the scanner held unverified, by its `where`, `kind` and
-    `observation_id` alone, so that the page keeps its key while the held text and ids under it change. A `question_id`
-    or a `discussion_id`, by which the scanner names the row that Discord had of a question, is left out of what is
-    hashed: a question that gains or loses one between two passes is one page still (CC-276). A held key's
+    `observation_id` alone, so that the page keeps its key while the held text and ids under it change. A held key's
     item carries its hold's `since`, hashed as the text it is and never parsed, so that each hold is a page of its
     own (C8.10). Its owner is the session whose location its `where` is or lies under (`_owner`)."""
     where = item["where"]
     identity = session_ids.get(where, "")
     keyed = ({name: item[name] for name in ("where", "kind", "observation_id")} if item.get("observation_id")
-             else {name: value for name, value in item.items() if name not in ("question_id", "discussion_id")})
+             else item)
     key = dedupe_key(identity, keyed)
     return Page(key, "page:" + key[:32], where, host_of(where), item["kind"], item["detail"], identity,
-                item.get("question_id") or None, item.get("discussion_id") or None, _owner(where, session_ids))
+                _owner(where, session_ids))
 
 
 def _holds(raw: object, session_ids: dict[str, str]) -> frozenset[str] | None:
@@ -226,7 +221,9 @@ def _pass(raw: object, zone: ZoneInfo) -> PassResult:
     session_ids = _session_ids(raw.get("session_ids"))
     items: list[dict] = []  # what `deliver_attention` lists to deliver, in its order
     for entry in _objects(raw, "questions"):
-        ids = {name: _text(entry, name) for name in _QUESTION_IDS if entry.get(name)}  # kept only when it has one
+        # Kept only when it has one. The ids of the rows that Discord had of a question are not: a question that gains
+        # or loses one between two passes is one page still (CC-276).
+        ids = {"observation_id": _text(entry, "observation_id")} if entry.get("observation_id") else {}
         items.append({"where": _text(entry, "where"), "kind": "question", "detail": _text(entry, "question"), **ids})
     question_locations = frozenset(item["where"] for item in items)
     items.extend({"where": _text(entry, "where"), "kind": "stall", "detail": _STALL_DETAIL}

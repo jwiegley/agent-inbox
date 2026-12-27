@@ -9,30 +9,23 @@ import asyncio
 import dataclasses
 import json
 import logging
-import sqlite3
-import sys
 import uuid
 
 import pytest
 
-from agent_inbox import engine as engine_module
 from agent_inbox.api.app import build_app
 from agent_inbox.api.writes import bind_write
 from agent_inbox.clock import ts
 from agent_inbox.currency import stands_undelivered
 from agent_inbox.devfleet import fake_cli, wardenfleet
-from agent_inbox.engine import Engine
 from agent_inbox.executors import discussion
 from agent_inbox.executors.conductor import match_replies
 from agent_inbox.model import blank_message
 from agent_inbox.readers.catalog import HostState
 from agent_inbox.receipts import new_receipt
 from agent_inbox.store import events_after, get_item, get_messages, open_items, put_item, put_message, txn
-from tests import test_discussion_chat as bound
-from tests.fakes import FakeSources
 from tests.helpers import CTX_NOW, client_for, enrol, run, signed
 from tests.helpers import scripted_polls  # noqa: F401  (autouse: this file scripts what a poll answers)
-from tests.test_currency import read_of
 from tests.test_declared_accept import (ARES, ARGV, ASK, BODY, SESSIONS, declare, failures, moved, page_pass, said,
                                         scene, tick_at)
 from tests.test_declared_chat import AT_PROMPT
@@ -165,10 +158,8 @@ def test_his_own_next_message_ends_the_stay(tmp_path):
     assert left == EVERY_S and lifecycle(ctx)[:3] == ("resolved_elsewhere", None, "moved_on")
 
 
-@pytest.mark.parametrize("key,ends", [("reply:send:made-up", True), ("prose:made-up", True), (None, True),
-                                      ("shown:9a8b7c6d5e4f3a2b1c0d9e8f:0f0f", False)])
-def test_an_agents_own_message_after_his_ends_the_stay_and_the_directors_word_about_a_hold_does_not(tmp_path, key,
-                                                                                                 ends):
+@pytest.mark.parametrize("key", ["reply:send:made-up", "prose:made-up", None])
+def test_an_agents_own_message_after_his_ends_the_stay(tmp_path, key):
     ctx, d = opened(tmp_path)
     ctx.sends.append(failed(2, NOT_FOUND))
     calls(ctx, d, (PATH, parking()), tick=NOW)
@@ -176,7 +167,7 @@ def test_an_agents_own_message_after_his_ends_the_stay_and_the_directors_word_ab
     said.update(text="Made-up words of the session.")
     with txn(ctx.db):
         put_message(ctx.db, said, NOW + 30.0, key, False)
-    assert stands_undelivered(ctx.db, get_item(ctx.db, CHAT)) is (not ends)
+    assert stands_undelivered(ctx.db, get_item(ctx.db, CHAT)) is False
 
 
 def test_a_chat_stands_for_no_message_that_brought_nothing_back(tmp_path):
@@ -227,143 +218,6 @@ def test_a_chat_back_for_a_message_not_sent_stays_though_its_prose_question_has_
         assert ten_minutes(ctx, engine, NOW + 120.0) is None
     else:  # the control: rule 3 is as it was for a chat that no undelivered message holds
         assert lifecycle(ctx)[:3] == ("resolved_elsewhere", None, "answered_in_pane")
-
-
-# Rule 11, nothing asked, and rule 10 by the shaper's turn: a chat that a discussion binds.
-
-def reporting():
-    """The bound session's discussion, its opening a report that asks nothing."""
-    return dataclasses.replace(bound.discussion(), context="The archive job finished. Two files were written.")
-
-
-def test_a_bound_chat_back_for_a_turn_held_unsent_stays_though_its_newest_agent_turn_asks_nothing(tmp_path):
-    ctx, d = bound.setup(tmp_path)
-    fake = FakeSources(now=float(NOW), stewards={}, sessions={bound.SID: bound.remote_session()},
-                       discussions=([reporting()], []), hosts=listed_at(float(NOW)))
-    engine = Engine(ctx, fake)
-    run(engine.tick())
-    async def go():
-        async with client_for(build_app(ctx)) as c:
-            assert (await bound.message(c, d, hold_ms=1000, park=True)).status == 202
-            bound.as_a_turn(ctx, d)
-            await ctx.holds.tick(NOW + 4)
-    run(go())
-    left = []
-    for step in range(1, int(MINUTES * 60 / EVERY_S) + 1):
-        fake.now = NOW + 4 + step * EVERY_S
-        fake.hosts = listed_at(fake.now)
-        fake.discussion_rows = ([reporting()], [bound.turn(d, state="held", hold="not-sent")])
-        run(engine.tick())
-        chat = get_item(ctx.db, bound.CHAT)
-        if chat["stream"] is None:
-            left.append((step * EVERY_S, (chat["reason"] or {}).get("code")))
-            break
-    assert johns(ctx, bound.CHAT)["state"] == "held_unsent" and left == []
-    assert stands_undelivered(ctx.db, get_item(ctx.db, bound.CHAT)) is True
-    # The director sends the turn after all: the message went, the stay is over, and the chat leaves by its turn.
-    fake.now += EVERY_S
-    fake.discussion_rows = ([reporting()], [bound.turn(d, state="waiting", sent_at=fake.now - 1.0)])
-    run(engine.tick())
-    chat = get_item(ctx.db, bound.CHAT)
-    assert johns(ctx, bound.CHAT)["state"] == "sent" and stands_undelivered(ctx.db, chat) is False
-    assert (chat["stream"], (chat["reason"] or {}).get("code")) == (None, "moved_on")
-
-
-def test_a_held_turn_whose_bringing_back_fails_is_stored_with_it_or_not_at_all_and_the_next_tick_brings_it(
-        tmp_path, monkeypatch):
-    # No wait longer than a tick, and none for ever: the turn's delivery and the chat's return are one transaction,
-    # so that a tick which cannot bring the chat back has not stored the delivery either, and the next one does both.
-    ctx, d = bound.setup(tmp_path)
-    fake = FakeSources(now=float(NOW), stewards={}, sessions={bound.SID: bound.remote_session()},
-                       discussions=([bound.discussion()], []), hosts=listed_at(float(NOW)))
-    engine = Engine(ctx, fake)
-    run(engine.tick())
-    async def go():
-        async with client_for(build_app(ctx)) as c:
-            assert (await bound.message(c, d, hold_ms=1000, park=True)).status == 202
-            bound.as_a_turn(ctx, d)
-            await ctx.holds.tick(NOW + 4)
-    run(go())
-    real, failing = engine_module.back_undelivered, []
-    def once(*args, **kwargs):
-        if not failing:
-            failing.append(True)
-            raise sqlite3.OperationalError("database is locked")
-        return real(*args, **kwargs)
-    monkeypatch.setattr(engine_module, "back_undelivered", once)
-    monkeypatch.setattr(sys.modules[__name__], "HARNESS_OWN", ("engine.fleet_failed", "message.failed"))
-    fake.now, fake.discussion_rows = NOW + 9.0, ([bound.discussion()], [bound.turn(d, state="held", hold="not-sent")])
-    run(engine.tick())
-    assert failing and johns(ctx, bound.CHAT)["state"] != "held_unsent"  # not stored without the chat's return
-    assert get_item(ctx.db, bound.CHAT)["stream"] is None
-    fake.now = NOW + 14.0
-    run(engine.tick())
-    chat = get_item(ctx.db, bound.CHAT)
-    assert johns(ctx, bound.CHAT)["state"] == "held_unsent" and (chat["state"], chat["stream"]) == ("open", "rest")
-
-
-# Withdrawal's rule 5, the read of an open bound chat's session once a minute: a session that reads at work again
-# under a request the chat knows "went on" (rule 10), which a held turn's wait excuses and a refused one's did not.
-
-@pytest.mark.parametrize("parked", [True, False])
-def test_a_bound_chat_back_for_a_refused_message_stays_though_its_session_reads_at_work_again(tmp_path, parked):
-    ctx, d = bound.setup(tmp_path)
-    at_work = read_of("pending", "r1", human="r1")  # under the discussion's own request, which the chat knows
-    fake = FakeSources(now=float(NOW), stewards={}, sessions={bound.SID: ctx.catalog.session(bound.SID)},
-                       discussions=([bound.discussion("local")], []), hosts=listed_at(float(NOW)), question=at_work)
-    engine = Engine(ctx, fake)
-    run(engine.tick())
-    bound.refuse_at_the_call(ctx)
-    async def go():
-        async with client_for(build_app(ctx)) as c:
-            assert (await bound.message(c, d, hold_ms=1000, park=parked)).status == 202
-            await ctx.holds.tick(NOW + 4)
-    run(go())
-    ctx.cfg.kill_switch_path.unlink()
-    chat = get_item(ctx.db, bound.CHAT)
-    assert johns(ctx, bound.CHAT)["state"] == "refused" and (chat["state"], chat["stream"]) == ("open", "rest")
-    left = None
-    for step in range(1, int(MINUTES * 60 / EVERY_S) + 1):
-        fake.now = NOW + 4 + step * EVERY_S
-        fake.hosts = listed_at(fake.now)
-        run(engine.tick())
-        chat = get_item(ctx.db, bound.CHAT)
-        if chat["stream"] is None:
-            left = (chat["reason"] or {}).get("code")
-            break
-    assert any(call[0] == "question" for call in fake.calls)  # rule 5 did read the session
-    assert left == (None if parked else "moved_on")  # and the control: as before for a message that parked nothing
-
-
-@pytest.mark.parametrize("read,leaves", [
-    (read_of("pending", "r9", human="r1"), None),  # a request that is no human's, under one the chat knows: it went on
-    (read_of("pending", "r9", human="r9"), "answered_in_pane"),  # he typed at the terminal himself: his own word
-    (read_of("pending", "r9"), "answered_in_pane"),  # and so where the read cannot say who did, as before
-])
-def test_rule_5_takes_such_a_bound_chat_out_only_for_a_request_typed_at_the_terminal(tmp_path, read, leaves):
-    ctx, d = bound.setup(tmp_path)
-    fake = FakeSources(now=float(NOW), stewards={}, sessions={bound.SID: ctx.catalog.session(bound.SID)},
-                       discussions=([bound.discussion("local")], []), hosts=listed_at(float(NOW)), question=read)
-    engine = Engine(ctx, fake)
-    run(engine.tick())
-    bound.refuse_at_the_call(ctx)
-    async def go():
-        async with client_for(build_app(ctx)) as c:
-            assert (await bound.message(c, d, hold_ms=1000, park=True)).status == 202
-            await ctx.holds.tick(NOW + 4)
-    run(go())
-    ctx.cfg.kill_switch_path.unlink()
-    assert get_item(ctx.db, bound.CHAT)["stream"] == "rest"
-    left = None
-    for step in range(1, int(MINUTES * 60 / EVERY_S) + 1):
-        fake.now = NOW + 4 + step * EVERY_S
-        fake.hosts = listed_at(fake.now)
-        run(engine.tick())
-        chat = get_item(ctx.db, bound.CHAT)
-        if chat["stream"] is None:
-            left = (chat["reason"] or {}).get("code")
-            break
-    assert any(call[0] == "question" for call in fake.calls) and left == leaves
 
 
 # A chat that a declaration stands on (C8.12) is judged by the declaration's own rule, which closed it at once for a

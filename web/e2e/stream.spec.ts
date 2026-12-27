@@ -728,7 +728,7 @@ test("aSwipeAnswersARoutineRowAndOnlyThat", async ({ page, profile }, info) => {
   await expect(menu).toBeVisible();
   expect(seen.bodies("POST", "/answer")).toHaveLength(1);
   // The session goes on without an answer, so that its question stands beside no menu of the cases after this one.
-  later("dev-menu", "Never mind.", { unposted: true });
+  later("dev-menu", "Never mind.");
   scan();
 });
 

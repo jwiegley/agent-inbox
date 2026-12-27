@@ -7,8 +7,7 @@ Registration is slice 1's rows of §4.3, as this module decides them; withdrawal
 `agent_inbox.withdrawal`, which the engine mixes in and the tick applies once registration is done.
 - A Questions row with rung `john`, and a Q line paged from a steward's own conductor session, are that steward's
   question (row 11, §12.4 B).
-- Each page of a new pass that no steward holds, nor an open discussion that this tick's snapshot has (CC-276), is a
-  `page:` item (§8.2), shaped with its
+- Each page of a new pass that no steward holds is a `page:` item (§8.2), shaped with its
   owner's session, the one whose location the page's `where` is or lies under; a stale steward STATUS page, and an
   error at a steward's conductor, with that steward's own conductor session. But a prose question whose session the
   catalog or the scanner's record names is a message of that session's chat, once for each asking of its page key,
@@ -16,9 +15,8 @@ Registration is slice 1's rows of §4.3, as this module decides them; withdrawal
   item, whatever its session's substate later says; a `page:` item stored for it before then closes `superseded`
   (§4.3 row 10, CC-9). One paged while a send to the session awaits its reply waits for a later pass, and one that
   asks what the chat's newest agent message asks is that message (Task 6's review).
-- The discussions of a session with one open are one chat, its messages upserted by their source keys (§7.1).
-  A new chat that is not current, its session gone, its turn the agent's, or asking nothing, is stored closed, in the
-  history and never in the stream (`currency.Currency._entering`; C1.8, "Nothing enters to leave at once").
+- A chat that would come into the stream and is not current, its session gone, its turn the agent's, or asking nothing,
+  stays out of it (`currency.Currency._folding`; C1.8, "Nothing enters to leave at once").
 - Each stored chat whose session the catalog lists follows that row, at every tick and before anything is registered
   (`_follow_chats`, C1.2, C1.6): its Positron flag; the direct route, for one made with no text path while the catalog
   lacked its session; and, for a steward's own session, its steward's name. A prose question whose session only the
@@ -61,7 +59,6 @@ what the gateway owns, the lifecycle's state and a chat's `parked` among it.
 import asyncio
 import contextlib
 import copy
-import dataclasses
 import json
 import re
 import sqlite3
@@ -69,17 +66,15 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from agent_inbox import copycaps, flags, route, stewardlines
+from agent_inbox import flags, route, stewardlines
 from agent_inbox.executors import goalresume, idlewait, ownsubmit
 from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
-from agent_inbox.currency import Currency, _letters, folded_question, his_newest
+from agent_inbox.currency import Currency, _letters, folded_question
 from agent_inbox.declared import Declared, standing
-from agent_inbox.executors.conductor import (REPLY_KEY, _turn_of, _with_reply, asking, conductor_name_of, empty,
-                                             following, made_chat, match_replies, readings_of, sent_again,
-                                             session_of_conductor)
+from agent_inbox.executors.conductor import (REPLY_KEY, asking, conductor_name_of, empty,
+                                             following, made_chat, match_replies, readings_of, session_of_conductor)
 from agent_inbox.executors.declared import settle_cut_off as settle_declared_cut_off
-from agent_inbox.executors.discussion import back_undelivered
 from agent_inbox.executors.native import settle_cut_off as settle_native_cut_off
 from agent_inbox.executors.steward import answer_in_call, answer_typed, sent_answer, settle, settle_cut_off
 from agent_inbox.ids import STEWARD
@@ -87,13 +82,11 @@ from agent_inbox.lifecycle import ESCAPES_KEPT, reopen, stream_of
 from agent_inbox.logrule import log_event
 from agent_inbox.piasks import NativeAsks, is_native
 from agent_inbox.readers.catalog import REMOTE_TIMEOUT_S, Session
-from agent_inbox.readers.discussions import ACTIVE, Discussion, Turn
 from agent_inbox.readers.scanstate import Page, PassResult, StateView, host_of, location_clean
 from agent_inbox.readers.stewards import QLine, QuestionRow, StewardFiles, parse_q_line
-from agent_inbox.receipts import record_receipt, writer_of
+from agent_inbox.receipts import record_receipt
 from agent_inbox.sanitize import sanitize, strip_ansi
-from agent_inbox.shape.chats import (RETENTION_S, around_ask, prose_parts, quick_replies, row_messages,
-                                     shape_discussion_chat, shape_session_chat)
+from agent_inbox.shape.chats import RETENTION_S, around_ask, prose_parts, quick_replies, shape_session_chat
 from agent_inbox.shape.declared import overlay
 from agent_inbox.shape.pages import (form_of, local_only_page, missed_menus, page_form, prose_message,
                                      recorded_session, shape_missed_menu, shape_page, steward_of)
@@ -106,7 +99,7 @@ from agent_inbox.store import (get_item, head_seq, holds_message, meta_get, meta
 from agent_inbox.withdrawal import (_BROUGHT_BACK, Withdrawal, _as_served, asked_again, asked_sessions, is_open,
                                     send_in_flight)
 
-TICK_S = 5.0  # the stores' cadence (§12.2): the discussions' and state.json's
+TICK_S = 5.0  # the stores' cadence (§12.2): state.json's
 # A reader that reads a question wakes the engine (`Engine.wake`; CC-155), whose next tick then comes at once
 # instead of TICK_S after the one before, but no sooner than this after that one began: many wakes together
 # cost one tick, and a question read while a tick runs waits for that tick and this at the most.
@@ -127,8 +120,6 @@ _REDETECTED = "resolved_elsewhere"  # the state of a missed menu that closed; a 
 _STEWARD_PANE = re.compile(rf"local/conductor-({STEWARD.pattern})")  # a steward's own conductor session (UX-7, SEC-5)
 # An answer on its way, kept for another try among them, or not delivered (C8.21): the item keeps its escapes (C1.2)
 _IN_FLIGHT = ("held", "sending", "awaiting_confirmation", "delivering", "undelivered")
-# The source keys of a chat's messages that the director's rows make, a later message's and a shown message's (C8.3)
-_ROW_KEYS = ("later:", "shown:")
 
 # What a shaper decides of an item, every field that its source says; the stored item keeps the rest (`merge`).
 _SHAPED = ("kind", "source", "positron", "asker", "ask", "context", "context_format", "options", "select", "escapes",
@@ -202,10 +193,6 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         # on outside evidence; Task 29's hold manager is one.
         self.listeners: list[Callable[[str, dict | None], None]] = []
         self._responses: dict[str, tuple[tuple, str | None]] = {}  # by steward session id: (its stamps, the response)
-        self._chats: dict[str, tuple] = {}  # by session id: what the chat was last shaped from
-        # By a chat's session id, while the catalog lacks it: by host, the time of the latest clean listing that lacked
-        # it, and how many clean listings in a row have (the coordinator's ruling on Task 25c).
-        self._absent: dict[str, dict[str, tuple[float, int]]] = {}
         self._first_menu_at: dict[str, float] = {}  # by session id
         # By session id, while `_first_menu_at` holds it: the time of the last tick at which an open item asked its
         # question, from which its missed menu counts (§4.3 row 19).
@@ -217,8 +204,6 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         self._report: Counter = Counter()
         self._routes: route.Routes | None = None  # the routes of an answer, read once a tick (C1.9); None before one
         self._began_at: float | None = None  # the engine's first tick
-        # When the approved copy's capabilities, recorded unread, were last read again, on the monotonic clock (C8.9).
-        self._caps_read_at: float | None = None
         # Whether the pass last registered left a prose question unfolded for want of its host's first listing: the
         # pass is then read again at the next tick, changed or not (`_fold_prose`).
         self._pages_wait = False
@@ -295,8 +280,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
                 self.ctx.bus.notify()
 
     async def _tick(self) -> TickReport:
-        """One pass: the router copy's check of the stores, and its capabilities read again while their last read
-        failed (`_read_capabilities`); then one snapshot, the stored chats made to follow its
+        """One pass: the router copy's check of the stores; then one snapshot, the stored chats made to follow its
         catalog (`_follow_chats`), and the snapshot registered source by source: the declared questions that wait
         judged first (`Declared._judge_declarations`, C8.12), the pages of a pass whenever
         `state.json` changed and again while one of them waits for its host's first listing (`_pages_wait`), then the
@@ -317,7 +301,6 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         notice's included, moves the head, so `tick` wakes the streams for it."""
         self._report = Counter()
         await self._check_stores(self.ctx.clock.now())
-        await self._read_capabilities()
         snap = await self.sources.snapshot(self.ctx.clock.now())
         self._routes = route.read(self.ctx)
         self._read_reach(snap)
@@ -343,8 +326,6 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         except Exception as error:  # Health's word of a box: its failure stops nothing of the tick
             log_event("engine.boxes_failed", error=type(error).__name__.lower())
         self._observe_steward_lines(snap)
-        if snap.discussions is not None:
-            await self._register_chats(snap)
         await self._register_missed_menus(snap)
         await self._match_replies(snap.now)
         await self._settle_steward_answers(snap.now)
@@ -432,23 +413,6 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         except Exception as error:
             log_event("engine.copy_check_failed", error=type(error).__name__.lower())
 
-    async def _read_capabilities(self) -> None:
-        """The approved copy's capabilities read again while their record is marked unread (`copycaps.pending`,
-        C8.9): a read that failed at a start or at an approval recorded none, and is made again here, at the first
-        tick and then no more often than every `copycaps.RETRY_S` on the monotonic clock, until one succeeds, so
-        that a launcher's passing failure does not hide a chat's later messages until the next start.
-        A failure of the reading itself is logged, and the tick goes on."""
-        try:
-            if not copycaps.pending(self.ctx):
-                return
-            at = self.ctx.clock.monotonic()
-            if self._caps_read_at is not None and at - self._caps_read_at < copycaps.RETRY_S:
-                return
-            self._caps_read_at = at
-            await copycaps.refresh(self.ctx)
-        except Exception as error:
-            log_event("engine.capabilities_failed", error=type(error).__name__.lower())
-
     async def _match_replies(self, now: float) -> None:
         """The conductor route's replies, matched into their chats (`match_replies`): writes of the tick like any
         other, each moving the head, so that `tick` wakes the streams for them (Task 27). A failure there, which
@@ -501,12 +465,6 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
                     self._store(offered, item, now)
             except Exception as error:
                 log_event("route.failed", item=item["id"], error=type(error).__name__.lower())
-
-    def awaits_reading(self, chat_id: str) -> None:
-        """Note the chat `chat_id` as one that took an agent's new message, for withdrawal's rule 5 to bring back
-        where it is current: the direct route's reply, which would have brought it back itself but for the
-        model's reading of that reply, still to come (`executors.conductor._replied`; C1.8's rule 11)."""
-        self._new_agent_messages.add(chat_id)
 
     def _tell(self, item_id: str, winner: dict | None) -> None:
         """Call each listener with an item that left `open`, `held` or `sending` on outside evidence, and its winner or
@@ -755,17 +713,15 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
     # Pages (§4.3 rows 7, 8, 10, 13 and 14; §8.2).
 
     def _register_pages(self, snap: Snapshot) -> None:
-        """Each page of the pass just read that is no one else's: a steward's Q line is that steward's question, and a
-        page that names a discussion is its session's chat's while this tick's snapshot holds that open, and a page
-        like any other where it does not (CC-276). A page is
+        """Each page of the pass just read that is no one else's: a steward's Q line is that steward's question. A page
+        is
         shaped with the catalog's row of its owner, the session whose location its `where` is or lies under
         (`Page.owner`), so that an error at a session's `/restart`, `/attach` or `direct-` step, which the scanner keys
         with no session, is Positron's as that session is (the whole-branch review's F10); a stale steward STATUS page,
         and an error at `steward/conductor-<name>`, which name no session, with the steward's own conductor session
         (`steward_of`), so that each is Positron's only as that session is (the coordinator's ruling on Tasks 23 and
         25). A page stored already keeps the form it first took (`pages.page_form`; M11 of the whole-branch
-        review). A notice of a session the catalog lists offers its chat, via its discussion while this tick's
-        discussions bind it (`_bound`). A prose question whose session the catalog or the scanner's record names is
+        review). A notice of a session the catalog lists offers its chat. A prose question whose session the catalog or the scanner's record names is
         no `page:` item but a message of that session's chat (`_fold_prose`, CC-9); and a page whose key its chat
         holds already (`_folded`) stays the chat's whatever form its session's substate would now give it, so that a
         folded question never becomes a menu's `page:` item beside its chat (M11, Task 6's review), and adds nothing
@@ -797,7 +753,6 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         key and no word of the session's. A chat that an earlier gateway left standing on such a page leaves by
         rule 11, as asking nothing (`currency.asks`)."""
         p = snap.state.pass_result
-        opened = {discussion.id for discussion in (snap.discussions or ((), ()))[0] if discussion.state in ACTIVE}
         clean = _clean_passes(self.ctx.db)
         self._pages_wait = False
         listed: set[tuple[str, str]] = set()  # the pass's pages of a named session, as session and key
@@ -811,7 +766,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
                     if page.key not in self._local_only:
                         log_event("page.local_only", item=page.item_id)
                     continue
-                if _steward_question_page(page) is not None or page.discussion_id in opened:
+                if _steward_question_page(page) is not None:
                     continue
                 stored = get_item(self.ctx.db, page.item_id)
                 steward = steward_of(page)
@@ -844,8 +799,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
                                      joined=joined, clean=clean)
                     continue
                 item = shape_page(page, session=session, positron_hosts=self.ctx.cfg.positron_hosts,
-                                  first_seen=snap.now if stored is None else parse_ts(stored["since"]), form=kept,
-                                  bound=session is not None and self._bound(session.id))
+                                  first_seen=snap.now if stored is None else parse_ts(stored["since"]), form=kept)
                 self._store(merge(stored, item), stored, snap.now)
             except Exception as error:
                 log_event("shape.failed", item=page.item_id, error=type(error).__name__.lower())
@@ -921,10 +875,10 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
             with txn(db):
                 chat = before = get_item(db, chat_id)
                 if chat is None and session is not None:
-                    chat = empty(made_chat(session, files, now, binding=None,
+                    chat = empty(made_chat(session, files, now,
                                            positron_hosts=self.ctx.cfg.positron_hosts), now)
                 elif chat is None:  # the scanner's record names the session, and the location its title
-                    made = shape_session_chat(session_id, None, host=host_of(location), route="pane", binding=None,
+                    made = shape_session_chat(session_id, None, host=host_of(location),
                                               positron_hosts=self.ctx.cfg.positron_hosts)
                     made["asker"]["title"] = location.partition("/")[2] or None
                     chat = empty(made, now)
@@ -936,13 +890,8 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
                     self._store(self._folding(_asking_at(chat, location, page.key), before, snap), before, now)
                 else:
                     key = _asking_key(db, page.key)
-                    handover = copycaps.of(db).handover
-                    # A tap from a discussion's chat is typed under its discussion's newest question while the
-                    # copy has no marker (C8.3, C8.4): the page's ask stands there with no chips to invite one.
-                    chips = handover or chat["source"] != "discussion"
-                    folded = self._folding(_with_prose(chat, message, location, page.key, chips=chips), before,
-                                           snap, message["text"], key)
-                    folded = _as_shaped(folded, before, handover)
+                    folded = self._folding(_with_prose(chat, message, location, page.key), before, snap,
+                                           message["text"], key)
                     written = self._store(folded, before, now)
                     if joined is None:
                         put_message(db, message, now, key, written["positron"])
@@ -957,156 +906,6 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         return (state is None or state.listed_at is None) and snap.now - self._began_at < HOST_WAIT_S
 
     # Chats (§7.1, §7.3, §7.5).
-
-    async def _register_chats(self, snap: Snapshot) -> None:
-        """One chat for each session with a discussion in `new`, `opening` or `active`, from all of its discussions. A
-        discussion counts while its newest turn, or its creation, is within 30 days: the director never moves one out
-        of `active`, and the store prunes what is older (the coordinator's ruling on Task 14). While the approved
-        copy carries the marker `handover` (C8.9), it counts by the newest of its rows that make a message too
-        (`_row_within`), so that a later message under a surface older than that, with no turn since, still has a
-        chat to join (C8.3, "The message")."""
-        discussions, turns = snap.discussions
-        handover = copycaps.of(self.ctx.db).handover
-        cutoff = snap.now - RETENTION_S
-        newest: dict[str, float] = {}
-        by_discussion: dict[str, list[Turn]] = {}
-        for turn in turns:
-            newest[turn.discussion] = max(turn.created, newest.get(turn.discussion, turn.created))
-            by_discussion.setdefault(turn.discussion, []).append(turn)
-        sessions: dict[str, list[Discussion]] = {}
-        for discussion in discussions:
-            session_id = discussion.identity.get("session")
-            if isinstance(session_id, str) and (
-                    max(discussion.created, newest.get(discussion.id, 0.0)) >= cutoff
-                    or handover and _row_within(discussion, by_discussion.get(discussion.id, []), snap.now, cutoff)):
-                sessions.setdefault(session_id, []).append(discussion)
-        for gone in self._chats.keys() - sessions.keys():
-            del self._chats[gone]
-        for gone in self._absent.keys() - sessions.keys():
-            del self._absent[gone]
-        for session_id, group in sessions.items():
-            if not any(discussion.state in ACTIVE for discussion in group):
-                continue
-            try:
-                theirs = [turn for discussion in group for turn in by_discussion.get(discussion.id, ())]
-                await self._register_chat(session_id, group, theirs, snap)
-            except Exception as error:  # a row the reader passed with a NULL text, or an id outside C0.5
-                log_event("shape.failed", item=f"chat:{session_id}", error=type(error).__name__.lower())
-
-    async def _register_chat(self, session_id: str, discussions: list[Discussion], turns: list[Turn],
-                             snap: Snapshot) -> None:
-        """The chat of one session and its messages, each message stored under its one source key. The shaper sanitizes
-        every text of the chat, about 0.12 s a megabyte, so it runs in a thread, and only when something it reads has
-        moved since it last ran: a discussion, a turn, the session's row (but for its activity times, which move with
-        every keystroke and which no chat shows), the hosts that the session is absent from (`_absent_from`), or the
-        clock while a turn of John's is `received`, whose delivery line counts its age (C11.4) or says that its session
-        stopped (§7.6). A turn held before its send offers Send again by its row alone, so a message of John's that
-        a Send again names, accepted and neither undone nor dropped (`executors.conductor.sent_again`), is stored
-        offering none, however often it is shaped (C3.4). The chat is shaped with the
-        approved copy's marker `handover` (C8.9), which shows the discussions' later messages and the messages shown
-        after a hold (C8.3), and again when the marker is gained or lost; a row gained and a receipt that moved stand
-        on the discussions themselves, and a message that the store took under the marker stays when it is lost.
-        The shaper's newest agent message is the newest of the discussions' own, and while the copy carries the marker
-        the chat is stored reading from the newest that it holds of any source, a prose question's or a reply of the
-        direct route among them (`_reading_newest`); without the marker it is stored as shaped, as before the handover,
-        since a reply is then typed under the discussion's newest question whatever the chat ends with (C8.3, "Without
-        the marker"). The shaper's turn is the agent's while a turn of John's in a discussion is unfinished, and the
-        chat is stored as the agent's turn too while a send of the direct route's to it waits for its reply
-        (`executors.conductor._turn_of`), as that send's own settle left it: a reply of John's that goes by the direct
-        route in a chat that a discussion binds is no turn of the shaper's (C3.4). A chat that takes an agent's message
-        the store did not hold is noted for withdrawal's rule 5 (`_new_agent_messages`), but for a row's message, under
-        a source key `later:` or `shown:`, only where one of them is, once the shaping's messages are stored, the chat's
-        newest agent message of any source as the store holds it (`store.newest_message`): a row that joins the chat
-        before a message it already holds, as one made long before the copy carried the marker may, or one older than a
-        prose question's page that John has since read, takes the place its time gives it and brings nothing back (C8.3,
-        "When the chat is shaped again"). And a chat that had left as `moved_on` is noted so too when a message of
-        John's in it is stored held in this tick, his turn ended with no reply to come (C1.8's rule 10). A message
-        of his that parked its chat, stored in this tick held unsent or held with its landing in doubt, brings the
-        chat back itself (`executors.discussion.back_undelivered`; C3.4, CC-180); a turn that the director still has
-        for a stopped session does not, since its chat would leave again by its turn in this same tick."""
-        session = snap.sessions.get(session_id)
-        unproven = not self.ctx.cfg.remote_delivery_proven
-        absent = self._absent_from(session_id, snap)
-        handover = copycaps.of(self.ctx.db).handover
-        read = (discussions, turns, None if session is None else dataclasses.replace(
-            session, last_activity_at=None, viewer_activity=()), unproven, absent, handover)
-        if self._chats.get(session_id) == read and not any(turn.state == "received" for turn in turns):
-            return
-        head = head_seq(self.ctx.db)  # a message first stored from here on is new
-        item, messages = await asyncio.to_thread(
-            shape_discussion_chat, session_id, discussions, turns, session=session,
-            positron_hosts=self.ctx.cfg.positron_hosts, tz=self.ctx.cfg.tz, now=snap.now, remote_unproven=unproven,
-            absent_from=absent, handover=handover)
-        stored = get_item(self.ctx.db, item["id"])
-        if handover:  # C8.3: without the marker a chat reads from its discussions' own newest, as before the handover
-            item = _reading_newest(self.ctx.db, item, messages)
-        if _turn_of(self.ctx.db, item["id"]) == "agent":  # a send of the direct route's waits for its reply (C3.4)
-            item = {**item, "chat": {**item["chat"], "turn": "agent"}}
-        item = _fold_kept(self.ctx.db, stored, item, messages, handover=handover)
-        merged = merge(stored, item)
-        if stored is None:  # a chat that is not current is never shown in the stream (C1.8, "Currency")
-            merged = self._entering(merged, snap, *_newest_said(item, messages))
-        written = self._store(merged, stored, snap.now)
-        rows = set()  # the rows' messages that the store did not hold
-        owed = False  # a chat's return that could not be written: the shaping is made again at the next tick
-        for source_key, message in messages:
-            try:
-                if (message["delivery"] or {}).get("resend") and sent_again(self.ctx.db, item["id"],
-                                                                            message["message_id"]):
-                    message = {**message, "delivery": {**message["delivery"], "resend": False}}
-                with txn(self.ctx.db):
-                    kept = put_message(self.ctx.db, message, snap.now, source_key, written["positron"])
-                    if (kept["from"] == "john" and kept["seq"] > head
-                            and str((kept["delivery"] or {}).get("state")).startswith("held_")):
-                        # A turn that parked its chat and that the director holds unsent, or cannot say that it
-                        # sent, brings the chat back, once, for its line to be seen (C3.4, CC-180). Only a turn
-                        # held: one that waits on a stopped session is the director's still, and its chat leaves
-                        # by its turn (C1.8). In the message's own transaction (CC-180): a tick that cannot bring
-                        # the chat back has not stored the delivery either, and the next one does both
-                        try:
-                            back_undelivered(self.ctx, written["id"], writer_of(kept), kept["message_id"],
-                                             kept["delivery"], snap.now)
-                        except Exception:
-                            owed = True
-                            raise
-            except Exception as error:  # one message the store refuses is not the chat's others
-                log_event("message.failed", item=written["id"], error=type(error).__name__.lower())
-                continue
-            if (kept["from"] == "john" and kept["seq"] > head and _left_as_moved_on(stored)
-                    and str((kept["delivery"] or {}).get("state")).startswith("held_")):
-                # His turn ended held in this tick, with no reply to come: the chat that left while its session
-                # worked on it is noted, for rule 5 to bring back where it is current, so that the hold's line is
-                # seen on the page (C1.8's rule 10)
-                self._new_agent_messages.add(written["id"])
-            if kept["from"] == "agent" and kept["rev"] == 1 and kept["seq"] > head:
-                if source_key.startswith(_ROW_KEYS):
-                    rows.add(source_key)
-                else:
-                    self._new_agent_messages.add(written["id"])
-        if rows and (newest := newest_message(self.ctx.db, written["id"], "agent")) is not None and newest[0] in rows:
-            self._new_agent_messages.add(written["id"])
-        if owed:
-            self._chats.pop(session_id, None)
-        else:
-            self._chats[session_id] = read
-
-    def _absent_from(self, session_id: str, snap: Snapshot) -> frozenset[str]:
-        """The hosts whose last listing was got and whose last two clean listings, or more in a row, lacked the session
-        (§7.6; the coordinator's ruling on Task 25c): a session that one listing lacks may be newer than it, or have a
-        row in it that did not parse, so one alone stops nothing. Each clean listing counts once, by the time it was
-        got, however many ticks read it; a listing that was not got neither counts nor breaks the run; and a listing
-        that names the session starts it over. None at all while the catalog lists the session."""
-        if session_id in snap.sessions:
-            self._absent.pop(session_id, None)
-            return frozenset()
-        counts = self._absent.setdefault(session_id, {})
-        for host, state in snap.hosts.items():
-            if state.reachable and state.listed_at is not None:
-                at, run = counts.get(host, (None, 0))
-                if at != state.listed_at:
-                    counts[host] = (state.listed_at, run + 1)
-        return frozenset(host for host, (_, run) in counts.items()
-                         if run >= 2 and (state := snap.hosts.get(host)) is not None and state.reachable)
 
     # Missed menus (§4.3 row 19).
 
@@ -1159,146 +958,6 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         if stored is not None:  # a new wait, with its escapes as shaped
             merged = {**reopen(merged), "since": item["since"], "escapes": copy.deepcopy(item["escapes"])}
         self._store(merged, stored, snap.now)
-
-
-def _left_as_moved_on(stored: dict | None) -> bool:
-    """Whether the stored chat is out of the stream because its session had moved on (C1.8's rule 10)."""
-    return (stored is not None and stored["state"] == "resolved_elsewhere"
-            and (stored["reason"] or {}).get("code") == "moved_on")
-
-
-def _newest_said(chat: dict, messages: list[tuple[str, dict]]) -> tuple[str | None, str | None]:
-    """The text and the source key of the newest agent message of `chat` among `messages`, a chat's shaping, before
-    the store holds them: the last of the agent's at the chat's `last_agent_at`, as the shaper takes its newest;
-    (None, None) where the chat reads from a message that is not among them (`_reading_newest`), which the store
-    holds already."""
-    at = chat["chat"]["last_agent_at"]
-    found = [(made["text"], key) for key, made in messages if made["from"] == "agent" and made["at"] == at]
-    return found[-1] if found else (None, None)
-
-
-def _reading_newest(db: sqlite3.Connection, chat: dict, messages: list[tuple[str, dict]]) -> dict:
-    """`chat`, a discussion's chat as its shaper made it with `messages`, reading from the chat's newest agent
-    message of any source, as it is stored while the approved copy carries the marker `handover` and only then
-    (C8.3, "When the chat is shaped again" and "Without the marker"; C1.1, C1.2). The shaper reads the discussion store
-    alone, so its newest is the newest of the openings, the replies and the rows' messages; the chat may also hold a
-    prose question's message, a reply of the direct route, or a message that the shaper no longer makes, a reply
-    past its 30 days among them. Where the newest agent message that the store holds (`store.newest_message`) is
-    none of `messages` and stands after each of them, the chat is returned as a copy with its `since`, its ask, its
-    chips, its risk and `chat.last_agent_at` that message's, as its executor read them when it stored it
-    (`executors.conductor._with_reply`), so that shaping the chat again writes an older question's over none of
-    them; everything else stays the shaper's, the route, the binding and the turn among it. Else `chat` as it is.
-    The place is the store's own, `at` and then `seq`: of two at one time the stored message stands after a shaped
-    one that the store holds already, which it took earlier, and before one that it has yet to take."""
-    found = newest_message(db, chat["id"], "agent")
-    if found is None:
-        return chat
-    source_key, message = found
-    shaped = [key for key, made in messages if made["from"] == "agent"]
-    last = chat["chat"]["last_agent_at"]
-    if source_key in shaped or message["at"] < last:
-        return chat
-    if message["at"] == last:
-        newest = [key for key, made in messages if made["from"] == "agent" and made["at"] == last][-1]
-        if not holds_message(db, newest):
-            return chat
-    return _with_reply(chat, message, chat["chat"]["turn"], bring_back=False)
-
-
-def _as_shaped(folded: dict, before: dict | None, handover: bool) -> dict:
-    """`folded`, a chat with a prose question's page folded into it (`_with_prose`), reading as its discussions'
-    shaper will have it at the next shaping, where it stays out of the stream: a chat that discussions fill
-    (`source` `discussion`), under a copy that carries no marker `handover`, stored out of the stream as `before`
-    and still out of it, keeps the `since`, the ask, the risk, `chat.last_agent_at` and the chips that `before`
-    has, as a copy. Without the marker such a chat reads those from its discussions' own newest message at each
-    shaping (C8.3, "Without the marker"; `Engine._register_chat`), so the page's would stand only until the next
-    change of its session's row, and each page of a session at work made two events of a chat that John had
-    dismissed, the second undoing the first (the coordinator's ruling of 2026-12-04). The fold itself is the
-    page's all the same: its place, its kind and its key in `native`.
-
-    Any other chat is returned as it is: one that the fold brings into the stream, or that is in it, shows its
-    page's ask as before; under the marker the shaper reads from the chat's newest message of any source
-    (`_reading_newest`), which is the page; and a chat that no discussion fills has no shaper to disagree."""
-    if (handover or before is None or before["stream"] is not None or folded["stream"] is not None
-            or before["source"] != "discussion"):
-        return folded
-    out = copy.deepcopy(folded)
-    out.update(since=before["since"], ask=before["ask"], risk=copy.deepcopy(before["risk"]))
-    out["chat"].update(last_agent_at=before["chat"]["last_agent_at"],
-                       quick_replies=copy.deepcopy(before["chat"]["quick_replies"]))
-    return out
-
-
-def _fold_kept(db: sqlite3.Connection, stored: dict | None, chat: dict, messages: list[tuple[str, dict]], *,
-               handover: bool = False) -> dict:
-    """`chat`, a discussion's chat as it is shaped again with `messages`, keeping the fold of the prose question
-    that the scanner paged and the engine folded into the stored chat, `stored` (`_with_prose`, `_asking_at`): the
-    page's location, the kind `question` and the page's key in `native`, as a copy. The shaper reads the discussion
-    store alone and knows no page, so a chat stored as it shaped it lost the fold at the next change of a row, a
-    turn or the session's listing; rule 11 then read a page's yes or no as a discussion's turn, which asks nothing,
-    and the question left the Inbox while its page still stood, and rule 3 could no longer tell when it left the
-    pane (C1.8; the coordinator's ruling of 2026-12-04).
-
-    The fold is kept for as long as the page's message is the chat's newest: the store's newest agent message is
-    one stored for the page's key (`prose:<key>`, or `prose:<key>:<n>` for a later asking), or is the direct
-    route's reply that the page was matched to (`_asks_again`), which is the newest still, since any reply after it
-    cleared the kind when it was stored (`executors.conductor._with_reply`). It is let go, `chat` returned as it
-    is, when anything stands after that message: an agent's message or one of John's among `messages`, the
-    shaping's own, or a message of John's that the store holds, his reply by either route; and when the page was
-    withdrawn, the stored chat closed `Answered at the terminal` by rule 3. So `_with_reply` goes on clearing the
-    kind for a reply, and a shaping with no reply and no newer message clears nothing.
-
-    **And with the fold, the reading** (the coordinator's ruling of 2026-12-04 on J132), under a copy that
-    carries no marker `handover`: while the fold is kept the chat also keeps what the store holds of what it reads
-    from its newest agent message, its `since`, its ask, its risk and `chat.last_agent_at`, as copies. The
-    shaper reads those from its discussions' own newest message at each shaping (C8.3, "Without the marker"), so
-    a listed chat showed its page's ask until its session's row next changed, then its discussion's older one,
-    and the next page's after that: one row, three readings, by no act of his or of the session's. Now the row
-    has one reading, which only a newer message changes. **But no chips under a page's ask:** a tap from such a
-    chat is still typed under its discussion's newest question (C8.4), so where the stored reading is the
-    page's, its time the newest message's, the chat has no chips at all; `_fold_prose` stores none either. A
-    chat that the fold left out of the stream holds its discussion's own reading (`_as_shaped`), and keeps that
-    whole, its chips with it: they stand under the question that a tap of them answers. Under the marker the
-    chat reads from its newest message of any source already (`_reading_newest`), and only the fold is kept."""
-    native = None if stored is None else stored["native"]
-    if native is None or native.get("kind") != "question" or chat["native"].get("kind") is not None:
-        return chat
-    if (stored["reason"] or {}).get("code") == "answered_in_pane":
-        return chat
-    newest = newest_message(db, chat["id"], "agent")
-    key = native.get("dedupe_key")
-    if newest is None or not key:
-        return chat
-    source_key, message = newest
-    if not (source_key == f"prose:{key}" or source_key.startswith((f"prose:{key}:", REPLY_KEY))):
-        return chat
-    johns = his_newest(db, chat["id"])  # one that he took back is no message of his (CC-181)
-    if johns is not None and johns["at"] > message["at"]:
-        return chat
-    if any(made["at"] > message["at"] for _, made in messages):
-        return chat
-    out = copy.deepcopy(chat)
-    out["native"].update(location=native.get("location"), kind="question", dedupe_key=key)
-    if not handover:
-        paged = stored["chat"]["last_agent_at"] == message["at"]  # the stored reading is the page's own
-        out.update(since=stored["since"], ask=stored["ask"], risk=copy.deepcopy(stored["risk"]))
-        out["chat"].update(last_agent_at=stored["chat"]["last_agent_at"],
-                           quick_replies=[] if paged else copy.deepcopy(stored["chat"]["quick_replies"]))
-    return out
-
-
-def _row_within(discussion: Discussion, turns: list[Turn], now: float, cutoff: float) -> bool:
-    """Whether the newest of `discussion`'s rows that make a message of its chat (`shape.chats.row_messages`, over
-    `turns`, the discussion's own) was made at `cutoff` or since: the term that a discussion counts toward its
-    session's chat by while the approved copy carries the marker `handover` (C8.3, "The message"). A discussion
-    whose rows cannot be read so counts by none of them, logged as `shape.failed` under its session's chat, and the
-    tick goes on, as for any unit whose shaping raises."""
-    try:
-        made = row_messages(discussion, turns, now)
-    except Exception as error:  # a row the reader passed with a value outside its form
-        log_event("shape.failed", item=f"chat:{discussion.identity.get('session')}", error=type(error).__name__.lower())
-        return False
-    return bool(made) and made[-1].created >= cutoff
 
 
 def _folded(db: sqlite3.Connection, page: Page, session_id: str) -> bool:
@@ -1435,12 +1094,11 @@ def _noted_clean(clean: dict[str, float], p: PassResult) -> dict[str, float]:
     return out
 
 
-def _with_prose(chat: dict, message: dict, location: str, key: str, *, chips: bool = True) -> dict:
+def _with_prose(chat: dict, message: dict, location: str, key: str) -> dict:
     """`chat` with a prose question's `message` (`pages.prose_message`), its page's key `key`, as a copy (§4.3 row 10,
     CC-9): while no agent message of the chat is newer, John's turn; the question's location, its kind, `question`,
     and its page's key in `native`, which withdrawal's rule 3 and `_folded` read; and its `since`, its ask, its chips
-    and its risk the message's, as a page of prose took them (`shape_page`), but no chips where `chips` says that
-    none may stand under the ask (`_fold_prose`). Rule 3 thus holds only while the question
+    and its risk the message's, as a page of prose took them (`shape_page`). Rule 3 thus holds only while the question
     is the chat's newest agent message (Task 6's review). And back in its run when it was done for now or answered in
     the pane (§7.3), no longer parked."""
     out = copy.deepcopy(chat)
@@ -1452,7 +1110,7 @@ def _with_prose(chat: dict, message: dict, location: str, key: str, *, chips: bo
         out.update(since=message["at"], ask=ask,
                    risk=assess(ask=ask, options=[], command=None,
                                context=None if prose_parts(text)[0] is None else around_ask(text)))
-        out["chat"].update(last_agent_at=message["at"], quick_replies=quick_replies(ask) if chips else [])
+        out["chat"].update(last_agent_at=message["at"], quick_replies=quick_replies(ask))
     if out["state"] in _BROUGHT_BACK:
         out = reopen(out)
     out["stream"] = stream_of(out)

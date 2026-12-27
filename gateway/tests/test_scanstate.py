@@ -82,10 +82,9 @@ def test_the_pass_as_the_fixture_gives_it():
 
 def test_page_fields():
     card, prose, steward_q, stall, stale, error = parse_pass(PASS, TZ).pages
-    assert (card.question_id, card.discussion_id, card.session_id, card.host) == ("2b3b5c56de32", None, ARES, "hera")
+    assert (card.session_id, card.host) == (ARES, "hera")
     assert card.detail == "Which policy should be used for this evaluation?"
-    assert (prose.question_id, prose.discussion_id, prose.session_id, prose.host) == (
-        None, None, "98b49bcc-1792520694", "andoria-08")
+    assert (prose.session_id, prose.host) == ("98b49bcc-1792520694", "andoria-08")
     assert (steward_q.session_id, stall.session_id) == ("5e6f7a8b-1794003600", ARES)
     assert (stale.session_id, stale.detail) == (
         "", "conductor-nix-steward STATUS unchanged since 20261107T120000Z (tick 15m, 1 open)")
@@ -100,14 +99,12 @@ def test_dedupe_key_escapes_non_ascii_as_the_scanner_does():
 @pytest.mark.parametrize("named", [{"question_id": "2b3b5c56de32"}, {"discussion_id": "9a8b7c6d5e4f3a2b1c0d9e8f"}])
 def test_a_question_has_one_key_whether_or_not_the_scanner_names_a_card_or_a_discussion_of_it(named):
     (page,) = pages_of(**{**NO_PAGES, "questions": [question(**named)]})
-    assert (page.question_id, page.discussion_id) == (named.get("question_id"), named.get("discussion_id"))
     (bare,) = pages_of(**{**NO_PAGES, "questions": [question()]})
     assert page.key == bare.key and page.item_id == bare.item_id
 
 @pytest.mark.parametrize("empty", ["", None])
 def test_an_empty_id_is_no_part_of_the_item(empty):
-    (page,) = pages_of(**{**NO_PAGES, "questions": [question(question_id=empty, discussion_id=empty)]})
-    assert (page.question_id, page.discussion_id) == (None, None)
+    (page,) = pages_of(**{**NO_PAGES, "questions": [question(observation_id=empty)]})
     bare = {"where": "local/ares-pipeline", "kind": "question", "detail": "Shall I go on?"}
     assert page.key == dedupe_key(ARES, bare)
 
@@ -118,7 +115,7 @@ def test_a_held_observation_is_keyed_by_its_observation_id():
     assert page.key == "29b56785d57397d79630bcce4f65c3ee20ecf1ccaff790b42bdd225582bbcaf3"
     (reworded,) = pages_of(**{**NO_PAGES, "questions": [{**held, "question": "Held B, reworded", "question_id": None}]})
     assert reworded.key == page.key
-    assert (page.detail, page.question_id) == ("Held A", "2b3b5c56de32")
+    assert page.detail == "Held A"
 
 def test_a_steward_alert_is_keyed_as_the_scanner_wrote_it():
     alert = {**PASS["steward_alerts"][0], "tick": 15}
@@ -197,7 +194,7 @@ def test_times_are_read_in_the_given_zone():
     {"timestamp": None}, {"completed_at": None}, {"timestamp": "yesterday"}, {"completed_at": 1794090005},
     {"questions": None}, {"questions": {}}, {"questions": ["Which?"]}, {"questions": [{"where": "local/x"}]},
     {"questions": [{"where": 7, "question": "?"}]}, {"questions": [{"where": "local/x", "question": ["?"]}]},
-    {"questions": [{"where": "local/x", "question": "?", "question_id": 7}]},
+    {"questions": [{"where": "local/x", "question": "?", "observation_id": 7}]},
     {"questions": [{"where": "local/x", "question": "?", "observation_id": ["a"]}]},
     {"stalled_sessions": None}, {"stalled_sessions": [{"unchanged_seconds": 1}]},
     {"errors": None}, {"errors": [{"where": "local/x"}]}, {"errors": [{"error": "x"}]},

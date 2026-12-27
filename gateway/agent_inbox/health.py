@@ -191,7 +191,7 @@ class Notices:
             item = get_item(db, _item_id(check, row["episode"]))
             if item is not None and (item["stream"] is not None or item["state"] == "held"):
                 out = close(item, "cleared", "cleared", now, self.ctx.cfg.tz, variant=1,
-                            reach=escapes.reach(db, self.ctx.catalog, item["asker"]["session_id"]))
+                            reach=escapes.reach(self.ctx.catalog, item["asker"]["session_id"]))
                 if item["stream"] is not None or restate_held(db, item["id"], {"state": out["state"],
                                                                                "reason": out["reason"]}):
                     put_item(db, out, now, self.ctx.tag_key)
@@ -360,8 +360,7 @@ class Health:
         if not self._commit_read:
             self._commit, self._commit_read = await asyncio.to_thread(gateway_commit), True
         self._state, self._hosts = snapshot.state, dict(snapshot.hosts)
-        self._sources = {"discussion_store": snapshot.discussion_source,
-                         "state_json": snapshot.state_source, "stewards": _stewards_source(snapshot.stewards)}
+        self._sources = {"state_json": snapshot.state_source, "stewards": _stewards_source(snapshot.stewards)}
         for name, check in (("snapshot", self._read_for_snapshot), ("scanner-silent", self._scanner_silent),
                             ("host", self._unreachable_hosts), ("pi-unread", self._pi_unread),
                             ("router", self._router_copy), ("breaker", self._breaker),
@@ -412,8 +411,7 @@ class Health:
             "gateway": {"env": self.ctx.cfg.env, "commit": self._commit, "started_at": ts(self._started)},
             "scanner": _scanner(self._state, now, missed),
             "hosts": _hosts(self._hosts if catalog is None else catalog.hosts(), counts),
-            "sources": {"discussion_store": read.get("discussion_store", _NOT_READ),
-                        "state_json": read.get("state_json", _NOT_READ),
+            "sources": {"state_json": read.get("state_json", _NOT_READ),
                         "catalog": _NOT_READ if catalog is None else catalog.status_of_source(),
                         "stewards": read.get("stewards", _NOT_READ),
                         **_fleet_sources(self.ctx.fleet, now)},

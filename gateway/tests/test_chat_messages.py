@@ -1,4 +1,5 @@
-# gateway/tests/test_discussion_chat.py
+# gateway/tests/test_chat_messages.py
+"""John's messages in a chat (C3.4), on the direct route."""
 import json
 import pytest
 from agent_inbox.api.app import build_app
@@ -10,11 +11,11 @@ NOW = 1794090010
 CHAT = "chat:c3d4e5f6-1794010000"
 DISC = "9a8b7c6d5e4f3a2b1c0d9e8f"
 
-def chat(ctx, route="discussion", tool="claude"):
-    item = blank_item(CHAT, "chat", "discussion")
+def chat(ctx, route="conductor", tool="claude"):
+    item = blank_item(CHAT, "chat", "conductor")
     item.update(since="2026-11-07T22:08:10.000Z", stream="rest")
     item["asker"].update(session_id="c3d4e5f6-1794010000", title="ingest-worker-3", tool=tool)
-    item["chat"] = {"session_id": "c3d4e5f6-1794010000", "route": route, "binding": DISC, "turn": "john", "parked": False,
+    item["chat"] = {"session_id": "c3d4e5f6-1794010000", "route": route, "binding": None, "turn": "john", "parked": False,
                     "live_line": None, "quick_replies": [], "last_agent_at": "2026-11-07T22:08:10.000Z"}
     return put_item(ctx.db, item, float(NOW), ctx.tag_key)
 
@@ -44,21 +45,16 @@ def test_done_and_parked(tmp_path):
 
 
 # Beyond the brief: the message's acceptance, its record and its 202; idempotency; the hold's end without effect
-# (undo, a drop, a restart, the switches at apply time); the engine's taking over of the message by its
-# turn's source key, the remote line among it; a Positron chat; Send again; and Done for now with its park. The chat is
-# one that a discussion binds, and every message goes by the direct route (CC-271).
+# (undo, a drop, a restart, the switches at apply time); a Positron chat; Send again; and Done for now with its park.
+# Every message goes by the direct route (CC-271).
 
 
 import dataclasses
 
 from agent_inbox import ids
 from agent_inbox.clock import ts
-from agent_inbox.engine import Engine
 from agent_inbox.lifecycle import close
-from agent_inbox.readers.catalog import Session
-from agent_inbox.readers.discussions import Discussion, Turn
 from agent_inbox.store import events_after, put_message, txn
-from tests.fakes import FakeSources
 from tests import test_session_chats as session_chats
 from tests.helpers import scripted_polls  # noqa: F401  (autouse: this file scripts what a poll answers)
 from tests.test_session_chats import agent_deck_sends
@@ -73,7 +69,7 @@ SIG_KEYS = ("keyid", "signature", "signature_input", "content_digest")
 
 def setup(tmp_path, **kw):
     """`tests.test_session_chats`' context, whose catalog lists the session and whose agent-deck takes each send, with
-    the chat already in the store, bound to its discussion."""
+    the chat already in the store."""
     ctx, d = session_chats.setup(tmp_path); chat(ctx, **kw)
     return ctx, d
 
@@ -109,11 +105,6 @@ def answers_row(ctx, d, mid=MID):
 
 def rewrite(ctx, item_id, **changes):
     return put_item(ctx.db, {**get_item(ctx.db, item_id), **changes}, float(NOW), ctx.tag_key)
-
-def turn(d, state="received", mid=MID, **changes):
-    fields = {"event": f"app:{d}:{mid}", "discussion": DISC, "body": TEXT, "state": state, "created": NOW + 1.0,
-              "result": None, "wait": None, "wait_at": None, "sent_at": None, "hold": None, "request": None}
-    return Turn(**{**fields, **changes})
 
 def as_a_turn(ctx, d):
     """John's message, in its hold, made a turn of the discussion's, `saved` with the director, as the store may still
@@ -282,8 +273,11 @@ def test_a_message_needs_a_chat_that_no_hold_holds(tmp_path, chat_id, state, sta
 
 @pytest.mark.parametrize("route,code", [("pane", "needs_pane"), ("discussion", None)])
 def test_only_a_pane_chat_takes_no_text(tmp_path, route, code):
-    # a discussion's route with no discussion bound any more is typed into its session as any other
+    # an old chat's route by its discussion is typed into its session as any other; the pane's is the session's that
+    # the catalog does not list, since a listed one's takes the direct route
     ctx, d = setup(tmp_path)
+    if route == "pane":
+        ctx.catalog.session = lambda session_id: None
     rewrite(ctx, CHAT, chat={**get_item(ctx.db, CHAT)["chat"], "route": route, "binding": None})
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -305,6 +299,7 @@ def test_a_refused_message_spends_no_typed_token_and_one_past_the_burst_is_devic
 
 def test_each_refusal_is_recorded_with_the_requests_signature(tmp_path):
     ctx, d = setup(tmp_path, route="pane")
+    ctx.catalog.session = lambda session_id: None                    # a listed session's chat takes the direct route
     async def go():
         async with client_for(build_app(ctx)) as c:
             await message(c, d)
@@ -404,40 +399,6 @@ def test_a_chat_done_for_now_takes_a_message_and_stays_done_until_the_reply(tmp_
     run(go())
     assert delivery(ctx)["state"] == "sent" and get_item(ctx.db, CHAT)["state"] == "done_for_now"
 
-# The engine takes the message over by its turn's source key (Task 25): one copy, and the remote line (§7.4 step 7).
-
-def remote_session():
-    return Session(id=SID, title="ingest-worker-3", host="andoria-08", remote="andoria-08", tool="claude",
-                   status="waiting", substate=None, substate_detail=None, group="my-sessions", conductor_name=None,
-                   claude_session_id=None, codex_session_id=None, tmux_session=None, transcript_path=None,
-                   last_activity_at=None, viewer_activity=())
-
-def discussion(host="andoria-08"):
-    return Discussion(id=DISC, location=f"{host}/ingest-worker-3", identity={"session": SID},
-                      context="Which constraints matter to you for the archive format?", state="active", thread=None,
-                      created=NOW - 600.0, request="r1")
-
-def test_the_engine_takes_the_message_over_by_its_turn_and_makes_no_second_copy(tmp_path):
-    ctx, d = setup(tmp_path)
-    async def go():
-        async with client_for(build_app(ctx)) as c:
-            await message(c, d)
-            await ctx.holds.tick(NOW + 4)
-    run(go())
-    fake = FakeSources(now=float(NOW + 6), stewards={}, sessions={SID: remote_session()},
-                       discussions=([discussion()], [turn(d, "waiting", sent_at=NOW + 5.0)]))
-    engine = Engine(ctx, fake)
-    run(engine.tick())
-    (john,) = johns(ctx)
-    assert (john["message_id"], john["text"], john["delivery"]["state"], john["delivery"]["line"]) == (
-        MID, TEXT, "sent", "Sent 14:20:15 · outcome may be unconfirmed")  # remote_delivery_proven is false
-    fake.discussion_rows = ([discussion()], [turn(d, "done", sent_at=NOW + 5.0, result="Done: day segments in JSONL.")])
-    run(engine.tick())
-    page, _ = get_messages(ctx.db, CHAT, None, 10)
-    assert [(m["from"], m["text"]) for m in page] == [
-        ("agent", "Done: day segments in JSONL."), ("john", TEXT),
-        ("agent", "Which constraints matter to you for the archive format?")]  # by `at`, newest first
-    assert page[1]["delivery"]["state"] == "replied" and page[1]["message_id"] == MID
 
 # A Positron chat (C1.6).
 

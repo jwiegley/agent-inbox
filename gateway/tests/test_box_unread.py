@@ -23,7 +23,7 @@ from agent_inbox.store import get_item, put_item
 from tests import test_currency as C
 from tests import test_engine_register as R
 from tests.helpers import make_ctx
-from tests.test_asks_decided import BOX_NOTE, page_of
+from tests.test_asks_decided import his_message, BOX_NOTE, page_of
 from tests.test_chats_ask import BOX, CHAT, YES_NO, lifecycle, said
 
 SESSION = R.PROSE_SESSION
@@ -84,7 +84,8 @@ def test_the_reply_to_a_message_of_his_own_is_shown_whatever_stands_under_it(tmp
     ctx = make_ctx(tmp_path)
     page = page_of(ctx, C.GONE)
     assert asks_by(ctx, page, BOX_NOTE) == (False, "page_box_note")
-    assert asks_by(ctx, page, BOX_NOTE, "reply:app:device-1:message-1") == (True, "reply_to_john")
+    his_message(ctx, page["id"])
+    assert asks_by(ctx, page, BOX_NOTE, "reply:send:s-1") == (True, "reply_to_john")
     assert asks_by(ctx, page, BOX["question"]) == (False, "page_box_note")   # a question and its options above it
     assert asks_by(ctx, page, BOXED["question"]) == (True, "page_box")
 

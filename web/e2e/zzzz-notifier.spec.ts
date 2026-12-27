@@ -256,7 +256,7 @@ let asks = 0;
 async function askDeclared(page: Page, more: readonly string[]): Promise<string> {
   await setVisibility(page, "hidden");
   await answerMenuInThePane();
-  later(MENU, "Never mind.", { unposted: true });
+  later(MENU, "Never mind.");
   scan();
   asks += 1;
   const id = "ask:" + declare(MENU, ["--ask", DECLARED_ASKS + String(asks) + "?", "--option", "A|Keep", "--option", "B|Let go", "--blocking", ...more]);
@@ -283,8 +283,7 @@ function freshCard(page: Page, title: "dev-menu" | "dev-permission"): Promise<Ca
 // be such a line. What stands is thrown after CARD_S.
 //
 // hera gives a question no card of its own while an outage concerns it, and for 180 s after that outage ended: it
-// joins the one summary (C7.8). The scanner's silence is such an outage, and a fleet started again as new, as
-// zzz-handover-rows.spec.ts leaves one two files before this, has just ended one. So where the fake took a summary
+// joins the one summary (C7.8). The scanner's silence is such an outage, and a fleet just started has just ended one. So where the fake took a summary
 // and no card for the fresh question, the return is waited out, once, and the question asked again: `again` says
 // whether that may still be done.
 async function cardOf(page: Page, title: string, carries: string, asking: () => Promise<void>, again: boolean = true): Promise<Card> {
@@ -503,7 +502,7 @@ test("rows6And7AVoidedAndAUsedNonceAreRefused", async ({ page, profile }) => {
   await openStream(page);
   // A question whose session goes on without an answer: its card is withdrawn, and the card's buttons are void.
   const voided = await declaredCard(page), from = haCalls().length;
-  later(MENU, "Never mind.", { unposted: true });
+  later(MENU, "Never mind.");
   scan();
   await expect.poll(() => callsUnder(voided.tag, from).some((call) => call.op === "clear"), { message: "the card of the question that left is taken off the phone", timeout: WITHDRAWN_MS }).toBe(true);
   await shown(page);
@@ -655,7 +654,7 @@ test("row14WrongCallsAreRefusedThreeWrongSecretsTripTheBreakerAndTheTerminalClea
     await expect(rowOf(page, asked), "dev-menu's question once the breaker is reset").toBeVisible({ timeout: ROW_WAIT_MS });
   } finally {
     resetBreaker();
-    later(MENU, "Never mind.", { unposted: true });
+    later(MENU, "Never mind.");
   }
 });
 

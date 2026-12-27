@@ -11,9 +11,7 @@ router's cards, which the gateway reads no more (CC-276); the others keep their 
 3. `_question_gone`: a new pass that read a question's location cleanly and found no question there (§4.8), and so a
    prose question's chat, with no send of the gateway's to its session in flight (CC-9).
 4. `_steward_evidence`: a DECISIONS.md line that names a steward's q-id, its ledger row gone, or its topic closed.
-5. `_chat_evidence`: a human request the gateway did not send, and an agent's new message (§7.3), where a request
-   that a later message or a message shown after a hold stands under is one the chat knows, while the approved copy
-   carries the marker `handover` (C8.3, C8.9); and then `_declared_evidence`, the engine's other mixin's
+5. `_chat_evidence`: an agent's new message (§7.3), which brings its chat back; and then `_declared_evidence`, the engine's other mixin's
    (`declared.Declared`): a declared question whose session has moved on, ended or asked again, or that John
    answered in his own words (C8.12).
 6. `_notices_clear`: an error or a stale steward STATUS that cleared, a held key whose hold ended (C8.10), a missed
@@ -34,25 +32,20 @@ import dataclasses
 import json
 import re
 import sqlite3
-import zlib
 from collections.abc import Callable
 from datetime import UTC, datetime, time, timedelta
 from typing import TYPE_CHECKING
 
-from agent_inbox import copycaps
 from agent_inbox.clock import parse_ts, ts, utc_hhmm
-from agent_inbox.currency import (answers_john, human_request, in_flight, stands_undelivered, waits_on_held,
-                                  went_on)
+from agent_inbox.currency import answers_john, stands_undelivered
 from agent_inbox.lifecycle import close, reopen
 from agent_inbox.logrule import log_event
 from agent_inbox.notify.policy import arrive_again, level_of
 from agent_inbox.piasks import is_native
-from agent_inbox.readers.discussions import ACTIVE, Discussion, Turn
 from agent_inbox.readers.scanstate import HERA, PassResult, location_clean
 from agent_inbox.readers.stewards import Decision, QuestionRow, StewardFiles, parse_receipt
 from agent_inbox.receipts import holds_answer, line_receipt, record_receipt, with_receipt, writer_of
 from agent_inbox.sanitize import sanitize, strip_ansi
-from agent_inbox.shape.chats import binds
 from agent_inbox.sources import Snapshot
 from agent_inbox.store import (IN_FLIGHT_STATES, due_returns, get_item, open_items, put_item,
                                set_return_at, txn)
@@ -62,7 +55,6 @@ from agent_inbox.vocab import VIA_WORDS
 if TYPE_CHECKING:  # the context's own module needs nothing of this one
     from agent_inbox.context import Context
 
-CHAT_READ_S = 60.0  # rule 5: one `question` read a minute for each open discussion chat, at its own second of it
 
 _HEARD = ("open", "held", "sending")  # the states whose leaving the listeners hear
 _ASKING = ("stq", "menu")  # the items that ask their session's question whatever they show (`asks`)
@@ -87,33 +79,18 @@ class Withdrawal:
     `_withdraw` calls in its place."""
 
     def __init__(self) -> None:
-        self._chat_read_at: dict[str, float] = {}  # by chat id: when its session was last read
-        # By chat id, for rule 10: the chat's `since` and the request and the message of the first completed read of
-        # its session made since that message (`currency.went_on`).
-        self._chat_said: dict[str, tuple[str, str, str]] = {}
         self._new_agent_messages: set[str] = set()  # chats that took an agent's new message, until rule 5 ran
         self._listed: frozenset[str] = frozenset()  # the sessions that the tick's catalog lists
-        self._bound_sessions: frozenset[str] = frozenset()  # those whose chat an active discussion binds, this tick
 
     def _read_reach(self, snap: Snapshot) -> None:
         """What a closed item's Chat can reach this tick (C1.2), read once from its snapshot: the sessions its catalog
-        lists, and those with a discussion that binds its chat (`shape.chats.binds`), as the chat's own shaper and
-        the calls read it: one in `opening` or `active`, or one that is `new` while the director moves it to a
-        thread; any other discussion still `new` binds nothing, and its session's Chat goes by the direct route. A
-        discussion store that could not be read binds none."""
+        lists."""
         self._listed = frozenset(snap.sessions)
-        discussions = () if snap.discussions is None else snap.discussions[0]
-        self._bound_sessions = frozenset(discussion.identity.get("session") for discussion in discussions
-                                         if binds(discussion))
-
-    def _bound(self, session_id: object) -> bool:
-        """Whether this tick's discussions bind the chat of `session_id`; false for no session."""
-        return session_id is not None and session_id in self._bound_sessions
 
     def _reach(self, item: dict) -> dict:
-        """`lifecycle.close`'s reach for `item`, by this tick's catalog and bindings (`_read_reach`)."""
+        """`lifecycle.close`'s reach for `item`, by this tick's catalog (`_read_reach`)."""
         session_id = item["asker"]["session_id"]
-        return {"listed": session_id is not None and session_id in self._listed, "bound": self._bound(session_id)}
+        return {"listed": session_id is not None and session_id in self._listed}
 
     async def _withdraw(self, snap: Snapshot) -> None:
         """The rules, in their order (§4.8, C1.8); rule 5's second half, the declared questions'
@@ -268,13 +245,8 @@ class Withdrawal:
     # Rule 5 (§4.8, §7.3; UX-2, UX-9).
 
     async def _chat_evidence(self, snap: Snapshot) -> None:
-        """Once in each minute of its own (`_read_due`), each open discussion chat whose session shows a human request
-        the gateway did not send leaves as `Answered at the terminal` (`_chat_read`); a chat first seen counts as read
-        then, so that its first read too falls at its own second of the minute. Then each chat done for now, or
-        answered in the pane, that took an agent's new message since rule 5 last ran comes back to the stream, unread
-        and no longer parked: a reply to John's turn, a new bound question (§7.3), or a later message or a message
-        shown after a hold that was then the chat's newest agent message, which is the only row's message that
-        registration notes (C8.3). Each comes back on its own: one whose write fails is logged, and noted again for
+        """Each chat done for now, or answered in the pane, that took an agent's new message since rule 5 last ran
+        (`_new_agent_messages`, a page that was folded into it while it waited) comes back to the stream, unread and no longer parked. Each comes back on its own: one whose write fails is logged, and noted again for
         the next tick. A chat comes back only where it is then current (`currency.Currency._kept_out`; C1.8,
         "Nothing enters to leave at once"): one whose session is gone stays out, and so does one whose newest
         agent turn asks nothing, no longer parked, since the turn that parked it is finished; and one whose turn
@@ -286,19 +258,6 @@ class Withdrawal:
         (`notify.policy.level_of`: blocking or time-sensitive, as a declaration makes a chat), arrives again for
         the notifier (`notify.policy.arrive_again`), in the write's own transaction, so that the answer he waited
         for is notified as an arrival is, once (C7.8). A chat that does not notify takes no arrival."""
-        if snap.discussions is not None:
-            discussions, turns = snap.discussions
-            reads = {}
-            for item in open_items(self.ctx.db):
-                if not item["id"].startswith("chat:") or item["source"] != "discussion" or item["state"] != "open":
-                    continue
-                reads[item["id"]] = self._chat_read_at.get(item["id"], snap.now)
-                try:
-                    await self._chat_read(item, discussions, turns, snap, reads)
-                except Exception as error:
-                    log_event("withdraw.failed", item=item["id"], error=type(error).__name__.lower())
-            self._chat_read_at = reads
-            self._chat_said = {chat_id: said for chat_id, said in self._chat_said.items() if chat_id in reads}
         again = set()
         for chat_id in sorted(self._new_agent_messages):
             try:
@@ -309,8 +268,7 @@ class Withdrawal:
                     if code is None and not waits:
                         with txn(self.ctx.db):
                             stored = self._store(back, item, snap.now)
-                            if level_of(stored) is not None and answers_john(self.ctx.db, stored, discussions=(
-                                    None if snap.discussions is None else snap.discussions[0])):
+                            if level_of(stored) is not None and answers_john(self.ctx.db, stored):
                                 # The answer to his own message: an arrival for the notifier, as its first was
                                 arrive_again(self.ctx.db, chat_id, snap.now)
                     elif waits:
@@ -324,81 +282,6 @@ class Withdrawal:
                 log_event("withdraw.failed", item=chat_id, error=type(error).__name__.lower())
                 again.add(chat_id)
         self._new_agent_messages = again
-
-    async def _chat_read(self, item: dict, discussions: list[Discussion], turns: list[Turn], snap: Snapshot,
-                         reads: dict[str, float]) -> dict | None:
-        """The chat closed when a `question` read of its session finds a newest request that is neither one of its
-        discussions' requests nor one of their turns', else None. The read is of the newest discussion that is open,
-        bound to its identity, and is made once in each minute of the chat's own (`_read_due`, from its last read in
-        `reads`). It is not made for a chat whose newest discussion's request, or a sent turn's, is not on record, since
-        any request would read as new (`_unjudged`); a read that held, or that found no request, says nothing. Once the
-        read is back, the discussions and their turns are read again, in one read (`Sources.discussions`), and the chat
-        is judged by that read alone, its guard and its known requests made again from it, so that a turn of John's
-        that the bridge's worker sent while the read ran, `submitting` or `waiting` with its request not yet kept, or
-        saved since the snapshot, is never taken for a request the gateway did not send (the whole-branch review's F12);
-        a re-read that fails closes nothing. While the approved copy carries the marker `handover` (C8.9), the
-        request of every row of the chat's discussions, a later message's and a shown message's, whether Discord holds
-        its post yet or not, is one that the chat knows too: a later message can stand under a request that no
-        discussion and no turn owns (C8.3, "Withdrawal's rule 5"); without the marker no row counts. And the request
-        of every send of the gateway's own direct route to the session is one that the chat knows, whatever the
-        send's state, as a poll of its reply gave it (`own_requests`): John's own message under a message that the
-        director does not hold is typed so into a session that a discussion binds (C3.4), and so is the label of a
-        declared poll's option; while a send that may have typed has no request on record the chat is not judged,
-        since any request would read as one that the gateway did not send. The chat is read again from the store
-        too.
-
-        The same read is judged for rule 10 (C1.8, "By rule 5's read"; `currency.went_on`, `currency.human_request`):
-        a newest request that the chat does not know, under a newest human request that it does, is no request of
-        John's, and closes the chat `moved_on` in place of `Answered at the terminal`; and under a newest request that
-        the chat knows, a session at work again, or one that said more and stopped, closes it `moved_on` too, but
-        for a chat that a declaration stands on, and for one that shows a message of John's that ended held and
-        that nothing has answered (`currency.waits_on_held`): its session is then still at work on his own
-        message, which is not a session that went on. Nor does a chat leave as `moved_on`, by either reading,
-        that stands for a message of his which parked it and did not reach the session
-        (`currency.stands_undelivered`; CC-180): whatever its session does by itself, the chat says that his
-        message did not go until he or the session's answer ends it.
-        A request that he typed at the terminal himself still closes such a chat, `Answered at the terminal`: it
-        is his own word to the session. No chat leaves as `moved_on` while a write of John's to it
-        is in flight (`currency.in_flight`)."""
-        session_id = item["chat"]["session_id"]
-        mine, bound, theirs = _chat_of(session_id, discussions, turns)
-        if _unjudged(bound, theirs) or not _read_due(item["id"], reads[item["id"]], snap.now):
-            return None
-        reads[item["id"]] = snap.now
-        session = snap.sessions.get(session_id)
-        read = await self.sources.question(bound.identity, None if session is None else session.tool)
-        observed = _observed_request(read)
-        if observed is None:
-            return None
-        fresh = await self.sources.discussions()
-        if fresh is None:
-            return None
-        mine, bound, theirs = _chat_of(session_id, *fresh)
-        known = {discussion.request for discussion in mine} | {turn.request for turn in theirs}
-        if copycaps.of(self.ctx.db).handover:
-            known |= {row.request for discussion in mine for row in discussion.rows}
-        own = own_requests(self.ctx.db, session_id)
-        if _unjudged(bound, theirs) or own is None:
-            return None
-        current = get_item(self.ctx.db, item["id"])
-        if current is None or current["state"] != "open":
-            return None
-        if observed not in known | own:
-            human = human_request(read)
-            if human is None or human not in known | own:  # John typed it, or the read cannot say who did
-                return self._close(current, "resolved_elsewhere", "answered_in_pane", snap.now, None)
-        elif (self._declared_on(current) or waits_on_held(self.ctx.db, current)
-              or not went_on(read, current, self._chat_said)):
-            return None
-        if in_flight(self.ctx.db, current) or stands_undelivered(self.ctx.db, current):
-            return None
-        return self._close(current, "resolved_elsewhere", "moved_on", snap.now, None)
-
-    def _declared_on(self, chat: dict) -> bool:
-        """Whether a declaration stands on `chat`, whose own rule then judges whether its session went on
-        (`declared.Declared._declared_chat_evidence`; C8.12)."""
-        from agent_inbox.declared import standing  # the engine's other mixin's module, which imports this one
-        return standing(self.ctx.db, chat["id"]) is not None
 
     # Rule 6 (§8.3, §4.3 row 19).
 
@@ -540,24 +423,6 @@ def pane_winner(at: float) -> dict:
     return {"by": "pane", "device_id": None, "via": None, "choice": None, "at": ts(at)}
 
 
-def _chat_of(session_id: str, discussions: list[Discussion], turns: list[Turn]
-             ) -> tuple[list[Discussion], Discussion | None, list[Turn]]:
-    """What rule 5 reads of the chat of `session_id` in one read of the discussion store: the session's discussions;
-    the newest of them that is open, the one bound to its identity, or None; and their turns."""
-    mine = [discussion for discussion in discussions if discussion.identity.get("session") == session_id]
-    bound = max((discussion for discussion in mine if discussion.state in ACTIVE),
-                key=lambda discussion: (discussion.created, discussion.id), default=None)
-    ids = {discussion.id for discussion in mine}
-    return mine, bound, [turn for turn in turns if turn.discussion in ids]
-
-
-def _unjudged(bound: Discussion | None, theirs: list[Turn]) -> bool:
-    """Whether a chat cannot be judged by a read of its session (`_chat_of`): no open discussion, its request not on
-    record, or a turn past `received` whose request is not, since any request would then read as new."""
-    return (bound is None or bound.request is None
-            or any(turn.request is None and turn.state != "received" for turn in theirs))
-
-
 def _as_served(p: PassResult) -> PassResult:
     """`p` with its locations sanitized, as an item's `native.location` holds them, so that the two compare (the ruling
     carried to Task 26, (d)). Two places that sanitize alike count as one, which only ever keeps an item. Its `holds`
@@ -597,41 +462,12 @@ def send_in_flight(db: sqlite3.Connection, session_id: str) -> bool:
                       "LIMIT 1", (session_id,)).fetchone() is not None
 
 
-def own_requests(db: sqlite3.Connection, session_id: str) -> set[str] | None:
-    """The requests that the session `session_id` took the gateway's own direct-route sends as, for rule 5 (C1.8,
-    C8.3; S5 of phase 2E's whole-branch review): of every send to the session that may have typed, whatever its
-    state, `sending`, `sent`, `replied`, `uncertain`, `held` or `gone`, the request that a poll gave for it, which its
-    row keeps in its baseline (`executors.conductor._learned`). None where one of them has no request on record, or a
-    baseline that cannot be read: the newest request that a read of the session finds may then be the gateway's
-    own, and nothing can be judged by it. A send that typed nothing counts for nothing: one refused, and one whose
-    row keeps no baseline yet, which is kept just before agent-deck is called."""
-    known = set()
-    for row in db.execute("SELECT baseline FROM conductor_sends WHERE session_id = ? AND baseline IS NOT NULL "
-                          "AND state != 'refused'", (session_id,)):
-        try:
-            request = json.loads(row["baseline"]).get("request_id")
-        except (ValueError, AttributeError):
-            return None
-        if not (isinstance(request, str) and request):
-            return None
-        known.add(request)
-    return known
-
-
 def _page_kind(item: dict) -> str:
     """What the scanner paged for a `page:` item, `question`, `stall`, `steward`, `held` (a key it withheld, whose
     page stands while its hold does; C8.10) or `error`, as `shape_page` keeps it in `native.kind`, whatever the item
     was shaped as (the coordinator's ruling on Task 26). A page without it is a KeyError, which each step that reads
     the page logs as it passes over that page alone (`asked_sessions`, and each rule's guard)."""
     return item["native"]["kind"]
-
-
-def _read_due(chat_id: str, last: float, now: float) -> bool:
-    """Whether a chat's `question` read is due at `now`, its last at `last`: once in each minute of the chat's own, a
-    minute that starts at the second a CRC-32 of its id gives it, so that the reads of many chats spread over the minute
-    rather than fall due in one tick, each a subprocess (the coordinator's ruling on Task 26)."""
-    slot = zlib.crc32(chat_id.encode("utf-8")) % int(CHAT_READ_S)
-    return (now - slot) // CHAT_READ_S > (last - slot) // CHAT_READ_S
 
 
 def _observed_request(result: dict) -> str | None:

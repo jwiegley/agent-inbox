@@ -2,7 +2,6 @@
 """A message that parks its chat (C3.4, CC-180; John's J198 and J199 of 2026-12-08): `park` on John's message
 closes the chat as Done for now does, in the transaction that accepts the message, so that a message which only sets
 a session going lists no chat while the session works, and the session's reply brings the chat back once."""
-import dataclasses
 import json
 
 import pytest
@@ -14,11 +13,8 @@ from agent_inbox.executors.conductor import match_replies
 from agent_inbox.lifecycle import close, reopen
 from agent_inbox.notify.policy import level_of
 from agent_inbox.store import events_after, get_item, get_messages, put_item, txn
-from agent_inbox.engine import Engine
 from agent_inbox.readers.catalog import Catalog
 from agent_inbox.server import startup
-from tests import test_discussion_chat as bound
-from tests.fakes import FakeSources
 from tests.helpers import client_for, enrol, fake_runner, run, signed
 from tests.helpers import scripted_polls  # noqa: F401  (autouse: this file scripts what a poll answers)
 from tests.test_conductor_route import NOT_FOUND, answering, completed, failed
@@ -214,36 +210,6 @@ def test_a_command_is_parked_as_any_message_and_typed_as_it_is(tmp_path):
     assert status == 202 and lifecycle(ctx) == ("done_for_now", None, "done_for_now", True)
     ((_, stdin),) = agent_deck_sends(ctx)
     assert stdin == RESUME
-
-
-def test_a_parked_message_of_a_discussions_chat_keeps_it_out_until_its_turns_reply(tmp_path):
-    # A turn of the discussion's, as the store may keep one from before CC-271, whose reply the engine's ticks read.
-    ctx, d = bound.setup(tmp_path)
-    fake = FakeSources(now=float(NOW), stewards={}, sessions={bound.SID: bound.remote_session()},
-                       discussions=([bound.discussion()], []))
-    engine = Engine(ctx, fake)
-    run(engine.tick())  # the chat's opening question: the chat is a row
-    assert get_item(ctx.db, bound.CHAT)["stream"] is not None
-    async def go():
-        async with client_for(build_app(ctx)) as c:
-            assert (await bound.message(c, d, hold_ms=1000, park=True)).status == 202
-            parked = get_item(ctx.db, bound.CHAT)
-            bound.as_a_turn(ctx, d)
-            await ctx.holds.tick(NOW + 4)
-            return parked
-    parked = run(go())
-    assert (parked["state"], parked["stream"], parked["chat"]["parked"]) == ("done_for_now", None, True)
-    assert bound.sends(ctx) == []
-    fake.now, fake.discussion_rows = float(NOW + 6), ([bound.discussion()], [bound.turn(d, "waiting",
-                                                                                    sent_at=NOW + 5.0)])
-    run(engine.tick())  # his turn sent and no agent message yet: out still
-    chat = get_item(ctx.db, bound.CHAT)
-    assert (chat["state"], chat["stream"], chat["chat"]["parked"]) == ("done_for_now", None, True)
-    fake.discussion_rows = ([bound.discussion()], [bound.turn(d, "done", sent_at=NOW + 5.0,
-                                                              result="Done. Shall I go on?")])
-    run(engine.tick())
-    chat = get_item(ctx.db, bound.CHAT)
-    assert (chat["state"], chat["stream"], chat["chat"]["parked"]) == ("open", "rest", False)
 
 
 # A body without the key, and one that says no (C0.2, CC-3).
@@ -492,94 +458,6 @@ def test_an_undelivered_parked_message_leaves_a_chat_that_is_a_row_already_or_he
 
 
 # A chat that a discussion binds: a send that was refused, and the director's row of a turn as the engine reads it.
-
-def bound_engine(tmp_path, *, remote=True):
-    """A context whose bound chat stands in the stream on its opening question, with its engine and its sources, its
-    session on andoria-08 when `remote`, else on hera."""
-    ctx, d = bound.setup(tmp_path)
-    session, host = (bound.remote_session(), "andoria-08") if remote else (ctx.catalog.session(bound.SID), "local")
-    fake = FakeSources(now=float(NOW), stewards={}, sessions={bound.SID: session},
-                       discussions=([bound.discussion(host)], []))
-    engine = Engine(ctx, fake)
-    run(engine.tick())
-    assert get_item(ctx.db, bound.CHAT)["stream"] is not None
-    return ctx, d, engine, fake
-
-
-def bound_parked(ctx, d, *, turned=True):
-    """John's parked message accepted for the bound chat, made a turn of its discussion's when `turned`
-    (`bound.as_a_turn`), and its hold applied: the chat as that leaves it."""
-    async def go():
-        async with client_for(build_app(ctx)) as c:
-            assert (await bound.message(c, d, hold_ms=1000, park=True)).status == 202
-            if turned:
-                bound.as_a_turn(ctx, d)
-            await ctx.holds.tick(NOW + 4)
-    run(go())
-    chat = get_item(ctx.db, bound.CHAT)
-    return chat["state"], chat["stream"], chat["chat"]["parked"]
-
-
-def test_a_parked_message_refused_at_its_send_brings_a_bound_chat_back(tmp_path):
-    ctx, d, _, _ = bound_engine(tmp_path, remote=False)
-    bound.refuse_at_the_call(ctx)
-    assert bound_parked(ctx, d, turned=False) == ("open", "rest", False)
-    assert johns(ctx, bound.CHAT)["state"] == "refused"
-
-
-@pytest.mark.parametrize("row,state,back", [
-    ({"state": "held", "hold": "not-sent"}, "held_unsent", True),
-    ({"state": "held", "hold": "uncertain"}, "held_uncertain", True),
-    ({"state": "held", "hold": None}, "held_uncertain", True),            # a hold that says nothing reads uncertain
-    ({"state": "held", "hold": "no-reply", "sent_at": NOW + 5.0}, "held_no_reply", False),  # sent: silence is no failure
-    ({"state": "waiting", "sent_at": NOW + 5.0}, "sent", False),
-    ({"state": "received"}, "saved", False),
-])
-def test_a_parked_turn_that_the_director_holds_unsent_brings_the_chat_back_once(tmp_path, row, state, back):
-    ctx, d, engine, fake = bound_engine(tmp_path)
-    assert bound_parked(ctx, d) == ("done_for_now", None, True)
-    fake.now, fake.discussion_rows = float(NOW + 6), ([bound.discussion()], [bound.turn(d, **row)])
-    run(engine.tick())
-    chat = get_item(ctx.db, bound.CHAT)
-    assert johns(ctx, bound.CHAT)["state"] == state
-    assert (chat["stream"] is not None, chat["state"]) == (back, "open" if back else "done_for_now")
-    assert chat["chat"]["parked"] is (not back)  # a turn's row unparks nothing by itself, as before
-    if back:
-        fake.now = float(NOW + 66)
-        run(engine.tick())  # it stays for the hold's line: no rule of the tick takes it out again
-        assert get_item(ctx.db, bound.CHAT)["stream"] is not None
-        with txn(ctx.db):  # he puts it down himself: the same row of the turn brings it back no second time
-            put_item(ctx.db, close(get_item(ctx.db, bound.CHAT), "done_for_now", "done_for_now", NOW + 70,
-                                   ctx.cfg.tz), float(NOW + 70), ctx.tag_key)
-        again = bound.turn(d, **{**row, "created": NOW + 2.0})  # the row read anew: the message is written again
-        fake.now, fake.discussion_rows = float(NOW + 126), ([bound.discussion()], [again])
-        seq = johns_seq(ctx, bound.CHAT)
-        run(engine.tick())
-        assert johns_seq(ctx, bound.CHAT) > seq and johns(ctx, bound.CHAT)["state"] == state
-        assert get_item(ctx.db, bound.CHAT)["stream"] is None
-
-
-@pytest.mark.parametrize("row,line", [
-    ({"state": "received"}, "your message was not sent"),
-    ({"state": "waiting", "sent_at": NOW + 5.0}, "sent; no reply"),
-])
-def test_a_parked_turn_that_the_director_still_has_for_a_stopped_session_brings_no_chat_back(tmp_path, row, line):
-    # The discussion route's `session_stopped` is no end of the turn: the director has it still, and sends it when
-    # the session is back. A chat with such a turn leaves by its turn (C1.8's rule 10), parked or not, so nothing
-    # is brought in to leave at once: no event of the chat puts it into the stream.
-    ctx, d, engine, fake = bound_engine(tmp_path)
-    assert bound_parked(ctx, d) == ("done_for_now", None, True)
-    before = newest_seq(ctx)
-    gone = dataclasses.replace(bound.remote_session(), status="stopped")
-    fake.now, fake.sessions = float(NOW + 6), {bound.SID: gone}
-    fake.discussion_rows = ([bound.discussion()], [bound.turn(d, **row)])
-    run(engine.tick())
-    delivery = johns(ctx, bound.CHAT)
-    assert delivery["state"] == "session_stopped" and delivery["line"].endswith(line)
-    assert get_item(ctx.db, bound.CHAT)["stream"] is None
-    assert all(e["data"]["stream"] is None for e in events_after(ctx.db, before, 500)
-               if e["type"] == "item" and e["data"]["id"] == bound.CHAT)
-
 
 # A Positron session's chat (C1.6): parked and brought back as any, and nothing of its words in an event or a log.
 

@@ -20,7 +20,6 @@ import logging
 import pytest
 
 from agent_inbox.clock import ts
-from agent_inbox.currency import waits_on_held
 from agent_inbox.engine import Engine
 from agent_inbox.executors import conductor
 from agent_inbox.executors.conductor import match_replies, send
@@ -154,7 +153,7 @@ def test_a_send_whose_session_is_gone_from_its_hosts_listings_is_let_go_once(tmp
     assert json.loads(answers_row(ctx, d)["receipt"])["state"] == "session_stopped"
     chat = get_item(ctx.db, STEWARD_CHAT)
     assert chat["chat"]["turn"] == "john"  # no send to the chat waits any more
-    assert not send_in_flight(ctx.db, SID) and not waits_on_held(ctx.db, chat)
+    assert not send_in_flight(ctx.db, SID)
     assert logged(caplog, "conductor.let_go") == [{"send": send_id, "code": "session_gone", "was": "sent"}]
     told = [event["data"] for event in events_after(ctx.db, 0, 500) if event["type"] == "message"][-1]
     assert (told["text"], told["delivery"]["line"]) == ("Status, please.", GONE_LINE)  # no Positron chat's: told whole
@@ -274,7 +273,6 @@ def test_a_send_held_for_want_of_a_reply_is_let_go_too_and_its_line_turns(tmp_pa
     listing = hera_listing(ctx)
     assert read(ctx, listing, 3660) == 0 and states(ctx) == ["held"]
     assert messages(ctx)[0]["delivery"]["state"] == "held_no_reply"
-    assert waits_on_held(ctx.db, get_item(ctx.db, STEWARD_CHAT))
     count = len(polls(ctx))
     assert read(ctx, listing, 3670, there=False) == 0 and read(ctx, listing, 3730, there=False) == 0
     assert states(ctx) == ["held"]
@@ -285,7 +283,6 @@ def test_a_send_held_for_want_of_a_reply_is_let_go_too_and_its_line_turns(tmp_pa
     assert (john["delivery"]["state"], john["delivery"]["line"], john["delivery"]["sent_at"]) == (
         "session_stopped", "Session stopped 15:21; sent; no reply", ts(NOW))
     assert json.loads(answers_row(ctx, d)["receipt"])["state"] == "session_stopped"
-    assert not waits_on_held(ctx.db, get_item(ctx.db, STEWARD_CHAT))
     assert logged(caplog, "conductor.let_go") == [{"send": send_id, "code": "session_gone", "was": "held"}]
     ctx.run = answering(ctx.calls, transcript=completed("Back."))
     assert len(polls(ctx)) == count + 1  # read once more in that round, though its five minutes were not up

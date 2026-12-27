@@ -5,8 +5,8 @@ CC-74): the chat calls, each write held like every write John makes in the app.
 `POST /v1/chats` (C3.4, §7.8) takes `{"session"}`: any session the catalog
 lists, hera's or a remote's, opens its chat, `chat:<session>`, the one the store holds, else one made now
 (`executors.conductor.session_chat`): a conductor's or a steward's as its conductor (`new_chat`: its conductor's name
-and, for a steward, its topic), any other session's with source `conductor`, its route `discussion` where the director
-has bound an active discussion for the session, else `conductor`, the direct route, with no binding (C1.2). A chat made
+and, for a steward, its topic), any other session's with source `conductor`, its route `conductor`,
+the direct route (C1.2). A chat made
 by this call holds no message and is out of the stream (`state` `done_for_now`, `stream` null, `reason` null,
 `chat.turn` `john`; `executors.conductor.empty`) until John sends in it or the agent writes; an existing chat is
 returned as it stands. It types nothing, so it is not held. A session id out of C0.5's form is `malformed`, and a
@@ -53,8 +53,7 @@ had, and out of the stream still where it was no row; the row of `answers` keeps
 (`park_from`). A hold that is dropped is no Undo: its message is `refused`, not sent, and brings the chat back as
 any undelivered one does.
 
-Which route carries it (C1.2, C3.4; CC-271). Every message goes by the direct route, in a chat that a discussion binds
-too: it is stored with no binding, and nothing is submitted to the director for it. A body may name `shown_message_id`,
+Which route carries it (C1.2, C3.4; CC-271). Every message goes by the direct route. A body may name `shown_message_id`,
 what the chat showed at the tap, which the director's queue asked for: it is not read.
 
 The message's applier (`HOLD_APPLIERS["message"]`) moves the message to `sending` before anything is awaited, a chat
@@ -66,8 +65,8 @@ effect: `cancelled` on an undo, the app putting the text back in the composer, e
 sent: gateway restarted` after a restart (C2.2, C3.1).
 
 `POST /v1/chats/{chat_id}/messages/{message_id}/resend` (C3.4, CC-20, §7.7) is Send again, for a message that a turn
-held before its send keeps, with Send again offered. It goes by the direct route, as a message does, a discussion's turn
-held before its send among them (CC-271). Its checks,
+held before its send keeps, with Send again offered. It goes by the direct route, as a message does, an old
+discussion's turn held before its send among them (CC-271). Its checks,
 in this order, the first failure its refusal:
 the body's shape (`resend_id` a lowercase UUID v4, `malformed`; `hold_ms`, `invalid_hold`); the switches; idempotency,
 by the device and `resend_id` over the chat id and the original message's id, a replay answering its 202 again; the
@@ -368,8 +367,7 @@ def _accept(ctx: Context, request: web.Request, device_id: str, chat: dict, give
             now: float) -> dict:
     """The message accepted, in one transaction (§12.9): its hold, op `message`, on the chat,
     due `hold_ms` from now; John's message of `text`, as it will be typed, stored under its turn's source key,
-    `in_hold` with the hold, with no `binding`, in a chat that a discussion binds too, since it is no turn of that
-    discussion (C2.2); its row of `answers`, bound to its tuple, with its delivery's state; the chat parked, for a
+    `in_hold` with the hold, with no `binding` (C2.2); its row of `answers`, bound to its tuple, with its delivery's state; the chat parked, for a
     message that says `park` (`_park`; CC-180); and the `message` record, with the request's signature, the hold's id
     and whether it parked. C3.1's 202 body."""
     sig, db, message_id = request_sig(request), ctx.db, given["message_id"]
@@ -546,7 +544,7 @@ def _resend(ctx: Context, request: web.Request, device_id: str, chat_id: str, me
     (`executors.conductor.sent_again`); then the route's own checks, as a first send has them: the session,
     `resend_needs_pane` while the catalog does not list it, `chat_under_question` while the chat is marked as under a
     question of its session (CC-170), and the host, `host_unreachable` (`_check_host`); the steward's grammar on the
-    text of a discussion's turn, which its first acceptance did not check; and last the device's rate. Nothing is
+    text of an old discussion's turn, which its first acceptance did not check; and last the device's rate. Nothing is
     awaited, so that the checks that read the store and the write see one state of it."""
     resend_id = named_write(body.get("resend_id"))
     if resend_id is None:
@@ -576,7 +574,7 @@ def _resend(ctx: Context, request: web.Request, device_id: str, chat_id: str, me
     if chat["marks"]["needs_pane"] == CHAT_UNDER_QUESTION:
         raise GatewayError("chat_under_question")  # as a first send's: nothing goes into a dialog's box (CC-170)
     _check_host(ctx, chat)
-    if isinstance(original[1].get("binding"), str):  # a turn of a discussion's, with none of the direct route's checks
+    if isinstance(original[1].get("binding"), str):  # an old discussion's turn, with none of the direct route's checks
         steward = steward_of(ctx, chat["chat"]["session_id"], chat)
         if steward is not None:
             check_steward_text(original[1]["text"], None, steward=steward[0], topic=steward[1], tz=ctx.cfg.tz)

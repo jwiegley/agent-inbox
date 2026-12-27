@@ -32,16 +32,8 @@ fleet asks now (`questions`), as the scanner offers what it reads on a pane, and
 under the router rows' `question_id`s, with the stall of dev-stalled after them (`stalls`) and then the key withheld
 from each session that `dev-fleet set <title> hold=<reason>` holds one for (`holds`; C8.10), and that names every
 session of hera's that is not archived, asking or not, a listed one too, as the scanner's pass names every session it
-monitors; `tick` stands in for the discussion worker (`dev-tick`), the copy's `direct_threads.tick()` once; `run` is the
-fleet's loop of the two, every 60 s and every 5 s (C8.7), which the production gateway has none of (§7.4 step 3);
-`bind_discussion` binds a session a discussion through the copy's own `direct_threads.save` (`dev-bind`), active, as the
-opening of its thread would leave it, and opened a minute before, so that the director's line takes a reply from the
-inbox at once, or, with `channel`, one with a main-channel surface, whose opening the copy's own `publish` posts to the
-launcher's stand-in for Discord (`dev-fleet bind --channel`); `later` has a fixture session say a further completed
-response with no prompt before it and posts it under that discussion as a later message (`dev-fleet later`; the
-launcher's `dev-later`), or with `unposted` only says it, so that the chat gains it as the message shown after the next
-hold; `own_discussion` names the discussion whose own message a response is, its opening, a turn's reply or a later or
-shown message, by which the fleet's pass pages a question that is one (`questions`' `discussion_id`; C4.6, C8.3);
+monitors; `run` is the fleet's loop of it, every 60 s (C8.7), which the production gateway has none of; `later` has a
+fixture session say a further completed response with no prompt before it (`dev-fleet later`);
 `rearm_menu` opens a fresh menu on dev-menu or a fresh dialog on dev-permission once it has answered its own (`dev-fleet
 menu`), the menu, in place of its own, as a two-question form (`FORMS`), a call of two questions whose pane walks a tab
 for each and then the review, or as a menu of seven options, a call of one question that names the seven; `declare`
@@ -126,11 +118,9 @@ from agent_inbox.devfleet import choicepanes, codexpanes, fake_cli, fixture_stew
 from agent_inbox.ids import ITEM_ID
 from agent_inbox.launch import call_launcher, data_dir, development_env
 from agent_inbox.readers.declarations import spool_dir
-from agent_inbox.readers.discussions import read_discussions
-from agent_inbox.readers.routerstore import RouterUnavailable
 from agent_inbox.readers.run import run_json
 from agent_inbox.routercopy import CopyInfo, current, verify
-from agent_inbox.sources import DISCUSSION_STORE, STATE_FILE, stewards_dir
+from agent_inbox.sources import STATE_FILE, stewards_dir
 from agent_inbox.store import open_store
 from agent_inbox.vocab import NOT_DELIVERED
 
@@ -157,18 +147,13 @@ LAUNCHER_TIMEOUT_S = 30
 DRAWN_WITHIN_S = 10.0  # each pane's program draws its screen within this of `up` starting it
 DRAWN_POLL_S = 0.1
 SCAN_S = 60.0  # the fleet's loop: a scan every minute, as the scanner's pass (C8.7)
-TICK_S = 5.0  # and a tick every 5 s, as the discussion worker's
-FAILED_PASSES_MOST = 5  # the loop's passes, scans and ticks alike, that may fail in a row: the last of them ends it
+FAILED_PASSES_MOST = 5  # the loop's scans that may fail in a row: the last of them ends it
 # What tmux says when no server runs on the fleet's socket: none listens on it, or the socket is not there.
 _NO_SERVER = ("no server running on", "(No such file or directory)")
 # `tools/inbox-declare`, by its path in the checkout (C8.12): `declare` loads it, and no production module does.
 INBOX_DECLARE = Path(__file__).resolve().parents[3] / "tools" / "inbox-declare"
 DECLARED_LEAD = "Declared by the development fleet.\n\n"  # what the response that asks says before the ask
 DECLARED_AFTER_S = 1.0  # that response is said this long after its record's `at`
-# The states of a turn that the session has replied to, as the gateway reads them (C8.3: a turn in `notice` is read
-# as one in `done`), whose `result` `own_discussion` takes for a message of its discussion: in any other state it
-# is none, or the reason of a hold.
-REPLIED = ("ready", "done", "notice")
 
 
 class FleetError(Exception):
@@ -551,10 +536,7 @@ def questions(cfg: Config) -> list[dict]:
     """What the fleet asks now, as the scanner would read it on the panes, each a question for `dev-scan` (`{"where",
     "session", "text", "question", "kind"}`, `session` the row as the fleet lists it and `text` the pane as it stands):
     dev-prose while its response, its live one or else its
-    first, ends with a question, asking that response's last line. A prose session's question whose whole response is
-    a discussion's own message (`own_discussion`) carries that discussion as `discussion_id`, as the scanner's page of
-    such a message carries one, so that it is its chat's own message and folds no second one (C4.6, C8.3); any other
-    question has no such key. The steward's question is its files', dev-menu's and dev-permission's their own calls',
+    first, ends with a question, asking that response's last line. The steward's question is its files', dev-menu's and dev-permission's their own calls',
     and none of them is here. The list ends with what the
     scanner would page that asks nothing, the stall of dev-stalled (`stalls`) and then the keys it withheld
     (`holds`)."""
@@ -564,45 +546,9 @@ def questions(cfg: Config) -> list[dict]:
         response = talkback.read_live(cfg.state_dir, fixture.id).get("response", fixture.response)
         if fixture.pane != "prose" or not response.endswith("?"):
             continue
-        discussion = own_discussion(cfg, _where(fixture), response)
         asked.append({"where": _where(fixture), "session": _listed(cfg, fixture.title),
-                      "text": capture(cfg, fixture.title), "question": response.split("\n")[-1], "kind": "question",
-                      **({} if discussion is None else {"discussion_id": discussion})})
+                      "text": capture(cfg, fixture.title), "question": response.split("\n")[-1], "kind": "question"})
     return asked + stalls(cfg) + holds(cfg)
-
-
-def own_discussion(cfg: Config, where: str, response: str) -> str | None:
-    """The discussion whose own message `response` is, for a session at `where`: the id of the newest discussion at
-    that location in the fleet's own discussion store, read and never written (`readers.discussions`), of which the
-    response is the opening, its `context`; a turn's reply, the `result` of a turn of it that is `ready`, `done` or
-    `notice` (REPLIED); or a later message or a message shown after a hold, the `context` of one of its rows (C8.3).
-    Each is compared with the response with white space folded on both sides (`_folded`): the director compares a
-    later message's words so, and the worker's stored result and the fleet's live response may differ in the white
-    space at their ends, which is no other message. None where it is none of them, and for a store that is not there
-    or cannot be read, as before the fleet is up and as a store of other tables."""
-    _development(cfg)
-    try:
-        discussions, turns = read_discussions(data_dir(cfg) / DISCUSSION_STORE)
-    except RouterUnavailable:
-        return None
-    said = _folded(response)
-    replies: dict[str, list[str]] = {}
-    for turn in turns:
-        if turn.state in REPLIED and isinstance(turn.result, str):
-            replies.setdefault(turn.discussion, []).append(turn.result)
-    for discussion in reversed(discussions):  # the reader's are oldest first
-        if discussion.location != where:
-            continue
-        own = (discussion.context, *replies.get(discussion.id, ()), *(row.context for row in discussion.rows))
-        if any(isinstance(message, str) and _folded(message) == said for message in own):
-            return discussion.id
-    return None
-
-
-def _folded(text: str) -> str:
-    """`text` with each run of white space one space and none at its ends, as the director folds a message's words
-    where it compares them."""
-    return " ".join(text.split())
 
 
 def stalls(cfg: Config) -> list[dict]:
@@ -685,156 +631,56 @@ def _scan(cfg: Config) -> list[tuple[dict, str | None]]:
     return list(zip(asked, question_ids))
 
 
-def tick(cfg: Config) -> None:
-    """One pass of the discussion worker's stand-in: the copy's own `direct_threads.tick()` (the launcher's
-    `dev-tick`)."""
-    _launch(cfg, _approved(cfg), "dev-tick", None)
-
-
 def _on_stderr(line: str) -> None:
     """A line of the loop's, for the terminal that runs it or the file its stderr was given, written at once."""
     print(line, file=sys.stderr, flush=True)
 
 
-def run(cfg: Config, *, scan_s: float = SCAN_S, tick_s: float = TICK_S, passes: int | None = None,
+def run(cfg: Config, *, scan_s: float = SCAN_S, passes: int | None = None,
         clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
         said: Callable[[str], None] = _on_stderr) -> None:
-    """The fleet's loop, in the foreground: a `scan` at once and then every `scan_s`, and a `tick` every `tick_s`,
-    each counted from when the last began, a scan first when both are due. It ends after its `passes`th scan that
-    was made when `passes` is given, else only when interrupted, as by Ctrl-C, or by its failed passes.
+    """The fleet's loop, in the foreground: a `scan` at once and then every `scan_s`, counted from when the last began.
+    It ends after its `passes`th scan that was made when `passes` is given, else only when interrupted, as by Ctrl-C,
+    or by its failed passes.
 
-    A pass is a scan or a tick. One that fails, by its FleetError, is told to `said` in one line, `dev-fleet run: a
-    pass failed and the loop goes on: <error>`, and the loop goes on by its schedule: a scan that failed is none of
-    `passes`, and the tick of its turn is still made. The failures are counted while they follow one another, a
-    pass that is made beginning the count again, and the FAILED_PASSES_MOST'th in a row is not told: it ends the
-    loop, raised as it stands. A configuration that is not development's is refused before any pass.
+    A pass that fails, by its FleetError, is told to `said` in one line, `dev-fleet run: a pass failed and the loop
+    goes on: <error>`, and the loop goes on by its schedule: it is none of `passes`. The failures are counted while they
+    follow one another, a pass that is made beginning the count again, and the FAILED_PASSES_MOST'th in a row is not
+    told: it ends the loop, raised as it stands. A configuration that is not development's is refused before any pass.
 
     `clock` and `sleep` are the monotonic clock it reads and the wait it makes between passes, a test's own where it
     checks the schedule; `said` writes a line on stderr at once unless a caller takes the lines itself."""
     _development(cfg)
-    due_scan = due_tick = clock()
     scans = failed = 0
-
-    def made(one: Callable[[Config], object]) -> bool:
-        """Whether the pass `one` was made; where it failed, told and counted, or raised as the last in a row."""
-        nonlocal failed
+    while True:
+        due = clock() + scan_s
         try:
-            one(cfg)
+            scan(cfg)
         except FleetError as error:
             failed += 1
             if failed >= FAILED_PASSES_MOST:
                 raise
             said(f"dev-fleet run: a pass failed and the loop goes on: {error}")
-            return False
-        failed = 0
-        return True
-
-    while True:
-        now = clock()
-        if now >= due_scan:
-            due_scan = now + scan_s
-            if made(scan):
-                scans += 1
-                if passes is not None and scans >= passes:
-                    return
-        now = clock()
-        if now >= due_tick:
-            due_tick = now + tick_s
-            made(tick)
-        sleep(max(0.0, min(due_scan, due_tick) - clock()))
+        else:
+            scans, failed = scans + 1, 0
+            if passes is not None and scans >= passes:
+                return
+        sleep(max(0.0, due - clock()))
 
 
-def bind_discussion(cfg: Config, title: str, *, channel: bool = False) -> str:
-    """An active discussion bound to the fixture session `title`, made by the copy's own `direct_threads.save` (the
-    launcher's `dev-bind`): its identity the copy's own, from the launcher's `identity` (C8.3), its context the
-    session's last response, and its request the human request of its transcript, named as the transcript reader names
-    a request, `<conversation>:<record>`. `dev-bind` leaves its opening 60 s before now (the launcher's BOUND_AGO_S):
-    the director's line holds a reply from the inbox as not sent while the opening it follows has stood under 20 s,
-    and a chat bound here is written to at once. The discussion's id.
-
-    With `channel` the discussion has a main-channel surface (C4.6; `dev-fleet bind --channel`): `dev-bind` is given
-    `surface` `channel` and, as `human`, the request that it is given as `request`, and the copy's own `publish`
-    posts the opening to the launcher's stand-in for Discord, so that the discussion takes replies, a hold in it is
-    followed by the session's current message, and a later message is posted under it (`later`). Its opening stands
-    as `save` made it, now. A session that was bound before without it keeps that discussion, a thread's, and the
-    launcher refuses it a main-channel surface until the fleet is reset."""
-    copy = _approved(cfg)
-    fixture = _fixture(title)
-    if title not in _running(cfg):
-        raise FleetError("the fixture fleet is not up: run dev-fleet up first")
-    where = _where(fixture)
-    identity = _identity(cfg, copy, fixture)
-    request = f"{_uuid(fixture, 'thread')}:{_uuid(fixture, 'request')}"
-    got = _launch(cfg, copy, "dev-bind", {"where": where, "identity": identity, "context": fixture.response,
-                                         "request": request,
-                                         **({"surface": "channel", "human": request} if channel else {})})
-    discussion = got.get("discussion_id")
-    if not isinstance(discussion, str) or not discussion:
-        raise FleetError("the approved copy's dev-bind named no discussion")
-    return discussion
-
-
-def _identity(cfg: Config, copy: CopyInfo, fixture: Fixture) -> dict:
-    """The copy's own identity of the fixture's session, from the launcher's `identity` (C8.3); a FleetError where
-    it names another session, or none."""
-    identity = _launch(cfg, copy, "identity", {"where": _where(fixture), "session": {"id": fixture.id}})
-    if identity.get("session") != fixture.id:
-        raise FleetError(f"the approved copy gave no identity of {fixture.title}")
-    return identity
-
-
-def later(cfg: Config, title: str, text: str, *, unposted: bool = False) -> dict:
+def later(cfg: Config, title: str, text: str) -> None:
     """The fixture session `title` says `text` as a further completed response, with no prompt of John's before it
     (`dev-fleet later`; C4.6): the response is made the session's live response and appended to its transcript as
     the assistant's turn that ends, as `declare` makes the response that asks (`_say`), and fleet.json's `outputs` is
-    not written.
-
-    Then the session is read as the scanner's registration reads one, by the copy's own `question` read (the
-    launcher's `transcript`, its request `{"op": "question"}`, under the launcher's `identity` of the session), and
-    the launcher's `dev-later` is run with `text` as `context`, the read's `observed_request_id` as `request` and
-    its `human_request_id` as `human`: the copy's own `save` and `publish`, which post the message through the
-    stand-in for Discord under the session's main-channel discussion (`bind_discussion` with `channel`).
-    `dev-later`'s object, `{"discussion_id", "digest"}`.
-
-    With `unposted` the session says the text and nothing more is done: no read is made, `dev-later` is not run and
-    no row is made, and `{"discussion_id": None, "digest": None}` is returned. The chat then gains the response only
-    as the message shown after the next hold of a turn in a main-channel discussion of the session (C8.4).
-
-    A FleetError, with nothing written and before the session says anything, for a production configuration, a
-    posted message while no copy is approved, a title that is no pane fixture's, a text of no words and a fleet that
-    is not up. Once the session has said the text, a read that is not `completed` or that lacks either request, an
-    object of `dev-later`'s that is not of its form, and a launcher's subcommand that fails, as `dev-later` ends,
-    exit 1, where the session has no main-channel discussion under that request, are each a FleetError that says the
-    session said it and nothing was posted, with the launcher's own last line where it gave one, and none of the
-    text."""
+    not written. A FleetError, with nothing written, for a production configuration, a title that is no pane
+    fixture's, a text of no words and a fleet that is not up."""
     _development(cfg)
-    copy = None if unposted else _approved(cfg)
     fixture = _fixture(title)
     if not text.strip():
         raise FleetError("dev-fleet later takes the text that the session says, after its title")
     if title not in _running(cfg):
         raise FleetError("the fixture fleet is not up: run dev-fleet up first")
     _say(cfg, fixture, _listed(cfg, title), text, time.time())
-    if copy is None:
-        return {"discussion_id": None, "digest": None}
-    try:
-        identity = _identity(cfg, copy, fixture)
-        read = _launch(cfg, copy, "transcript", {"identity": identity, "request": {"op": "question"}})
-        if read.get("outcome") != "completed":
-            raise FleetError("the approved copy read no completed response of the session")
-        state = read.get("state") if isinstance(read.get("state"), dict) else {}
-        request, human = state.get("observed_request_id"), state.get("human_request_id")
-        if not all(isinstance(name, str) and name for name in (request, human)):
-            raise FleetError("the approved copy's read of the session names no request for the response, or none of "
-                             "John's above it")
-        got = _launch(cfg, copy, "dev-later", {"where": _where(fixture), "identity": identity, "context": text,
-                                              "request": request, "human": human})
-        discussion, digest = got.get("discussion_id"), got.get("digest")
-        if not (isinstance(discussion, str) and discussion and (digest is None or isinstance(digest, str))):
-            raise FleetError("the approved copy's dev-later named no discussion")
-    except FleetError as error:
-        raise FleetError(f"{title} said it, and nothing was posted: {error}") from None
-    return {"discussion_id": discussion, "digest": digest}
 
 
 def _say(cfg: Config, fixture: Fixture, row: dict, text: str, at: float) -> None:

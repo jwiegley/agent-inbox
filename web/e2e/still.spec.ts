@@ -486,7 +486,7 @@ test("aRowOfWhatWasLeavesWhenTheMouseMovesAboveItAndARowTakenUnderOrBesideTheMou
     await page.waitForTimeout(500);
     endPoint = await watchPoint(page, beside.x, beside.y);
     endRows = await watchRows(page);
-    later("dev-prose", "Never mind.", { unposted: true });
+    later("dev-prose", "Never mind.");
     scan();
     await expect(rowOf(page, mine), "the row hera took, the mouse beside the list").toHaveCount(0, { timeout: ROW_WAIT_MS + 30_000 });
     await page.waitForTimeout(2_000);
@@ -672,7 +672,7 @@ test("aRowHeraTakesOverHisTapLeavesWhenHeScrollsTheList", async ({ fresh }, info
 test("aQuestionThatChangesLeavesItsRowAsItWasAndItsNewFormAtTheEnd", async ({ fresh }) => {
   test.setTimeout(240_000);
   // No question of dev-positron's stands: its row loses its text as the page is hidden, which brings the change (the case below is of that).
-  later("dev-positron", "Never mind.", { unposted: true });
+  later("dev-positron", "Never mind.");
   scan();
   const { page } = await pairIn(fresh, uniqueName("still"));
   await openStream(page);
@@ -909,7 +909,7 @@ test("aRowOfWhatWasAtTheListsEndLeavesByItselfAndNothingUnderAPointerMoves", asy
   await waitedOut(page, LIST_SETTLE_MS);
   const endPoint = await watchPoint(page, x, y), endRows = await watchRows(page);
   // The session moves on, and hera takes its poll.
-  later("dev-prose", "Never mind.", { unposted: true });
+  later("dev-prose", "Never mind.");
   scan();
   await expect(poll, "the poll's own row").toHaveCount(0, { timeout: ROW_WAIT_MS + 30_000 });
   await page.waitForTimeout(AFTER_MS);
@@ -1001,7 +1001,7 @@ test("aTailTakenAtTheFootDoesNotMoveTheRestingControl", async ({ fresh }, info) 
   await page.mouse.move(x, y);
   await waitedOut(page, LIST_SETTLE_MS);
   const endPoint = await watchPoint(page, x, y), endRows = await watchRows(page);
-  later("dev-prose", "Never mind.", { unposted: true });
+  later("dev-prose", "Never mind.");
   scan();
   await expect(poll).toHaveCount(0, { timeout: ROW_WAIT_MS + 30_000 });
   await page.waitForTimeout(AFTER_MS);
@@ -1046,7 +1046,7 @@ test("aTakenOnlyRowLeavesNoBlankHeldRoom", async ({ fresh, guard, browserName })
   const scroller = page.locator('[data-testid="stream"]').locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " scroll ")][1]');
   await scroller.evaluate((one) => { one.scrollTop = one.scrollHeight; });
   await expect.poll(() => scroller.evaluate((one) => one.scrollTop)).toBeGreaterThan(0);
-  later("dev-prose", "Never mind.", { unposted: true });
+  later("dev-prose", "Never mind.");
   scan();
   await expect(poll).toHaveCount(0, { timeout: ROW_WAIT_MS + 30_000 });
   await expect(rows).toHaveCount(0);
@@ -1086,7 +1086,7 @@ test("aVisibleFilterControlStaysUnderTheRestingPointerWhenTheOnlyRowLeaves", asy
   await page.mouse.move(x, y);
   await waitedOut(page, LIST_SETTLE_MS);
   const point = await watchPoint(page, x, y);
-  later("dev-prose", "Never mind.", { unposted: true });
+  later("dev-prose", "Never mind.");
   scan();
   await expect(poll).toHaveCount(0, { timeout: ROW_WAIT_MS + 30_000 });
   await expect(rows).toHaveCount(0);
@@ -1142,8 +1142,8 @@ test("anOpenFilterMenuStaysUnderTheRestingPointerWhenTheLastRowsLeave", async ({
   await page.mouse.move(x, y);
   await waitedOut(page, LIST_SETTLE_MS);
   const point = await watchPoint(page, x, y);
-  later("dev-prose", "Never mind.", { unposted: true });
-  later("dev-positron", "Never mind.", { unposted: true });
+  later("dev-prose", "Never mind.");
+  later("dev-positron", "Never mind.");
   scan();
   await expect(poll).toHaveCount(0, { timeout: ROW_WAIT_MS + 30_000 });
   await expect(rowOf(page, another)).toHaveCount(0, { timeout: ROW_WAIT_MS + 30_000 });

@@ -393,7 +393,7 @@ test("row1ADeclaredProtectedPollWithADeadlineAndADefault", async ({ page }, info
   await expect(page.getByTestId("escape-reply")).toHaveCount(0);
 
   // The row asks and answers nothing: its session moves on, and the poll leaves with nothing typed.
-  later(PROSE, MOVED_ON, { unposted: true });
+  later(PROSE, MOVED_ON);
   await expect(page.getByTestId("item")).toHaveAttribute("data-bar", "resolved", { timeout: ROW_WAIT_MS });
 });
 
@@ -448,7 +448,7 @@ test("row3UndoInsideTheHoldSendsNothing", async ({ fresh }, info) => {
   expect(answers(seen)).toEqual([["B", "screen"]]);
 
   // The poll stands as it stood: its session moves on, and it leaves with nothing typed.
-  later(PROSE, MOVED_ON, { unposted: true });
+  later(PROSE, MOVED_ON);
   await expect(item).toHaveAttribute("data-bar", "resolved", { timeout: ROW_WAIT_MS });
   expect(typedIn(PROSE), "the lines typed into dev-prose's pane").toEqual(typed);
 });
@@ -516,7 +516,7 @@ test("row6ThePollLeavesWhenTheSessionMovesOn", async ({ page, profile }, info) =
   const typed = typedIn(PROSE);
 
   // The session says something more: the poll, open on screen, shows why it left, with Next.
-  later(PROSE, MOVED_ON, { unposted: true });
+  later(PROSE, MOVED_ON);
   await expect(item).toHaveAttribute("data-bar", "resolved", { timeout: ROW_WAIT_MS });
   await expect(item).toHaveAttribute("data-item", id);
   await expect(page.getByTestId("bar-line")).toHaveText(RESOLVED_IN_SESSION);

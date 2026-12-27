@@ -24,11 +24,7 @@ LIVE = Path("fleet") / "live"  # under the state directory
 LIVE_KEYS = ("status", "substate", "last_activity_at", "response", "response_at", "form")
 
 # Each fixture session's replies, by its title, in the order a session gives them, going round once all are given.
-# Each of dev-prose's asks something, a sentence of it ending in a question mark. A chat that a discussion binds
-# stays in the stream, and comes back to it, only while its newest agent turn answers a message that John sent from
-# the app, as these do where the app sent what they answer, or asks a question that needs his own written answer,
-# which none of these is (the contracts' C1.8, rule 11; J93); a page of the scanner's that ends in a yes or no shows
-# its chat as before. dev-prose is the session that the fleet binds one to (`fleet.bind_discussion`). Only its
+# Each of dev-prose's asks something, a sentence of it ending in a question mark. Only its
 # second ends with its question: that one the scanner's stand-in pages again (`fleet.questions`, which pages a
 # response that ends with a question mark), as it did before the rule; the first and the third ask in their middle,
 # so that no pass pages them and neither brings a chat back by a page.

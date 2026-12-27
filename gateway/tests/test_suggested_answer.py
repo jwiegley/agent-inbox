@@ -1220,8 +1220,7 @@ def test_nor_once_the_session_was_stopped_and_started(tmp_path, act):
     asks.talk(ctx, engine, asks.T0)
     asks.talk(ctx, engine, asks.T0 + 5, suggests())
     acted(ctx, act)
-    asks.tick(ctx, engine, asks.T0 + 10, None, sessions=asks.STOPPED, discussions=([asks.DISCUSSION], []),
-              )
+    asks.tick(ctx, engine, asks.T0 + 10, None, sessions=asks.STOPPED)
     since = asks.head(ctx)
     for dt in (15, asks.QUIET + 20, 1800 + 60):
         asks.talk(ctx, engine, asks.T0 + dt, suggests())

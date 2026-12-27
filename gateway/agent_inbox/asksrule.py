@@ -29,7 +29,7 @@ one that it keeps out is still in its chat, reached from the Fleet.
    what was done, or longer than that, reports, whatever it ends with.
 
 `closed_ask` reads the other questions that a turn may end in, for a page of the scanner's alone
-(`currency.asks`). The scanner pages what it found as a question in a pane and what no card and no discussion
+(`currency.asks`). The scanner pages what it found as a question in a pane and what no other item
 carries, so its session's chat is the one place where such a question can reach John. It holds a turn to these:
 
 1. **Its last sentence is a question**, as above, once what a question's box draws around its question is set

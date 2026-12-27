@@ -24,7 +24,7 @@ from agent_inbox.store import meta_get, meta_set
 from tests.helpers import REQUIRED_KEYS, make_ctx, run
 
 CANARY_KEY = "sk-or-v1-CANARYKEYcanarykey0123456789abcdef"
-CANARY_TEXT = "CANARY-TURN the migration is done; shall I drop the old table for the ledger?"
+CANARY_TEXT = "CANARY-TURN the migration is done. I will wait for your word on the old table for the ledger."
 T0 = 1794090010.0
 
 
@@ -560,16 +560,16 @@ def test_a_positron_item_makes_no_call_and_a_personal_ones_call_names_neither_ti
     session, title, host = "c3d4e5f6-1794010000", "ledger-migration-worker", "andoria-08"
 
     def chat(positron):
-        item = session_item(ctx, f"chat:{session}", "chat", "discussion", session, ts(T0), stream="rest")
+        item = session_item(ctx, f"chat:{session}", "chat", "conductor", session, ts(T0), stream="rest", native_kind="question")
         item.update(ask="shall I drop the old table for the ledger?", positron=positron)
         item["asker"].update(title=title, host=host)
-        item["chat"] = {"session_id": session, "route": "discussion", "binding": "9a8b7c6d5e4f3a2b1c0d9e8f",
+        item["chat"] = {"session_id": session, "route": "conductor", "binding": None,
                         "turn": "john", "parked": False, "live_line": None, "quick_replies": [],
                         "last_agent_at": ts(T0)}
         stored = put_item(ctx.db, item, T0, ctx.tag_key)
         message = blank_message(stored["id"], None, "agent", ts(T0))
         message.update(text=CANARY_TEXT, ask=stored["ask"])
-        put_message(ctx.db, message, T0, "disc:9a8b7c6d5e4f3a2b1c0d9e8f", positron)
+        put_message(ctx.db, message, T0, "prose:local-ledger-0001", positron)
         return stored
 
     listed = {session: object()}                             # the catalog lists the session now
@@ -586,5 +586,5 @@ def test_a_positron_item_makes_no_call_and_a_personal_ones_call_names_neither_ti
     (request,) = seen
     sent = request["body"].decode()
     assert json.loads(sent)["state"] == {"turn": CANARY_TEXT}
-    for word in (session, title, host, "hera", "chat:", "9a8b7c6d5e4f3a2b1c0d9e8f", "John"):
+    for word in (session, title, host, "hera", "chat:", "John"):
         assert word not in sent

@@ -70,7 +70,7 @@ def test_the_words_are_the_directors_own():
 
 def test_only_a_question_page_is_the_notice_and_its_text_is_read_as_it_is_served():
     fleet_page = Page(key="0" * 64, item_id="page:" + "0" * 32, where="local/dev-prose", host="hera", kind="question",
-                      detail=DRAFT, session_id=PROSE_SESSION, question_id=None, discussion_id=None)
+                      detail=DRAFT, session_id=PROSE_SESSION)
     assert local_only_page(fleet_page)
     assert local_only_page(dataclasses.replace(fleet_page, detail="\x1b[1m" + DRAFT + "\x1b[0m"))   # as it is served
     for kind in ("error", "steward", "held", "stall"):               # the scanner's own lines are not read for it

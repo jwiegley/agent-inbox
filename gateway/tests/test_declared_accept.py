@@ -153,7 +153,7 @@ def test_the_declared_ask_in_the_next_response_makes_c8_12s_item(tmp_path):
 def test_c8_12s_example_shaped_is_the_apps_fixture_one_vector_for_both_sides():
     record = {**json.loads(contract_blocks("8.12")[0]), "at": APP_POLL_AT, "deadline": "2026-11-08T00:08:05.412Z"}    # two hours on
     item = shape_ask(from_json(record), session=SESSIONS[ARES], since=parse_ts(APP_POLL_SINCE), body=BODY, positron_hosts=(),
-                     bound=False, capped=False)
+                     capped=False)
     assert display_digest(item) == APP_POLL_DIGEST               # a key that the two sides read differently fails here (M7)
     want = json.loads(APP_POLL.read_text(encoding="utf-8"))      # and by the sample itself, field for field
     filled = ("seq", "rev", "display_digest", "tag")             # what the store fills
@@ -385,18 +385,18 @@ def test_reading_takes_only_a_completed_read_that_names_its_request_its_message_
         assert reading(proves_nothing) == Reading("nothing"), proves_nothing
 
 def test_shape_ask_carries_what_the_record_states_and_no_more(tmp_path):
-    def shaped(argv, *, bound=False, capped=False):
+    def shaped(argv, *, capped=False):
         record = from_json(declare(tmp_path, argv, now=CTX_NOW))
-        return shape_ask(record, session=SESSIONS[ARES], since=CTX_NOW + 4, body="Which way?", positron_hosts=(), bound=bound,
+        return shape_ask(record, session=SESSIONS[ARES], since=CTX_NOW + 4, body="Which way?", positron_hosts=(),
                          capped=capped)
     two = ["--ask", "Which way?", "--option", "A|Left", "--option", "B|Right|the long road"]
-    plain = shaped(two, bound=True)
+    plain = shaped(two)
     assert (plain["blocking"], plain["time_sensitive"]) == ({"value": False, "how": None, "blocks": None}, {"value": False, "how": None})
     assert (plain["deadline"], plain["default"], plain["stream"]) == (None, None, "rest")
     assert plain["risk"] == {"level": "routine", "rule": None, "context_word": None}
     assert [(o["key"], o["label"], o["description"], o["recommended"]) for o in plain["options"]] == [
         ("A", "Left", None, False), ("B", "Right", "the long road", False)]
-    assert plain["escapes"] == {"reply": None, "chat": {"enabled": True, "via": "discussion", "reason": None}, "more": None, "drop": None}
+    assert plain["escapes"] == {"reply": None, "chat": {"enabled": True, "via": "conductor", "reason": None}, "more": None, "drop": None}
     urgent = two + ["--risky", "--time-sensitive"]
     assert shaped(urgent)["risk"] == {"level": "risky", "rule": "declared-risky", "context_word": None}
     assert shaped(urgent)["time_sensitive"] == {"value": True, "how": "declared"}

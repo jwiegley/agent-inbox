@@ -558,7 +558,7 @@ def test_dev_scan_writes_the_pass_as_the_reader_reads_it(tmp_path):
     state = json.loads((data / "state.json").read_text())
     view = parse_view(state, 0, "America/Los_Angeles")  # readers.scanstate.parse_view(raw, mtime_ns, tz)
     assert state["other"] == 1 and got["question_ids"] == ["abcdef012345", None, None, None]
-    assert [p.question_id for p in view.pass_result.pages if p.kind == "question"] == ["abcdef012345"]
+    assert [p.where for p in view.pass_result.pages if p.kind == "question"] == ["local/dev-menu"]
     assert state["last_full_monitor_pass"]["stalled_sessions"] == [{"where": "local/dev-stall"}]
     assert state["last_full_monitor_pass"]["steward_alerts"] == [
         {"where": "steward", "kind": "steward", "detail": "dev-1 waits"}]

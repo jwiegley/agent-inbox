@@ -672,19 +672,6 @@ def test_an_unread_held_when_the_declaration_ends_leaves_the_item_marked_read(tm
     assert [(e["event"], e["target"]) for e in events(caplog) if e["event"].startswith("unread.")] == [
         ("unread.declaration_ended", "ask:" + made["id"])]
 
-def test_an_open_ask_items_chat_follows_its_sessions_binding(tmp_path):
-    ctx, engine, sources, spool, made = accepted_ask(tmp_path)
-    stood(sources)
-    engine._bound_sessions = frozenset({ARES})                   # as a tick whose discussions bind the session's chat reads it
-    engine._read_reach = lambda snap: None
-    tick_at(ctx, engine, sources, CTX_NOW + 10)
-    assert ask_item(ctx, made)["escapes"]["chat"] == {"enabled": True, "via": "discussion", "reason": None}
-    held = {**ask_item(ctx, made), "state": "held", "stream": None}
-    put_item(ctx.db, held, CTX_NOW + 11, ctx.tag_key)            # an item not `open` keeps the escapes it has
-    engine._bound_sessions = frozenset()
-    tick_at(ctx, engine, sources, CTX_NOW + 15)
-    assert ask_item(ctx, made)["escapes"]["chat"]["via"] == "discussion"
-
 @pytest.mark.parametrize("op, polls", [("message", {"request_id": "r1"}), ("answer", {"request_id": "r1"}), ("message", {})])
 def test_the_declared_response_matched_as_a_sends_reply_is_stored_once_and_ends_nothing(tmp_path, op, polls):
     ctx, engine, sources, spool = scene(tmp_path)                # the parked finding of Task 9: John messages the session, or

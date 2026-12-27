@@ -177,8 +177,7 @@ def serving(paths: StatePaths) -> bool:
 def build_context(cfg: Config, clock: Clock | None = None) -> Context:
     """The gateway's one context over `cfg` (design §12.2): the state directory made mode 0700; the store; the tag key,
     read once, from the login keychain in production (`config.load_tag_key`); the switches and the address limiter;
-    the router copy's guard; the catalog; the router's row and
-    the discussion store's turn read from the live director directory (`launch.data_dir`); the transcripts, read
+    the router copy's guard; the catalog; the transcripts, read
     through the approved copy (`_approved_copy_dir`); the engine's sources, which the context takes as its own too
     (CC-22: the fleet reads the stewards' files through them); the fleet collector, which the engine feeds (C3.7);
     the engine; the holds, the engine's listener; the health, with its notices (`Context.attach_health`); and the

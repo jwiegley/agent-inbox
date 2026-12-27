@@ -76,14 +76,14 @@ def _floor(d: Declaration) -> tuple[str, str | None]:
 
 @names_terminal
 def shape_ask(d: Declaration, *, session: Session, since: float, body: str, positron_hosts: tuple[str, ...],
-              bound: bool, capped: bool) -> dict:
+              capped: bool) -> dict:
     """The `ask:<id>` item of the declaration `d`, which `session`'s response asked (C8.12, "Prose with options"): all
     of it but `seq`, `rev`, `display_digest` and `tag`, which the store fills.
 
     `since` is the response's `timestamp`, and `body` the response whole, the `question` read's, served sanitized as
     the item's context, in Markdown. The options are the declared ones, each by its letter, with its consequence as
     its description and the recommended one marked. The Chat is the session's chat, unheld (`session_chat_escape`),
-    by its discussion while `bound` says one binds it, else by the direct route; there is no Reply. The risk is
+    by the direct route; there is no Reply. The risk is
     C1.2's rules over the ask and the options' labels and descriptions, on the declared floor (`_floor`); the context
     marks no word. `capped` says that C8.12's cap takes the declaration's time-sensitivity, which the item then does
     not carry. Its run is the one its blocking gives it (`lifecycle.stream_of`)."""
@@ -94,7 +94,7 @@ def shape_ask(d: Declaration, *, session: Session, since: float, body: str, posi
     floor, floor_rule = _floor(d)
     item = blank_item(f"ask:{d.id}", "poll", "declared", session.host)
     item["asker"].update(asker_block(session))
-    item["escapes"]["chat"] = session_chat_escape(True, bound)
+    item["escapes"]["chat"] = session_chat_escape(True)
     item.update(
         shape="declared", positron=is_positron(session, session.host, positron_hosts), since=ts(since), ask=d.ask,
         context=sanitize(body), context_format="markdown", options=options,

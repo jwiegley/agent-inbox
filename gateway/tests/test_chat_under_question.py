@@ -145,14 +145,6 @@ def test_a_mark_that_stands_is_kept_while_the_reader_proves_nothing(tmp_path):
     assert (status, refused(body)) == (422, SAID) and offered(ctx) == (CHAT_UNDER_QUESTION, OFF)
 
 
-def test_a_discussions_chat_is_left_to_the_director_who_keeps_a_message_until_the_dialog_is_gone(tmp_path):
-    ctx, d = setup(tmp_path)
-    reads(ctx, ASKED, BOUND)
-    calls(ctx, d, ("/v1/chats", {"session": BOUND}))
-    chat = get_item(ctx.db, f"chat:{BOUND}")
-    assert chat["chat"]["route"] == "discussion" and chat["marks"]["needs_pane"] is None
-
-
 def test_a_dialog_that_opens_under_a_message_on_its_way_refuses_it_as_ever_and_its_send_again_too(tmp_path):
     ctx, d = setup(tmp_path)
     reads(ctx, NONE)
@@ -248,12 +240,7 @@ def test_following_touches_the_direct_routes_chat_alone_and_only_its_own_line(tm
     for asking in (True, False, None):
         kept = following(pane, session, None, positron_hosts=(), stands=asking)
         assert kept["marks"]["needs_pane"] == ANSWER_IN_PANE
-    other = {**copy.deepcopy(chat), "source": "discussion"}
-    assert following(other, session, None, positron_hosts=(), stands=True) is other
     assert following(chat, None, None, positron_hosts=(), stands=True) is chat   # a session that is not listed
-    bound = copy.deepcopy(chat)                                      # of the gateway's making, a discussion bound
-    bound["chat"]["route"] = "discussion"
-    assert under_question(bound, True) is bound and under_question(other, True) is other
     assert under_question(chat, None) is chat and under_question(chat, False) is chat
 
 

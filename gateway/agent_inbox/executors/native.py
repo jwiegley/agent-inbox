@@ -1527,7 +1527,7 @@ def _write(ctx: Context, item_id: str, answer: dict, outcome: str, now: float, *
                                           now, n=pointer)
             else:
                 from agent_inbox.engine import merge  # the engine's module, which reads this one
-                reach = escapes.reach(db, ctx.catalog, stored["asker"]["session_id"])
+                reach = escapes.reach(ctx.catalog, stored["asker"]["session_id"])
                 if shaped is not None and outcome == _ANSWERED:  # a form answered whole closes at its review
                     stored = merge(stored, shaped())
                 moved = _moved(stored, outcome, answer, now, ctx.cfg.tz, reach, why)

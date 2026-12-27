@@ -468,7 +468,7 @@ def test_the_snapshot_emits_every_key_of_c10_1_with_null_where_nothing_is_known_
     assert snap["scanner"] == {"last_pass_at": None, "last_pass_ok": None, "silent_s": None, "hosts_ok": [],
                                "hosts_failed": [], "missed_menus": 0}
     assert snap["hosts"] == [] and snap["sources"] == {
-        "discussion_store": "unreadable", "state_json": "unreadable",
+        "state_json": "unreadable",
         "catalog": "unreadable", "stewards": "unreadable",
         "channels": "unreadable", "mail_doctor": "unreadable", "session_output": "ok"}   # the dashboard's Task 9
     assert snap["writes"] == {"enabled": True, "kill_switch": False, "breaker": UNTRIPPED, "paused": [],
@@ -557,13 +557,13 @@ def test_the_snapshot_reads_the_scanner_the_sources_and_the_hosts(tmp_path):
     stored(ctx, "qna:" + "d" * 12, host="clio", blocking={"value": True, "how": "modal", "blocks": None})
     h = Health(ctx)
     nix = FakeSources(now=T0).steward_files["nix-steward"]
-    check(h, T0 + 130, state=StateView(1, PASS, {}), discussion_source="locked", state_source="stale",
+    check(h, T0 + 130, state=StateView(1, PASS, {}), state_source="stale",
           stewards={"nix-steward": dataclasses.replace(nix, ledger=None)})
     got = h.snapshot(T0 + 130)
     assert got["gateway"]["commit"] == gateway_commit()
     assert got["scanner"] == {"last_pass_at": "2026-11-07T22:20:05.000Z", "last_pass_ok": False, "silent_s": 120,
                               "hosts_ok": ["andoria-08", "hera"], "hosts_failed": ["clio"], "missed_menus": 0}
-    assert got["sources"] == {"discussion_store": "locked", "state_json": "stale",
+    assert got["sources"] == {"state_json": "stale",
                               "catalog": "ok", "stewards": "unreadable",
                               "channels": "unreadable", "mail_doctor": "unreadable", "session_output": "ok"}
     assert got["hosts"] == [
@@ -582,7 +582,7 @@ from tests.helpers import CHANNELS_TEXT, fake_text_runner
 def test_the_fleets_three_sources_follow_their_readers(tmp_path):
     ctx = make_ctx(tmp_path, with_fixture_fleet=True); h = Health(ctx); replies = {"channels": CHANNELS_TEXT, "doctor": "paused: no\n"}
     ctx.run_text = fake_text_runner(replies, [])
-    assert list(h.snapshot(T0)["sources"]) == ["discussion_store", "state_json", "catalog", "stewards",
+    assert list(h.snapshot(T0)["sources"]) == ["state_json", "catalog", "stewards",
                                                "channels", "mail_doctor", "session_output"]
     run(ctx.fleet.mail.refresh_channels()); run(ctx.fleet.mail.refresh_doctor())
     now = ctx.clock.now(); sources = lambda t: {k: h.snapshot(t)["sources"][k] for k in FLEET_SOURCES}

@@ -194,7 +194,7 @@ def _outcome(state: str, code: str | None) -> str:
     """What a send that `executors.conductor.send` ended `state` with `code` makes of the answer, by C8.12's table:
     `sent` with no code, typed and submitted; `refused`, the question gone for `changed`, and for any other code
     nothing typed (`working`, `menu`, `session_changed`, `session_stopped`, `not_sent`,
-    `turn_unsettled` for a send that a writer of the discussion route stood before (C8.6), and a send cut off
+    and a send cut off
     before its baseline, which has none); and anything else, a queued line and a send cut off after its baseline
     among it, uncertain, since the label may have been typed for a turn that is not the question's."""
     if state == "sent" and code is None:
@@ -233,7 +233,7 @@ def _write(ctx: Context, item_id: str, answer: dict, outcome: str, now: float, *
     with txn(db):
         stored = get_item(db, item_id)
         if stored is not None and stored["state"] == "sending" and holds_answer(stored, device_id, answer_id):
-            reach = escapes.reach(db, ctx.catalog, stored["asker"]["session_id"])
+            reach = escapes.reach(ctx.catalog, stored["asker"]["session_id"])
             moved = _moved(stored, outcome, answer, winner, now, ctx.cfg.tz, reach)
             put_item(db, with_receipt(moved, device_id, answer_id, receipt), now, ctx.tag_key)
             stood = standing(db, item_id) if outcome in _ENDS else None

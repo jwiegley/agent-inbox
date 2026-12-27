@@ -1003,7 +1003,7 @@ test("noLineMovesAnOptionAsItComesAndGoes", async ({ page, profile, guard }, inf
   expect(itemWrites(seen), "the writes to items").toEqual(["/v1/items/" + id + "/chat"]);
   expect(takeLines(guard, UNPROCESSABLE_LINE), "the browser's line for the staged refusal").toBe(1);
   // The session goes on without an answer, so that the question stands for no test after this.
-  later("dev-prose", "Never mind.", { unposted: true });
+  later("dev-prose", "Never mind.");
   scan();
 });
 

@@ -697,7 +697,7 @@ class Holds:
 
     def _reach(self, item: dict) -> dict:
         """`lifecycle.close`'s reach for `item`'s session (`escapes.reach`)."""
-        return escapes.reach(self.ctx.db, self.ctx.catalog, item["asker"]["session_id"])
+        return escapes.reach(self.ctx.catalog, item["asker"]["session_id"])
 
     def _holds(self, hold: sqlite3.Row | dict, item: dict) -> bool:
         """Whether `item`, `held`, is held by `hold`, a row of `holds` or the Hold its applier got: only when the hold's

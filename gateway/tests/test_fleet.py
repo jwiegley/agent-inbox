@@ -161,7 +161,7 @@ def test_a_time_boundary_that_falls_inside_a_tick_moves_the_revision_once(tmp_pa
         "20261112T221100Z tick=15 open=6 active=2 waiting-john=0 last-post=20261112T220012Z doorbell=ok\n")
     ctx.clock.t = began = parse_ts("2026-11-12T22:40:59.900Z"); feed(ctx)
     first, stale, code = read(); assert (stale, code) == (False, "at_prompt")
-    tick = Snapshot(began, ([], []), None, False, run(ctx.sources.stewards()), ctx.catalog.sessions(), ctx.catalog.hosts())
+    tick = Snapshot(began, None, False, run(ctx.sources.stewards()), ctx.catalog.sessions(), ctx.catalog.hosts())
     ctx.clock.t = parse_ts("2026-11-12T22:41:00.500Z"); assert read() == (first + 1, True, "status_old")   # the read
     ctx.clock.t = parse_ts("2026-11-12T22:41:00.600Z"); ctx.fleet.feed(tick)                               # the tick's end
     assert ctx.fleet.rev == first + 1 and read() == (first + 1, True, "status_old")
@@ -316,7 +316,7 @@ def test_only_a_card_of_the_session_closed_after_its_listing_passes_the_menu_ove
 def stall_pass(at, *, where="local/positron-eval-harness", owner=POSITRON, kind="stall", session_ids=None):
     """The scanner's last pass, ended at `at`, whose one page is a `kind` at `where`, its owner `owner`."""
     page = Page("5" * 64, "page:" + "5" * 32, where, "hera", kind, "No meaningful pane progress for the policy threshold.",
-                owner, None, None, owner)
+                owner, owner)
     ids = {where: owner} if session_ids is None and owner else (session_ids or {})
     return PassResult(at - 30, at, (page,), frozenset(), frozenset(), frozenset(), ids)
 
@@ -389,7 +389,7 @@ def nix_fed(ctx, state=None, **changed):
     status = {key: changed.pop(key) for key in ("stamp", "last_post", "waiting_john") if key in changed}
     held = {key: changed.pop(key) for key in ("paused_since",) if key in changed}
     files["nix-steward"] = replace(nix, status=replace(nix.status, **status), state=replace(nix.state, **held), **changed)
-    ctx.fleet.feed(Snapshot(ctx.clock.now(), ([], []), state, False, files, ctx.catalog.sessions(), ctx.catalog.hosts()))
+    ctx.fleet.feed(Snapshot(ctx.clock.now(), state, False, files, ctx.catalog.sessions(), ctx.catalog.hosts()))
 
 def _listed_activity(ex, t):
     ex.handed["a time"] = t; relist(ex, ARES, last_activity_at="a time")

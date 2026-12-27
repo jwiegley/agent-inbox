@@ -742,7 +742,6 @@ def test_each_session_is_judged_alone_and_they_come_in_the_order_given():
 # The coordinator's ruling on Tasks 22 and 23 (applied in Task 25c): one asker block, one chat object and one disabled
 # needs-pane escape, shared by the four shapers in place of their copies.
 
-from agent_inbox.ids import DEVICE_ID
 from agent_inbox.shape import chats, common, escapes, pages, steward
 
 
@@ -754,26 +753,16 @@ def test_the_shapers_share_their_blocks_and_copy_none():
         assert module.needs_pane_escape is common.needs_pane_escape
     assert chats.route_escape is escapes.route_escape
     assert chats.chat_block is pages.chat_block is common.chat_block
-    assert chats._APP_EVENT.pattern.startswith(f"app:(?:({DEVICE_ID.pattern})|")  # the device id is ids.DEVICE_ID's
 
 
-def test_the_asker_block_is_the_catalogs_else_what_the_source_recorded():
+def test_the_asker_block_is_the_catalogs():
     titled = dataclasses.replace(IDLE, title=f"ares{ZWSP}-pipeline")
-    assert common.asker_block(titled, "local/x", {"session": "ffffffff-1"}) == {
+    assert common.asker_block(titled) == {
         "session_id": IDLE.id, "title": "ares-pipeline", "tool": "claude", "group": "my-sessions", "conductor": None}
-    identity = {"session": "c3d4e5f6-1794010000", "tool": "codex"}
-    assert common.asker_block(None, "andoria-08/glm-5.2", identity) == {
-        "session_id": "c3d4e5f6-1794010000", "title": "glm-5.2", "tool": "codex"}
-    # A tool outside C1.2's is served as null (the coordinator's ruling on Task 25c, applied in Task 30c), from the
-    # source's record as from the catalog's row; none, or one that is no text, is Claude's (C8.1 names a tool for Pi
-    # and Codex).
-    for tool, shown in (("gemini", None), ("pi", "pi"), (None, "claude"), ("", "claude"), (7, "claude")):
-        assert common.asker_block(None, "local/x", {"session": "a-1", "tool": tool})["tool"] == shown
+    # A tool outside C1.2's is served as null (the coordinator's ruling on Task 25c, applied in Task 30c).
     for tool, shown in (("gemini", None), ("shell", None), ("codex", "codex"), (None, None)):
         assert common.asker_block(dataclasses.replace(IDLE, tool=tool))["tool"] == shown
-    assert common.asker_block(None, "local", {"session": "not an id"}) == {"session_id": None, "title": None,
-                                                                         "tool": "claude"}
-    assert common.asker_block(None, "local/x", None) == {} and common.asker_block(None) == {}
+    assert common.asker_block(None) == {}
 
 
 def test_the_asker_blocks_group_and_conductor_are_served_sanitized():
@@ -789,7 +778,7 @@ def test_the_asker_blocks_group_and_conductor_are_served_sanitized():
 
 
 def test_the_chat_object_and_the_needs_pane_escape():
-    block = common.chat_block("a-1", "pane", binding=None, turn="john", live_line=None, quick_replies=["Yes", "No"],
+    block = common.chat_block("a-1", "pane", turn="john", live_line=None, quick_replies=["Yes", "No"],
                               last_agent_at=ts(T0))
     assert list(block) == ["session_id", "route", "binding", "turn", "parked", "live_line", "quick_replies",
                            "last_agent_at"]  # C1.2's order
@@ -924,8 +913,8 @@ def test_a_listed_sessions_notice_offers_chat_by_the_direct_route():
     item = shape_page(stall_page, session=IDLE, positron_hosts=(), first_seen=T0)
     assert item["escapes"]["chat"] == {"enabled": True, "via": "conductor", "reason": None}
     assert shape_page(host_error_page, session=None, positron_hosts=(), first_seen=T0)["escapes"]["chat"] is None
-    bound = shape_page(stall_page, session=IDLE, positron_hosts=(), first_seen=T0, bound=True)
-    assert bound["escapes"]["chat"] == {"enabled": True, "via": "discussion", "reason": None}
+    bound = shape_page(stall_page, session=IDLE, positron_hosts=(), first_seen=T0)
+    assert bound["escapes"]["chat"] == {"enabled": True, "via": "conductor", "reason": None}
     assert (item["escapes"]["reply"], item["escapes"]["more"], item["escapes"]["drop"]) == (None, None, None)
 
 def test_a_stale_stewards_notice_offers_its_conductor_sessions_chat():

@@ -812,7 +812,7 @@ test("aChatsRowReadsDoneForNowWithItsTime", async ({ fresh }, info) => {
   const asks = askOf("chat's first word", info.project.name), asksAgain = askOf("chat's second word", info.project.name);
   const { page, seen } = await ownDevice(fresh, NO_HOLD);
   const row = chatRow(page, PROSE), saying = (text: string): Locator => page.locator('[data-testid="message"][data-from="agent"]').filter({ hasText: text });
-  later(PROSE, asks, { unposted: true });
+  later(PROSE, asks);
   scan();
   try {
     // The chat, with the session's question its newest message: nothing of the session's is on its way to the chat when it is put down.
@@ -832,7 +832,7 @@ test("aChatsRowReadsDoneForNowWithItsTime", async ({ fresh }, info) => {
     await expect(left.getByTestId("history-row-title")).toHaveText(PROSE);
     await expect(left.getByTestId("history-action")).toHaveCount(0);
   } finally {
-    later(PROSE, asksAgain, { unposted: true });
+    later(PROSE, asksAgain);
     scan();
   }
   // The session's second question brought its chat back into the stream.

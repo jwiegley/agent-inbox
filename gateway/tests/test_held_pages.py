@@ -115,8 +115,8 @@ def test_a_held_page_is_shaped_as_a_notice_whatever_its_session_shows():
         assert (item["blocking"]["value"], item["time_sensitive"]["value"], item["risk"]["level"]) == (False, False, "routine")
         chat = item["escapes"]["chat"]
         assert chat is None if via is None else (chat["enabled"], chat["via"]) == (True, via)
-    bound = shape_page(page, session=ares, positron_hosts=(), first_seen=T0, bound=True)
-    assert bound["escapes"]["chat"]["via"] == "discussion"
+    bound = shape_page(page, session=ares, positron_hosts=(), first_seen=T0)
+    assert bound["escapes"]["chat"]["via"] == "conductor"
 
 def test_the_item_is_a_notice_that_blocks_nothing(tmp_path):
     ctx, engine = ticked(tmp_path, held_pass())            # one tick over a FakeSources whose state is the pass, changed

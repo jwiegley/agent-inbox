@@ -40,6 +40,12 @@ def test_the_fixed_rule_names_the_clause_by_which_it_read_a_turn(turn, words, cl
     assert needs_words(turn) is (words == "open_question") and closed_ask(turn) is (closed is not None)
 
 
+def his_message(ctx, chat_id):
+    """A message of John's in the chat, sent by the direct route as `s-1`, whose reply is `reply:send:s-1`."""
+    ctx.db.execute("INSERT INTO conductor_sends (send_id, session_id, chat_id, message_id, op, prompt, state) "
+                   "VALUES ('s-1', ?, ?, 'm-1', 'message', 'x', 'replied')", (chat_id.removeprefix("chat:"), chat_id))
+
+
 def page_of(ctx, session, **more):
     chat = chat_of(ctx, session, ask=None, **more)
     chat["native"]["kind"] = "question"                              # the scanner's page, folded in
@@ -48,14 +54,14 @@ def page_of(ctx, session, **more):
 
 def test_each_way_of_the_rule_has_its_code(tmp_path):
     ctx = make_ctx(tmp_path)
-    direct = chat_of(ctx, ARES, source="conductor", ask=None)
+    direct = chat_of(ctx, ARES, paged=False, ask=None)
     assert asks_by(ctx, direct, REPORT) == (True, "not_judged")
     bound = chat_of(ctx, BOUND, ask=None)
     assert asks_by(ctx, bound, LOCAL) == (False, "local_only")
-    assert asks_by(ctx, bound, REPORT, "reply:app:device-1:message-1") == (True, "reply_to_john")
+    his_message(ctx, bound["id"])
+    assert asks_by(ctx, bound, REPORT, "reply:send:s-1") == (True, "reply_to_john")
     assert asks_by(ctx, bound, OPEN) == (True, "open_question")
-    for turn, code in ((REPORT, "no_question"), (YES_NO, "closed_question"), (SIGN_OFF, "sign_off"),
-                       ("All is merged. How shall I proceed?", "go_ahead"), (PICK, "pick"), (HEADED, "report")):
+    for turn, code in ((REPORT, "no_question"), (SIGN_OFF, "sign_off"), (HEADED, "report")):
         assert asks_by(ctx, bound, turn) == (False, code), turn
     page = page_of(ctx, GONE)
     for turn, code in ((YES_NO, "page_yes_no"), (GO_AHEAD, "page_go_ahead"), (PICK, "page_pick"),

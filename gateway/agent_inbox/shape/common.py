@@ -5,7 +5,6 @@ the shapers cannot drift apart on any of them.
 """
 import functools
 
-from agent_inbox.ids import SESSION_ID
 from agent_inbox.readers.catalog import Session
 from agent_inbox.sanitize import sanitize
 from agent_inbox.vocab import NEEDS_PANE_FOR_NOW, at_terminal
@@ -13,26 +12,18 @@ from agent_inbox.vocab import NEEDS_PANE_FOR_NOW, at_terminal
 _TOOLS = ("claude", "codex", "pi")  # C1.2's asker tools
 
 
-def asker_block(session: Session | None, location: str | None = None, identity: dict | None = None) -> dict:
+def asker_block(session: Session | None) -> dict:
     """The fields of C1.2's asker that say whose an item is, to update the item's `asker` with; its host stays the
-    item's own. From the catalog's row of the session when there is one: its id, its title, its tool, its group and its
-    conductor, each text of them sanitized, as every served string is (M34 of the whole-branch review); the Positron
-    rule reads the row's own group (`is_positron`). Else from the identity that the item's source recorded (C8.1, C8.3):
-    the session it names, where that is a C0.5 id; the rest of `location`, which the caller has sanitized, as the title;
-    and the tool it names, Claude's when it names none or names it with no text, since the router and the director name
-    a tool only for Pi and Codex. A tool outside C1.2's three is served as null, from the row as from the identity,
-    since the app sends an item with a value it does not know to the pane (the coordinator's ruling on Task 25c). With
-    no row and no identity nothing names the asker: `{}`."""
-    if session is not None:
-        return {"session_id": session.id, "title": _served(session.title),
-                "tool": session.tool if session.tool in _TOOLS else None, "group": _served(session.group),
-                "conductor": _served(session.conductor_name)}
-    if identity is None:
+    item's own: from the catalog's row of the session its id, its title, its tool, its group and its conductor, each
+    text of them sanitized, as every served string is (M34 of the whole-branch review); the Positron rule reads the
+    row's own group (`is_positron`). A tool outside C1.2's three is served as null, since the app sends an item with a
+    value it does not know to the pane (the coordinator's ruling on Task 25c). With no row nothing names the asker:
+    `{}`."""
+    if session is None:
         return {}
-    session_id, tool = identity.get("session"), identity.get("tool")
-    named = tool if isinstance(tool, str) and tool else "claude"
-    return {"session_id": session_id if isinstance(session_id, str) and SESSION_ID.fullmatch(session_id) else None,
-            "title": (location or "").partition("/")[2] or None, "tool": named if named in _TOOLS else None}
+    return {"session_id": session.id, "title": _served(session.title),
+            "tool": session.tool if session.tool in _TOOLS else None, "group": _served(session.group),
+            "conductor": _served(session.conductor_name)}
 
 
 def _served(text: str | None) -> str | None:
@@ -40,11 +31,12 @@ def _served(text: str | None) -> str | None:
     return None if text is None else sanitize(text)
 
 
-def chat_block(session_id: str, route: str, *, binding: str | None, turn: str, live_line: str | None,
-               quick_replies: list[str], last_agent_at: str | None) -> dict:
-    """C1.2's chat object, in its order. `parked` is always false here: whether a chat is done for now is the
-    lifecycle's to keep, never a source's to say (Task 24), and `merge` never takes it from a shaper (Task 25)."""
-    return {"session_id": session_id, "route": route, "binding": binding, "turn": turn, "parked": False,
+def chat_block(session_id: str, route: str, *, turn: str, live_line: str | None, quick_replies: list[str],
+               last_agent_at: str | None) -> dict:
+    """C1.2's chat object, in its order. `binding`, the discussion that a chat was bound to, is null for every chat
+    since CC-276. `parked` is always false here: whether a chat is done for now is the lifecycle's to keep, never a
+    source's to say (Task 24), and `merge` never takes it from a shaper (Task 25)."""
+    return {"session_id": session_id, "route": route, "binding": None, "turn": turn, "parked": False,
             "live_line": live_line, "quick_replies": quick_replies, "last_agent_at": last_agent_at}
 
 

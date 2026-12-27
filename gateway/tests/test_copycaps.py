@@ -90,31 +90,6 @@ def test_start_refreshes_the_capabilities_of_the_approved_commit(tmp_path, monke
     assert json.loads(meta_get(ctx.db, COPY_KEY)) == {**before, "capabilities": {
         "r1": True, "r2": True, "r6": True, "r8": True, "no_then_chat": False, "handover": False}}
 
-def test_a_refresh_that_cannot_read_records_none_and_is_made_again(tmp_path, monkeypatch):
-    # C8.9: a copy whose capabilities cannot be read carries none, and the engine reads them again, a minute apart,
-    # until one read succeeds; then no more
-    ctx = make_ctx(tmp_path)
-    vendored(ctx)
-    reads, answers = [], [None, None, Capabilities(True, True, True, True, True)]
-    def read(cfg, copy_dir):
-        reads.append(copy_dir)
-        return answers[len(reads) - 1]
-    monkeypatch.setattr(copycaps, "read", read)
-    assert run(copycaps.refresh(ctx)) == NONE and of(ctx.db) == NONE and copycaps.unread(ctx.db) is True
-    engine = Engine(ctx, FakeSources(now=CTX_NOW))
-    run(engine.tick())  # the engine's first tick reads again at once: it failed again
-    assert (len(reads), of(ctx.db), copycaps.unread(ctx.db)) == (2, NONE, True)
-    ctx.clock.advance(55)
-    run(engine.tick())
-    assert len(reads) == 2  # not within a minute of the last attempt
-    ctx.clock.advance(5)
-    run(engine.tick())
-    assert (len(reads), of(ctx.db), copycaps.unread(ctx.db)) == (3, Capabilities(True, True, True, True, True), False)
-    assert "capabilities_unread" not in json.loads(meta_get(ctx.db, COPY_KEY))
-    ctx.clock.advance(600)
-    run(engine.tick())
-    assert len(reads) == 3  # read once for the approved commit
-
 def test_a_read_that_finds_no_marker_is_a_reading_and_is_not_made_again(tmp_path, monkeypatch):
     ctx = make_ctx(tmp_path)
     vendored(ctx)
@@ -126,47 +101,6 @@ def test_a_read_that_finds_no_marker_is_a_reading_and_is_not_made_again(tmp_path
     ctx.clock.advance(120)
     run(engine.tick())
     assert len(reads) == 1 and of(ctx.db) == NONE
-
-def test_a_start_whose_read_fails_loses_the_capabilities_only_until_the_engine_reads_them(tmp_path, monkeypatch):
-    ctx = make_ctx(tmp_path)
-    vendored(ctx)
-    set_capabilities(ctx, Capabilities(True, True, True, True, True))
-    answers = [None, Capabilities(True, True, True, True, True)]
-    monkeypatch.setattr(copycaps, "read", lambda cfg, copy_dir: answers.pop(0))
-    run(startup(ctx))
-    assert of(ctx.db) == NONE  # fails closed while they cannot be read
-    run(Engine(ctx, FakeSources(now=CTX_NOW)).tick())
-    assert of(ctx.db) == Capabilities(True, True, True, True, True)
-
-def test_an_approval_whose_read_fails_is_recorded_unread_and_the_engine_reads_it(tmp_path, monkeypatch):
-    ctx = make_ctx(tmp_path)
-    info = CopyInfo(OTHER_COPY, ctx.cfg.router_copy_dir / OTHER_COPY, {name: "0" * 64 for name in COPY_FILES})
-    monkeypatch.setattr(routercopy, "_checked_copy", lambda cfg, approved, commit, by, *, listed_only: (
-        info, True, None))  # the launcher failed at the approval
-    routercopy.approve(ctx.db, ctx.cfg, OTHER_COPY, "terminal", CTX_NOW, listed_only=False)
-    assert of(ctx.db) == NONE and copycaps.unread(ctx.db) is True
-    (info.dir / "director").mkdir(parents=True)
-    for name in COPY_FILES:
-        (info.dir / "director" / name).write_bytes(b"")
-    monkeypatch.setattr(routercopy, "verify", lambda copy: True)
-    monkeypatch.setattr(copycaps, "read", lambda cfg, copy_dir: Capabilities(True, True, True, False))
-    run(Engine(ctx, FakeSources(now=CTX_NOW)).tick())
-    assert of(ctx.db) == Capabilities(True, True, True, False) and copycaps.unread(ctx.db) is False
-
-def test_the_engine_makes_no_read_in_development_while_the_fleets_tmux_directory_is_absent(tmp_path, monkeypatch):
-    # the launcher runs nothing then, and would log `launch.no_tmux_dir` at each attempt
-    ctx = make_ctx(tmp_path, "dev")
-    vendored(ctx)
-    reads = []
-    monkeypatch.setattr(copycaps, "read", lambda cfg, copy_dir: reads.append(copy_dir))
-    with txn(ctx.db):
-        meta_set(ctx.db, COPY_KEY, json.dumps({**json.loads(meta_get(ctx.db, COPY_KEY)), "capabilities_unread": True}))
-    engine = Engine(ctx, FakeSources(now=CTX_NOW))
-    run(engine.tick())
-    assert reads == [] and not ctx.cfg.tmux_tmpdir.is_dir()
-    ctx.cfg.tmux_tmpdir.mkdir(parents=True)  # the fleet comes up: read at the next tick
-    run(engine.tick())
-    assert len(reads) == 1
 
 def test_a_refresh_never_runs_a_copy_whose_files_differ(tmp_path, monkeypatch):
     # as CopyGuard.check_stores never runs one: make_ctx's copy is not vendored at all, and here one file is edited

@@ -68,7 +68,7 @@ def test_anything_else_is_counted_and_notifies_as_before(item):
 
 def test_the_shapers_own_chats_are_told_apart_by_their_asker(tmp_path):
     ctx, _ = ha_ctx(tmp_path)
-    ordinary = shape_session_chat(ARES, ctx.catalog.session(ARES), host="hera", route="conductor", binding=None,
+    ordinary = shape_session_chat(ARES, ctx.catalog.session(ARES), host="hera",
                                   positron_hosts=())
     director = shape_conductor_chat("director", replace(ctx.catalog.session(ARES), conductor_name="director"),
                                     steward=None)

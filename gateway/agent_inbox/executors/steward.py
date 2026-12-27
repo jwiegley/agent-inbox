@@ -101,7 +101,7 @@ credits it to the pane on the fresh item.
 Kept (John's J90 of 2026-12-01; the contracts' C8.21). An answer of the app's of which nothing was
 typed is no longer given back to be answered again: where the last look could not read the steward's files
 (`steward_unread`), the catalog lists no session of the steward's that is the question's own (`no_session`), or the
-send was refused before a key (its code: `not_sent`, `menu`, `working`, `turn_unsettled`, `session_stopped`,
+send was refused before a key (its code: `not_sent`, `menu`, `working`, `session_stopped`,
 `session_changed`), it is kept for another try (`_keep`, `redelivery.keep`), the item `delivering`; a steward that does
 not take the app's answers ends the tries at once, `at_terminal`. A question that its files show decided or changed is
 refused as it was. An answer from a notification, which has no hold and no Undo, is typed as the app's is (CC-271), and
@@ -287,7 +287,7 @@ def _write_delivered(ctx: Context, item: dict, answer: dict, sent_at: float, now
     held = stored["answer"]
     write = {**({} if held is None else as_write(held)), **answer, "sent_at": sent_at}
     _, fields, _ = _delivered(stored, write, now, ctx.cfg.tz,
-                              escapes.reach(ctx.db, ctx.catalog, stored["asker"]["session_id"]))
+                              escapes.reach(ctx.catalog, stored["asker"]["session_id"]))
     kept = _write(ctx, item["id"], answer, fields["answer"]["receipt"], None, now, send_id=send_id, sent_at=sent_at,
                   recorded=recorded, fields=fields)
     if stored["state"] == "sending" and ctx.holds is not None:
@@ -448,7 +448,7 @@ def _write(ctx: Context, item_id: str, answer: dict, receipt: dict, state: str |
         if stored is not None and stored["state"] == "sending" and holds_answer(stored, device_id, answer_id):
             out = ({**stored, **fields} if fields is not None else stored if state is None
                    else close(stored, state, state, now, ctx.cfg.tz,
-                              reach=escapes.reach(db, ctx.catalog, stored["asker"]["session_id"])))
+                              reach=escapes.reach(ctx.catalog, stored["asker"]["session_id"])))
             put_item(db, with_receipt(out, device_id, answer_id, receipt), now, ctx.tag_key)
         elif stored is not None:
             log_event("steward.settled_elsewhere", target=item_id, answer=answer_id)
@@ -536,7 +536,7 @@ def settle_cut_off(ctx: Context, item: dict, files: StewardFiles | None, now: fl
     linked = {"send_id": None if send_row is None else send_id,
               "sent_at": None if send_row is None else send_row["sent_at"]}
     settled = None if files is None else _by_line(item, answer, files, linked["sent_at"], now, ctx.cfg.tz,
-                                                  escapes.reach(db, ctx.catalog, item["asker"]["session_id"]))
+                                                  escapes.reach(ctx.catalog, item["asker"]["session_id"]))
     if settled is not None:
         state, fields, notice = settled
         log_event("steward.cut_off", target=item["id"], answer=answer["answer_id"], state=state)

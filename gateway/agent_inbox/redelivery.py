@@ -242,7 +242,7 @@ def _clear(ctx: "Context", notice_id: str | None, now: float) -> None:
     notice = None if notice_id is None else get_item(ctx.db, notice_id)
     if notice is not None and notice["stream"] is not None:
         put_item(ctx.db, close(notice, "cleared", "cleared", now, ctx.cfg.tz, variant=1,
-                               reach=escapes.reach(ctx.db, ctx.catalog, None)), now, ctx.tag_key)
+                               reach=escapes.reach(ctx.catalog, None)), now, ctx.tag_key)
 
 
 def _let_go(ctx: "Context", item_id: str, wait: dict, item: dict | None, now: float) -> None:

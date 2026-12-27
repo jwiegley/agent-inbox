@@ -262,10 +262,10 @@ def test_a_cards_answer_whose_executor_was_cut_off_is_settled_from_the_pseudo_de
 
 # A reply from a card.
 
-def reply(ctx, route, session=ARES, binding=None):
-    """A blocking chat of `session` by `route`, and a reply from its card left `sending`, as the intake leaves one:
+def reply(ctx, session=ARES):
+    """A blocking chat of `session`, and a reply from its card left `sending`, as the intake leaves one:
     the chat and John's message as stored."""
-    chat = blocking_chat(ctx, session, route, binding)
+    chat = blocking_chat(ctx, session)
     message_id = ha_reply_row(ctx, chat, "sending", "Sending")
     return chat, stored_message(ctx.db, turn_key(f"app:ha:iphone:{message_id}"))
 
@@ -279,7 +279,7 @@ def delivered(ctx, message_id):
 
 def test_a_messages_event_is_its_writers(tmp_path):
     ctx, _ = ha_ctx(tmp_path)
-    _, message = reply(ctx, "conductor")
+    _, message = reply(ctx)
     mid = message["message_id"]
     assert ha_event("watch", "a") == "app:ha:watch:a"
     assert event_of(ctx.db, message) == write_event(ctx.db, "ha", mid) == f"app:ha:iphone:{mid}"
@@ -295,7 +295,7 @@ def test_a_messages_event_is_its_writers(tmp_path):
 
 def test_a_reply_by_the_direct_route_is_the_pseudo_devices_send_and_takes_its_reply(tmp_path):
     ctx, _ = ha_ctx(tmp_path, "prod")
-    chat, message = reply(ctx, "conductor", session=NIX)
+    chat, message = reply(ctx, session=NIX)
     mid, calls = message["message_id"], []
     ctx.run = answering(calls)
     given = run(send_message(ctx, chat, message))
@@ -321,7 +321,7 @@ def test_a_fresh_context_divider_stands_before_a_reply_from_a_card(tmp_path):
     listed_as(ctx, NIX, claude_session_id="native-1")
     run(send(ctx, ctx.catalog.session(NIX), "first", chat_id=f"chat:{NIX}", op="message"))
     ctx.clock.advance(60)
-    chat, message = reply(ctx, "conductor", session=NIX)                    # John's reply, written now
+    chat, message = reply(ctx, session=NIX)                    # John's reply, written now
     ctx.clock.advance(3)                                                    # and sent, in a new conversation, 3 s on
     listed_as(ctx, NIX, claude_session_id="native-2")
     assert run(send_message(ctx, chat, message))["state"] == "sent"
@@ -330,12 +330,12 @@ def test_a_fresh_context_divider_stands_before_a_reply_from_a_card(tmp_path):
 
 
 def test_the_start_settles_a_reply_left_sending_that_no_send_carries(tmp_path):
-    ctx, _ = ha_ctx(tmp_path)                                               # the second's route is from before CC-271
-    (_, by_send), (_, by_turn) = reply(ctx, "conductor"), reply(ctx, "discussion", session=NIX, binding=DISC)
+    ctx, _ = ha_ctx(tmp_path)
+    (_, by_send), (_, by_turn) = reply(ctx), reply(ctx, session=NIX)
     mids = [by_send["message_id"], by_turn["message_id"]]
     assert [(row["message_id"], row["op"], json.loads(row["payload"])["route"])
             for row in server._sending_messages(ctx)] == [(mids[0], "message", "conductor"),
-                                                          (mids[1], "message", "discussion")]
+                                                          (mids[1], "message", "conductor")]
     server._settle_messages(ctx, ctx.clock.now())                           # neither has a send's row
     assert [delivered(ctx, mid) for mid in mids] == [("refused", "Not sent")] * 2
     assert [answers_row(ctx, mid)["state"] for mid in mids] == ["refused"] * 2
@@ -1009,14 +1009,14 @@ def test_the_intakes_loop_looks_every_period_until_the_stop_and_a_look_that_fail
 REPLY = "do the second one"  # what John typed under the card's Reply button
 
 
-def chat_card(tmp_path, session=ARES, route="conductor", binding=None):
-    """`carded`, with a blocking chat of `session` by `route` with `binding` run due, so that its card stands: the
+def chat_card(tmp_path, session=ARES):
+    """`carded`, with a blocking chat of `session` run due, so that its card stands: the
     context, its posts, the chat as stored and the card's buttons, each by its kind. The chat is stored as the
     catalog's row of its session has it (`follow_catalog`), a steward's naming its steward, so that a call's own
     reading of the chat moves nothing of it and the card that stands is the chat's. A steward's own chat takes no
     card since John's word of 2026-12-03, so its card is one from before (`ha_due_as_before`)."""
     ctx, posts = carded(tmp_path)
-    chat = follow_catalog(ctx, blocking_chat(ctx, session, route, binding), ctx.clock.now())
+    chat = follow_catalog(ctx, blocking_chat(ctx, session), ctx.clock.now())
     (ha_due_as_before if said(chat) else ha_due)(ctx)
     return ctx, posts, chat, {button["kind"]: button for button in posts[-1]["buttons"]}
 
@@ -1094,29 +1094,6 @@ def chat_says(ctx, chat, key, binding, ask):
     stored.update(text="words", binding=binding, ask=ask)
     with txn(ctx.db):
         put_message(ctx.db, stored, at, key, False)
-
-
-@pytest.mark.parametrize("key,binding", [(f"disc:{DISC}", DISC), (PAGE, None), (None, None)])
-def test_a_reply_from_a_notification_in_a_bound_chat_goes_by_the_direct_route(tmp_path, key, binding):
-    # Whatever the chat's newest message is, the director's own, a page that he does not hold or none, John's words are
-    # typed at the session's prompt, under the pseudo device, and nothing is submitted (CC-271).
-    ctx, posts, chat, buttons = chat_card(tmp_path, route="discussion", binding=DISC)
-    if key is not None:
-        chat_says(ctx, chat, key, binding, ASK)
-    calls = []
-    ctx.run = answering(calls, identity={**IDENTITY, "session": ARES})
-    ctx.sources = FakeSources(now=ctx.clock.now(), discussions=([], []))    # the director's store: no turn unsettled
-    async def go():
-        async with client_for(build_app(ctx)) as c:
-            return await replied(c, buttons["reply"], ctx=ctx)
-    answer_id = run(go())
-    got = answers_row(ctx, answer_id)["payload"]
-    assert got["route"] == "conductor" and not {"shown", "shown_kind"} & set(got)
-    message = stored_message(ctx.db, turn_key(f"app:ha:iphone:{answer_id}"))
-    assert (message["via"], message["binding"], message["text"]) == ("ha", None, REPLY)
-    assert sends(calls) == [REPLY] and delivered(ctx, answer_id) == ("sent", "Sent; no reply matched yet")
-    (sent,) = ctx.db.execute("SELECT device_id, message_id, op, state FROM conductor_sends").fetchall()
-    assert tuple(sent) == ("ha", answer_id, "message", "sent")
 
 
 def not_sent(tmp_path, session, text, refusal, fault=None, line="Not sent"):

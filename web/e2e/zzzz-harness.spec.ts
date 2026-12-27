@@ -7,7 +7,7 @@
 // fixture fleet's fake Home Assistant started on a free port, read and
 // stopped, with nothing of it written into gateway.toml.
 //
-// The file's name sorts after zzz-handover-rows.spec.ts on purpose, and it
+// The file's name sorts after every ordinary file's on purpose, and it
 // runs in `chromium-desktop` alone, which is the configuration's last
 // project: a restart ends every stream that is open, drops what hera kept in
 // memory, and leaves a `serve` that is no child of the setup's, so it stands

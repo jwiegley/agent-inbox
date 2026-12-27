@@ -2668,13 +2668,11 @@ def tick_once(ctx, at):
     run(Engine(ctx, FakeSources(now=at, stewards={}, hosts={})).tick())
 
 
-@pytest.mark.parametrize("source", ["discussion", "conductor"])
 @pytest.mark.parametrize("said", ["Paused.", "Paused. Shall I resume at noon?"])
-def test_the_reply_to_johns_own_message_brings_the_chat_back_whether_or_not_it_asks_and_it_stays(tmp_path, source,
-                                                                                               said):
+def test_the_reply_to_johns_own_message_brings_the_chat_back_whether_or_not_it_asks_and_it_stays(tmp_path, said):
     ctx, d = sent_message(tmp_path)
     chat = close(get_item(ctx.db, STEWARD_CHAT), "done_for_now", "done_for_now", float(NOW), ctx.cfg.tz)
-    put_item(ctx.db, {**chat, "source": source, "chat": {**chat["chat"], "parked": True}}, float(NOW), ctx.tag_key)
+    put_item(ctx.db, {**chat, "chat": {**chat["chat"], "parked": True}}, float(NOW), ctx.tag_key)
     ctx.run = answering(ctx.calls, transcript=completed(said))
     assert run(match_replies(ctx, NOW + 30)) == 1
     chat = get_item(ctx.db, STEWARD_CHAT)
@@ -2730,49 +2728,6 @@ def test_a_stewards_own_chat_that_his_message_brings_back_does_not_arrive_for_th
     assert get_item(ctx.db, STEWARD_CHAT)["stream"] == "rest" and arrivals_of(ctx) == []
 
 
-def test_a_reply_does_not_bring_a_discussions_chat_back_beside_a_question_of_its_session_that_stands(tmp_path):
-    # The re-review's minor 4: a chat that a question took out is `superseded`, as one that a declared poll took
-    # out is, and the reply reopened it while the card stood, for the next tick to close it again.
-    from agent_inbox.currency import QUESTION_QUIET_S, UNDER_QUESTION
-    from agent_inbox.engine import Engine
-    from agent_inbox.store import events_after, meta_get
-    from tests.fakes import FakeSources
-    from tests.helpers import session_item
-    ctx, d = sent_message(tmp_path)
-    session = steward_session(ctx)
-    put_item(ctx.db, {**get_item(ctx.db, STEWARD_CHAT), "source": "discussion"}, float(NOW), ctx.tag_key)
-    card = session_item(ctx, "page:" + "a" * 32, "poll", "menu", session.id, ts(NOW), stream="blocking")
-    card["native"]["tool_use_id"] = "toolu_q"                          # a call of the session's own
-    card = put_item(ctx.db, card, float(NOW), ctx.tag_key)
-    ctx.engine = engine = Engine(ctx, None)
-
-    def tick(at):
-        ctx.clock.t = at
-        engine.sources = FakeSources(now=at, stewards={}, hosts={}, discussions=None)
-        run(engine.tick())
-
-    def in_stream(after):
-        return [event["data"]["state"] for event in events_after(ctx.db, after, 500) if event["type"] == "item"
-                and event["data"]["id"] == STEWARD_CHAT and event["data"]["stream"] is not None]
-    tick(NOW + 5)                                                      # the card stands: the chat leaves under it
-    left = get_item(ctx.db, STEWARD_CHAT)
-    assert (left["state"], left["reason"]["code"]) == ("resolved_elsewhere", "superseded")
-    since = ctx.db.execute("SELECT MAX(seq) FROM events").fetchone()[0]
-    ctx.run = answering(ctx.calls, transcript=completed("Paused. Shall I resume at noon?"))
-    assert run(match_replies(ctx, NOW + 30)) == 1                      # the reply to his message, under the card
-    chat = get_item(ctx.db, STEWARD_CHAT)
-    assert (chat["state"], chat["stream"], chat["ask"]) == ("resolved_elsewhere", None, "Shall I resume at noon?")
-    assert json.loads(meta_get(ctx.db, UNDER_QUESTION)) == [STEWARD_CHAT]
-    tick(NOW + 35)
-    assert in_stream(since) == []                                      # not once beside the card
-    put_item(ctx.db, close(card, "answered", "answered", NOW + 36, ctx.cfg.tz, key="1", secs=3), NOW + 36,
-             ctx.tag_key)
-    tick(NOW + 40)
-    assert in_stream(since) == []
-    tick(NOW + 35 + QUESTION_QUIET_S)
-    assert get_item(ctx.db, STEWARD_CHAT)["stream"] == "rest" and in_stream(since) == ["open"]
-
-
 def test_a_reply_that_brings_no_chat_back_and_one_to_a_suggested_answer_arrive_nothing(tmp_path):
     blocking = {"value": True, "how": "declared", "blocks": None}
     ctx, d = sent_message(tmp_path)                                    # the chat is open: the reply brings nothing back
@@ -2819,46 +2774,6 @@ def test_a_stewards_chat_that_left_while_it_worked_on_an_answer_comes_back_with_
     assert (chat["state"], chat["stream"]) == (("open", "rest") if back else (state, None))
     tick_once(ctx, NOW + 35)
     assert get_item(ctx.db, STEWARD_CHAT)["state"] == ("open" if back else state)
-
-
-def test_a_suggested_answers_reply_whose_reading_by_the_model_is_still_to_come_is_left_to_the_engine(tmp_path):
-    # A reply that rule 11 still judges at the direct route: that to an answer which the agent suggested, or his own in
-    # its place (CC-234). With the model on, its reading is asked for and not waited for.
-    from agent_inbox.asksmodel import AsksReader, Reading
-    from agent_inbox.engine import Engine
-    ctx, d = sent_message(tmp_path)
-    ctx.db.execute("UPDATE conductor_sends SET op = ?, message_id = NULL", (SUGGESTED_OP,))
-    chat = close(get_item(ctx.db, STEWARD_CHAT), "resolved_elsewhere", "moved_on", float(NOW), ctx.cfg.tz)
-    put_item(ctx.db, {**chat, "source": "discussion", "positron": False}, float(NOW), ctx.tag_key)
-    asked = []
-
-    async def model(turn, *, auth_file):
-        asked.append(turn)
-        return Reading(True, None, 0.9)
-    ctx.cfg = dataclasses.replace(ctx.cfg, asks_model="jev")
-    ctx.asks = AsksReader(ctx, reading=model)
-    ctx.engine = Engine(ctx, ctx.sources)
-    ctx.run = answering(ctx.calls, transcript=completed("What would you like to clarify? I will wait."))
-
-    async def go():
-        assert await match_replies(ctx, NOW + 30) == 1
-        chat = get_item(ctx.db, STEWARD_CHAT)
-        assert (chat["state"], chat["stream"], chat["reason"]["code"]) == ("resolved_elsewhere", None, "moved_on")
-        assert ctx.engine._new_agent_messages == {STEWARD_CHAT}    # for rule 5, once the reading is back
-        await ctx.asks.drain()
-    run(go())
-    assert asked == ["What would you like to clarify? I will wait."]
-
-
-@pytest.mark.parametrize("said,back", [("Noted.", False), ("What would you like to clarify?", True)])
-def test_a_suggested_answers_reply_brings_a_bound_chat_back_only_where_it_asks(tmp_path, said, back):
-    ctx, d = sent_message(tmp_path)
-    ctx.db.execute("UPDATE conductor_sends SET op = ?, message_id = NULL", (SUGGESTED_OP,))
-    chat = close(get_item(ctx.db, STEWARD_CHAT), "resolved_elsewhere", "moved_on", float(NOW), ctx.cfg.tz)
-    put_item(ctx.db, {**chat, "source": "discussion"}, float(NOW), ctx.tag_key)
-    ctx.run = answering(ctx.calls, transcript=completed(said))
-    assert run(match_replies(ctx, NOW + 30)) == 1
-    assert get_item(ctx.db, STEWARD_CHAT)["state"] == ("open" if back else "resolved_elsewhere")
 
 
 def test_a_chat_out_as_moved_on_comes_back_when_its_send_ends_held_with_no_reply(tmp_path):

@@ -5,7 +5,7 @@ import dataclasses
 import pytest
 
 from agent_inbox.clock import ts
-from agent_inbox.currency import QUESTION_QUIET_S, asks, judged_for_asking
+from agent_inbox.currency import asks, judged_for_asking
 from agent_inbox.engine import Engine
 from agent_inbox.lifecycle import counts
 from agent_inbox.model import snapshot
@@ -20,7 +20,7 @@ from agent_inbox.vocab import (ANSWER_IN_PANE, NO_TERMINAL, SEVERAL_CHOICES, SEV
 from agent_inbox.withdrawal import asks as holds_place
 from tests.helpers import make_ctx, run
 from tests.test_piasks import ASKED as PI_ASKED
-from tests.test_piasks import (PI, AFTER, BASE, CHAT, DISCUSSION, SID, T0, Readings, chat_events, listing,
+from tests.test_piasks import (PI, AFTER, BASE, SID, T0, Readings, listing,
                                state_of, tick)
 
 CLAUDE = dataclasses.replace(BASE, id=SID, tool="claude", title="claude-work", group="Personal", status="waiting")
@@ -191,12 +191,6 @@ def step(ctx, engine, at, reading=None, **more):
     tick(ctx, engine, at, reading, **{**ONLY, **more})
 
 
-def talk(ctx, engine, at, reading=None):
-    """One tick with the session's discussion bound."""
-    discussion = dataclasses.replace(DISCUSSION, location="local/claude-work")
-    step(ctx, engine, at, reading, discussions=([discussion], []))
-
-
 def test_an_open_call_becomes_one_item_in_the_blocking_run_and_one_of_the_questions(tmp_path):
     ctx, engine = engine_of(tmp_path)
     step(ctx, engine, T0, pending())
@@ -258,19 +252,6 @@ def test_a_call_whose_session_was_seen_stopped_is_over_though_its_transcript_sti
         assert state_of(ctx, ID)[2] == "session_ended" and open_items(ctx.db) == [], dt
     step(ctx, engine, T0 + 3 * AFTER, pending(Asked("toolu_r", None, (DAYS,))), sessions=RESUMED)
     assert state_of(ctx, native_id(SID, "toolu_r")) == ("open", "blocking", None)
-
-
-def test_the_sessions_discussion_chat_is_out_of_the_stream_while_the_question_stands(tmp_path):
-    ctx, engine = engine_of(tmp_path)
-    step(ctx, engine, T0, pending())
-    talk(ctx, engine, T0 + 5, pending())
-    assert state_of(ctx, CHAT) == ("resolved_elsewhere", None, "superseded") and chat_events(ctx) == []
-    talk(ctx, engine, T0 + 10, NONE)                                 # answered in the pane
-    assert state_of(ctx, ID)[2] == "answered_in_pane"
-    talk(ctx, engine, T0 + 15, NONE)
-    assert chat_events(ctx) == []
-    talk(ctx, engine, T0 + 10 + QUESTION_QUIET_S, NONE)
-    assert state_of(ctx, CHAT) == ("open", "rest", None) and chat_events(ctx) == ["open"]
 
 
 def test_the_rules_of_currency_take_it_for_a_question_and_never_judge_what_it_asks(tmp_path):

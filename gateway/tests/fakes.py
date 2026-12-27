@@ -5,24 +5,19 @@ from pathlib import Path
 
 from agent_inbox.readers.catalog import HostState, Session
 from agent_inbox.readers.declarations import Spool
-from agent_inbox.readers.discussions import Discussion, Turn
 from agent_inbox.readers.scanstate import StateView
 from agent_inbox.readers.stewards import StewardFiles, StewardReader
 from agent_inbox.readers.transcripts import LAUNCHER_FAILED
 from agent_inbox.sources import Output, Snapshot
 
 FIXTURES = Path(__file__).parent / "fixtures"
-_EMPTY = object()  # a store that was read and holds nothing, as against None, a store that could not be read
 
 
 class FakeSources:
     """A `Sources` whose snapshot fields, transcript, last responses and panes the test sets directly. Each snapshot is
-    made of the fields as they stand when it is taken, `now` included, whatever time the engine asks at. The discussion store holds nothing unless it is
-    given, and None for it is a store that could not be read. Its stewards' files, `steward_files`, are the fixture
+    made of the fields as they stand when it is taken, `now` included, whatever time the engine asks at. Its stewards' files, `steward_files`, are the fixture
     conductor's, as Task 16's reader reads them, unless `stewards=` is given, and `stewards()` reads them as they stand
-    (the Sources protocol's, which the engine's settle reads after the replies; Task 35c); its discussions and turns,
-    `discussion_rows`, are `discussions=` as given, and `discussions()` reads them as they stand (the Sources
-    protocol's, which rule 5 reads again after its `question` read; the whole-branch review's F12); `question` is what
+    (the Sources protocol's, which the engine's settle reads after the replies; Task 35c); `question` is what
     every transcript read gives, the launcher's failure when it is not given; `last_responses` and `panes` map a session
     id to its text, a session not named having none. Phase 2D's Task 7a adds what a
     declared question is judged by: `spool()`, the spool at `spool=`, which with none given lists nothing and touches
@@ -33,21 +28,18 @@ class FakeSources:
     sessions can say different things. Every call but `stewards()` and `spool()` is appended to `calls`, as its name
     and arguments."""
 
-    def __init__(self, *, now: float,
-                 discussions: tuple[list[Discussion], list[Turn]] | None = _EMPTY, state: StateView | None = None,
+    def __init__(self, *, now: float, state: StateView | None = None,
                  state_changed: bool = False, stewards: dict[str, StewardFiles] | None = None,
                  sessions: dict[str, Session] | None = None, hosts: dict[str, HostState] | None = None,
-                 discussion_source: str = "ok", state_source: str = "ok", question: dict | None = None,
+                 state_source: str = "ok", question: dict | None = None,
                  last_responses: dict[str, str] | None = None, panes: dict[str, str] | None = None,
                  spool: Path | None = None) -> None:
         self.now = now
-        self.discussion_rows = ([], []) if discussions is _EMPTY else discussions
         self.state = state
         self.state_changed = state_changed
         self.steward_files = StewardReader(FIXTURES / "conductor").scan() if stewards is None else stewards
         self.sessions = {} if sessions is None else sessions
         self.hosts = {} if hosts is None else hosts
-        self.discussion_source = discussion_source
         self.state_source = state_source
         self.transcript = dict(LAUNCHER_FAILED) if question is None else question
         self.last_responses = {} if last_responses is None else last_responses
@@ -73,8 +65,7 @@ class FakeSources:
     def snapshot_now(self) -> Snapshot:
         """The snapshot of the fields as they stand, made without awaiting and recording no call (Task 36), for a test
         that hands one to a check itself."""
-        return Snapshot(self.now, self.discussion_rows, self.state,
-                        self.state_changed, self.steward_files, self.sessions, self.hosts, self.discussion_source,
+        return Snapshot(self.now, self.state, self.state_changed, self.steward_files, self.sessions, self.hosts,
                         self.state_source)
 
     async def question(self, identity: dict, tool: str | None) -> dict:
@@ -91,10 +82,6 @@ class FakeSources:
 
     async def stewards(self) -> dict[str, StewardFiles]:
         return self.steward_files
-
-    async def discussions(self) -> tuple[list[Discussion], list[Turn]] | None:
-        self.calls.append(("discussions",))
-        return self.discussion_rows
 
     async def output(self, session: Session, known: str | None) -> Output:
         self.calls.append(("output", session.id, known))

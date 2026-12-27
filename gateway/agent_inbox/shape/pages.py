@@ -184,7 +184,7 @@ def prose_message(page: Page, chat_id: str, at: float) -> tuple[str, dict]:
     source key it is stored under, `prose:<the page's key>`, so that the question is one message however many passes
     page it, and after a restart. Its text is the page's detail as the pane showed it (`format` `pane`), cleaned as
     every page's text is (`_served`); its ask is the question as §6.3 finds it (`prose_parts`), else the whole text,
-    since the scanner found a question there; `at` is when the gateway first read the page. No discussion binds it."""
+    since the scanner found a question there; `at` is when the gateway first read the page."""
     text = _served(page.detail)
     message = blank_message(chat_id, None, "agent", ts(at))
     message.update(text=text, format="pane", ask=prose_parts(text)[0] or text)
@@ -193,7 +193,7 @@ def prose_message(page: Page, chat_id: str, at: float) -> tuple[str, dict]:
 
 @names_terminal
 def shape_page(page: Page, *, session: Session | None, positron_hosts: tuple[str, ...], first_seen: float,
-               form: str | None = None, bound: bool = False) -> dict:
+               form: str | None = None) -> dict:
     """The `page:` item of a page: all of it but `seq`, `rev`,
     `display_digest` and `tag`, which the store fills. `session` is the catalog's row for the page's session, None when
     the catalog lacks it; `first_seen` is the item's `since` (C1.1). `form` is the form that the stored item took when
@@ -221,8 +221,7 @@ def shape_page(page: Page, *, session: Session | None, positron_hosts: tuple[str
     scanner withheld from a session, its text the hold's reason and where to answer it) are notices whose ask is the
     text. They stay `routine`, since they ask nothing to protect, block nothing and are never time-sensitive, and the
     steward that a stale STATUS line names is the asker's `steward` and `title` (`stale_steward`). Such a notice shaped
-    with the catalog's row of a session offers that session's chat, unheld (C1.2, `escapes.session_chat_escape`): via
-    its discussion while `bound` says that the session's chat holds an active discussion binding, else by the
+    with the catalog's row of a session offers that session's chat, unheld (C1.2, `escapes.session_chat_escape`), by the
     gateway's direct route; one with no row has no Chat.
     A prose question with no session to name, from the catalog or the scanner, cannot be a chat, which names its
     session: it is a notice that still needs the pane, and says so, and offers no Chat. The engine shapes a prose
@@ -281,7 +280,7 @@ def shape_page(page: Page, *, session: Session | None, positron_hosts: tuple[str
                     risk=assess(ask=ask, options=[], command=None,
                                 context=None if found is None else around_ask(text)))
         item["escapes"]["chat"] = needs_pane_escape(None)  # no route carries it: present, disabled, via null (C1.2)
-        item["chat"] = chat_block(asker["session_id"], "pane", binding=None, turn="john", live_line=None,
+        item["chat"] = chat_block(asker["session_id"], "pane", turn="john", live_line=None,
                                   quick_replies=quick_replies(ask), last_agent_at=item["since"])
         item["marks"]["needs_pane"] = ANSWER_IN_PANE
     else:
@@ -289,7 +288,7 @@ def shape_page(page: Page, *, session: Session | None, positron_hosts: tuple[str
         if page.kind == "question":  # a question that no session could be named for: still the pane's to answer
             item["marks"]["needs_pane"] = ANSWER_IN_PANE
         elif session is not None:  # a stall, an error, a stale STATUS or a held key of a listed session: its chat
-            item["escapes"]["chat"] = session_chat_escape(True, bound)
+            item["escapes"]["chat"] = session_chat_escape(True)
         if (named := stale_steward(page)) is not None:
             asker.update(title=named, steward=named)
     return item

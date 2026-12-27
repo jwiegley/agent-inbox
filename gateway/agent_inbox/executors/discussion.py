@@ -2,13 +2,11 @@
 executor writes one: the source key of each, its delivery, its row of `answers`, and what the end of one makes of its
 chat, unparked, or brought back where the message did not reach its session.
 
-A message is stored under the source key that the chat shaper gives a discussion's turn, `turn:<event>` (Task 22), one
-key for each message, so that no second copy is made. A reply from a notification (C7.3, C7.7) is John's message with
+A message is stored under the source key `turn:<event>` (Task 22), one key for each message, so that no second copy is made. A reply from a notification (C7.3, C7.7) is John's message with
 `via` `ha` and no device: the store keeps its write under the pseudo device (`receipts.writer_of`), and its event is
 `app:ha:<via>:<answer_id>` (`ha_event`, `event_of`), the via the one that its row of `answers` keeps.
 
-Every message goes by the direct route (`executors.conductor`), in a chat that a discussion binds too. (Until CC-271 one
-could be submitted to the director's queue instead, by R2 of the approved copy. None ever was.)"""
+Every message goes by the direct route (`executors.conductor`)."""
 import copy
 import json
 import sqlite3
@@ -66,9 +64,7 @@ def event_of(db: sqlite3.Connection, message: dict) -> str:
 
 
 def turn_key(event: str) -> str:
-    """The source key of John's message in the turn whose event is `event`: the chat shaper's own for that turn,
-    `turn:<event>` (`shape.chats.shape_discussion_chat`), so that a turn of the director's store and the
-    message that the gateway stored for it are one."""
+    """The source key of John's message in the turn whose event is `event`, `turn:<event>`."""
     return f"turn:{event}"
 
 

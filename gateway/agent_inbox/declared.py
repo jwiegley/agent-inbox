@@ -81,7 +81,7 @@ item or on a chat. While hera's last listing failed nothing of it is judged, and
   after the acceptance, it ends what was declared on the chat, which stays where it is, `derived` again.
 - **A chat's decoration ends** too when the agent's next message has joined it, its newest being no longer the
   declared one, nor the page that came first, nor one that the chat held already, nor the declared response itself
-  reaching the chat again as the reply to a send in flight or as a discussion's turn (`_said_more`, `_come_again`),
+  reaching the chat again as the reply to a send in flight (`_said_more`, `_come_again`),
   and when the chat has left the stream: its fields are put back (`_undecorated`).
 - **The session ended**: hera's listing no longer holds it, or holds it `stopped`: `resolved_elsewhere`,
   `session_ended`, a declared chat undecorated.
@@ -515,10 +515,9 @@ def _said_more(db: sqlite3.Connection, row: sqlite3.Row) -> bool:
 
 def _come_again(db: sqlite3.Connection, row: sqlite3.Row, declared: dict, source_key: str, message: dict) -> bool:
     """Whether `message`, an agent's message of the chat stored under `source_key`, is the response that the
-    declaration `row` made the chat's message, `declared`, reaching the chat again by one of its ordinary routes
+    declaration `row` made the chat's message, `declared`, reaching the chat again
     (the coordinator's ruling on Task 9's parked finding): the reply that the direct route matched to a send in
-    flight, John's message or a poll's answer that the session answered with the declared question, or a bound
-    chat's discussion turn of it. Such a message holds the declared response's own words and is not the agent's
+    flight, John's message or a poll's answer that the session answered with the declared question. Such a message holds the declared response's own words and is not the agent's
     next message.
 
     A prose question's page, in the pane's format, is never one: the scanner's sight of the declared question is
@@ -550,7 +549,7 @@ def _undecorated(chat: dict, row: sqlite3.Row) -> dict:
 class Declared:
     """The judging of the declared questions that wait, and of those accepted the evidence by which they leave
     (`_declared_evidence`), mixed into the engine as its private methods, as `Withdrawal` is. It uses the engine's
-    context and sources, its `_store`, its `_bound` and its `_close`. What it keeps between ticks
+    context and sources, its `_store` and its `_close`. What it keeps between ticks
     (`_declared_begin`) is in memory and costs nothing to lose but a read."""
 
     def _declared_begin(self) -> None:
@@ -682,8 +681,7 @@ class Declared:
             capped_now = first and declaration.time_sensitive and capped(self.ctx.db, session.id)
             if first and declaration.options:
                 item = shape_ask(declaration, session=session, since=out.timestamp, body=read.body,
-                                 positron_hosts=self.ctx.cfg.positron_hosts, bound=self._bound(session.id),
-                                 capped=capped_now)
+                                 positron_hosts=self.ctx.cfg.positron_hosts, capped=capped_now)
                 _keep(self.ctx.db, declaration, session, verdict, item["id"], now, response, capped=capped_now)
                 self._store(item, None, now)
                 self._supersede_chat(session.id, out.timestamp, now)
@@ -707,7 +705,7 @@ class Declared:
 
         The chat is the stored `chat:<session>` as the catalog's row of its session now has it
         (`executors.conductor.following`), or, where the store holds none, one made now as a call's is
-        (`made_chat`, `empty`), by the direct route until the tick's discussions shape it. A declaration that still
+        (`made_chat`, `empty`), by the direct route. A declaration that still
         stands on it (`standing`) is ended first (`end`), and its decoration taken off: the fields of PRIOR by its
         own `prior`, and the risk the chat's own as the chat now stands, since another message may be the newest by
         now than at the first's acceptance (`undecorate`). Then the response joins the chat as the agent's
@@ -733,7 +731,7 @@ class Declared:
         db, chat_id = self.ctx.db, f"chat:{session.id}"
         chat = before = get_item(db, chat_id)
         if chat is None:
-            chat = empty(made_chat(session, None, now, binding=None, positron_hosts=self.ctx.cfg.positron_hosts), now)
+            chat = empty(made_chat(session, None, now, positron_hosts=self.ctx.cfg.positron_hosts), now)
         else:
             chat = following(chat, session, None, positron_hosts=self.ctx.cfg.positron_hosts)
         stands = standing(db, chat_id)
@@ -882,11 +880,10 @@ class Declared:
     def _ask_escapes(self, item: dict, now: float) -> dict:
         """`item`, an `open` `ask:` item whose declaration stands, with the escapes that C8.12's table gives it,
         written where they differ from those it has, and the item as it then is: no Reply, and its Chat its
-        session's chat, unheld, by this tick's catalog and bindings (`_reach`; `shape.escapes.session_chat_escape`).
+        session's chat, unheld, by this tick's catalog (`_reach`; `shape.escapes.session_chat_escape`).
         An `ask:` item is shaped once, at its acceptance, and nothing shapes it again, so this is what gives one
         that came back into its run, by Mark read's return or by Mark unread, its Chat again, which the return left
-        present and disabled (`shape.escapes.reopened_escapes`; C1.2), and what makes an open item's Chat follow its
-        session's binding. While hera's last listing failed no declaration is judged, and the Chat stays as it is."""
+        present and disabled (`shape.escapes.reopened_escapes`; C1.2). While hera's last listing failed no declaration is judged, and the Chat stays as it is."""
         wanted = named({**item["escapes"], "reply": None, "chat": session_chat_escape(**self._reach(item))},
                        item["asker"], item["positron"])
         if wanted == item["escapes"]:

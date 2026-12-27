@@ -7,13 +7,8 @@ item that leaves its run, answered or closed, keeps no Reply, and its Chat is it
 (`closed_escapes`); back in its run, its escapes fail closed until its shaper gives it its own again
 (`reopened_escapes`).
 """
-import sqlite3
-
 from agent_inbox.readers.catalog import Catalog
 from agent_inbox.shape.common import named, needs_pane_escape
-from agent_inbox.store import get_item
-
-
 
 
 def _on(via: str) -> dict:
@@ -25,16 +20,13 @@ def _off() -> dict:
     return needs_pane_escape(None)
 
 
-def session_chat_escape(listed: bool, bound: bool) -> dict:
-    """The Chat of an item that is its session's chat, unheld, by C1.2's order: via `discussion` while the session's
-    chat holds an active discussion binding, else via `conductor`, the gateway's direct route, while the catalog lists
-    the session, else present and disabled."""
-    if bound:
-        return _on("discussion")
+def session_chat_escape(listed: bool) -> dict:
+    """The Chat of an item that is its session's chat, unheld (C1.2): via `conductor`, the gateway's direct route,
+    while the catalog lists the session, else present and disabled."""
     return _on("conductor") if listed else _off()
 
 
-def closed_escapes(item: dict, *, listed: bool, bound: bool) -> dict:
+def closed_escapes(item: dict, *, listed: bool) -> dict:
     """The escapes of `item` once it has left its run, answered or closed (C1.2): a chat keeps its own; any other item
     has no Reply, and its Chat, where it has one, is its session's chat, unheld (`session_chat_escape`), so that the
     history's Chat never places a held Chat on a menu or a dialog that is gone."""
@@ -43,7 +35,7 @@ def closed_escapes(item: dict, *, listed: bool, bound: bool) -> dict:
         return escapes
     escapes["reply"] = None
     if escapes["chat"] is not None:
-        escapes["chat"] = session_chat_escape(listed, bound)
+        escapes["chat"] = session_chat_escape(listed)
     return named(escapes, item["asker"], item["positron"])  # which fills its disabled Chat's reason
 
 
@@ -69,18 +61,13 @@ def _reopened(item: dict) -> dict:
     return {**escapes, "reply": _off(), "chat": _off()}
 
 
-def reach(db: sqlite3.Connection, catalog: Catalog | None, session_id: str | None) -> dict:
-    """What a closed item's Chat can reach, `{"listed", "bound"}`: whether the catalog lists the session, and whether
-    the session's stored chat, `chat:<session_id>`, goes by its discussion binding. Both false for no session or no
-    catalog, so that the Chat fails closed."""
-    if session_id is None or catalog is None:
-        return {"listed": False, "bound": False}
-    chat = (get_item(db, f"chat:{session_id}") or {}).get("chat") or {}
-    return {"listed": catalog.session(session_id) is not None,
-            "bound": chat.get("route") == "discussion" and chat.get("binding") is not None}
+def reach(catalog: Catalog | None, session_id: str | None) -> dict:
+    """What a closed item's Chat can reach, `{"listed"}`: whether the catalog lists the session. False for no session
+    or no catalog, so that the Chat fails closed."""
+    return {"listed": session_id is not None and catalog is not None and catalog.session(session_id) is not None}
 
 
 def route_escape(route: str) -> dict:
-    """The Chat of a `chat:` item whose `chat.route` is `route`: enabled by its discussion or by the direct route
-    (`conductor`), and present and disabled for `pane`, which no route carries (C1.2)."""
-    return _on(route) if route in ("discussion", "conductor") else _off()
+    """The Chat of a `chat:` item whose `chat.route` is `route`: enabled by the direct route (`conductor`), and
+    present and disabled for `pane`, which no route carries (C1.2)."""
+    return _on(route) if route == "conductor" else _off()

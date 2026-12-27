@@ -163,7 +163,7 @@ test("aFlagOnARowTakesEveryRowOfItsSessionAtOnceAndWhatItAsksNextUntilHeTakesItO
 
     // Under the flag the session asks something new. hera sends it to the page, which keeps every item she gives it; and it is no row.
     const words = "Is the second bench free for " + info.project.name + "?";
-    later(PROSE, words, { unposted: true });
+    later(PROSE, words);
     scan();
     await expect.poll(async () => (await dump(page)).includes(words), { message: "the page has what the session asked under the flag", timeout: ROW_WAIT_MS }).toBe(true);
     await page.waitForTimeout(1_000);

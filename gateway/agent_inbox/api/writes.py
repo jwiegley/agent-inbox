@@ -1310,7 +1310,7 @@ def _mark_read(ctx: Context, item: dict, device_id: str, now: float, *, noise: b
     the time, once for an item, so that a second Not a question of an item already reported reports nothing more."""
     db = ctx.db
     marked, back_at = mark_read(item, now, ctx.cfg.tz, noise=noise, return_at=return_at(db, item["id"]),
-                                reach=escapes.reach(db, ctx.catalog, item["asker"]["session_id"]))
+                                reach=escapes.reach(ctx.catalog, item["asker"]["session_id"]))
     put_item(db, marked, now, ctx.tag_key)
     set_return_at(db, item["id"], back_at)
     if is_suggested(item):  # he lets the session stand as it is: no goal of its is resumed (CC-234)

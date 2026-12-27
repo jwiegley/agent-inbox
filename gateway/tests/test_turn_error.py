@@ -329,7 +329,7 @@ def sent(tmp_path, *, tool="pi", group=None, positron_hosts=None, stored=True, r
     d = enrol(ctx)
     first = asked() if tool == "pi" else prompt("Status?")
     sending(ctx, record, first)
-    chat = conductor.empty(conductor.made_chat(session, None, float(NOW), binding=None, positron_hosts=()), float(NOW))
+    chat = conductor.empty(conductor.made_chat(session, None, float(NOW), positron_hosts=()), float(NOW))
     if stored:
         with txn(ctx.db):
             put_item(ctx.db, chat, float(NOW), ctx.tag_key)

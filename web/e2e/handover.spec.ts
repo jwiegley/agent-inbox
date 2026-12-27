@@ -26,10 +26,8 @@
 //   comes, the strip says that the message did not go, and the reply is the
 //   chat's draft (CC-236).
 //
-// What hera then does with the name, in a chat that a discussion binds, is
-// e2e/zzz-handover-rows.spec.ts. Here dev-prose is bound to none, whatever
-// its chat holds by then: every message goes by the direct route, is typed
-// bare into the session's pane, and its test ends once the pane holds it.
+// Every message goes by the direct route, is typed bare into the session's
+// pane, and its test ends once the pane holds it.
 //
 // The run has one fleet, which the four projects use one after another: each
 // test asserts requests, ids and hera's lines, never the chat's whole
@@ -244,7 +242,7 @@ test("aMessageQueuedOfflineCarriesTheValueOfItsTap", async ({ fresh, guard, brow
   const { id, shown } = await queuedOffline(page, seen);
 
   // With the page still cut off, hera's chat takes a newer message: the session asks, and a pass pages it.
-  later(PROSE, "Which cache do you mean, " + info.project.name + "?", { unposted: true });
+  later(PROSE, "Which cache do you mean, " + info.project.name + "?");
   scan();
   // hera is in reach again for everything but the send, which alone is held back, cut off, until the document
   // lists the newer message: the send that hera takes is made only after it, so that the case cannot pass because

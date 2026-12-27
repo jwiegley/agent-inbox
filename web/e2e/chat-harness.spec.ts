@@ -100,9 +100,8 @@ test("theTapsRecorderSeesTheDomAtTheClick", async ({ page, profile }, info) => {
 
 // What this shows is what the two signals did to the loop's own process: stopped, by its state in `ps`, and then
 // stopped no more, with a pass by hand ending beside it. It does NOT show that nothing ticks: SIGSTOP stops the
-// loop's process and no child of it, so a pass or a tick that the loop had begun (`dev-scan`, `dev-tick`) runs on
-// to its end under a loop in the state `T`. That the hold works for a whole pass is row 7's proof
-// (zzz-handover-rows.spec.ts, row7ADirectReplyWaitsForTheDiscussionsOwnWriter: a message stays `Saved` for 15 s).
+// loop's process and no child of it, so a pass that the loop had begun (`dev-scan`) runs on to its end under a
+// loop in the state `T`.
 // The loop is let go on in a `finally`: a throw between the two signals would leave the run's one loop stopped for
 // every file after this one.
 test("theLoopHoldsStillAndGoesOn", async () => {
