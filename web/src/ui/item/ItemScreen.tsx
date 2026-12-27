@@ -145,7 +145,7 @@ import type { ChatTaker, ItemKeyState, KeyTaker } from "../keys";
 import { lastHand } from "../look/hand";
 import { menuKeys } from "../look/menuKeys";
 import { flag } from "../side/SessionRow";
-import { mayFocus, writesInPanel } from "../textFocus";
+import { mayFocus, showField, writesInPanel } from "../textFocus";
 import { AnswerBar } from "./AnswerBar";
 import type { BarActions, Boxes, TypedField } from "./AnswerBar";
 import { ConditionSheet } from "./ConditionSheet";
@@ -367,7 +367,14 @@ export function ItemScreen(props: ItemScreenProps): VNode {
     flow.value = pane !== null && box !== null && flowsNow(pane, box, flow.peek());
   };
   useLayoutEffect(fit);
-  useEffect(() => (root.current === null ? undefined : watchFit(root.current, fit)), [current, covered]);
+  useEffect(() => {
+    const pane = root.current;
+    if (pane === null) return undefined;
+    return watchFit(pane, () => {
+      fit();
+      showField(pane);
+    });
+  }, [current, covered]);
   // What he reads stays where he scrolled it while the bar he saw is put in its place, kept (`view.kept`, below):
   // the panel's bar is taken out and the kept one put in, and WebKit, as its numbers say, lays the screen out
   // between the two, the panel its padding tall and what scrolls as much taller (a review 804 px long in a

@@ -25,7 +25,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 import { ASK, askedDevice, controlsOf, endAsk, pressReply } from "./support/ask";
-import { answersOf, HOLD_S, itemWrites, LIST_SETTLE_MS, question, ROW_START, ROW_WAIT_MS, rowButton, rowOf, SETTLE_MS, setVisibility, takeCutLines, takeSelectReports, waitedOut, WRITE_WAIT_MS }
+import { answersOf, HOLD_S, itemWrites, LIST_SETTLE_MS, listedIds, question, ROW_START, ROW_WAIT_MS, rowButton, rowOf, SETTLE_MS, setVisibility, takeCutLines, takeSelectReports, waitedOut, WRITE_WAIT_MS }
   from "./support/page";
 import { readEnv } from "./support/env";
 import { openForm } from "./support/fleet";
@@ -229,6 +229,75 @@ test("onAPhoneTheFieldKeepsTheFocusAsTheKeyboardRisesAndTakesItAgainAtATapOnceTh
   await field.tap();
   await expect(field).toBeFocused();
   await expect(field).toHaveValue(SAID);
+});
+
+// CC-278's review, on the phone projects: he comes to the question from the item beside it, by the bar's arrow, so that the screen laid another item
+// out before it; and the question is six lines long, so that what an iPhone's keyboard leaves, 416 px, holds the bar, the question and the field and
+// no more. The keyboard's stand-in here is the visual viewport alone made as short, the window left whole, as iOS has it. The field is the element he
+// tapped still, and it and its Send are in sight, each what a finger there lands on; the question above scrolls back into sight; and once the
+// keyboard has gone everything stands where it stood.
+const KEYBOARD_LEAVES_PX = 416;
+test("onAPhoneTheFieldAndItsSendAreInSightOverTheKeyboardUnderAQuestionOfSixLines", async ({ fresh, guard, browserName }, info) => {
+  test.skip(!info.project.name.endsWith("-phone"), "the phone projects: a keyboard on the screen");
+  test.setTimeout(TYPED_TEST_MS);
+  const { page, id } = await askedDevice(fresh);
+  // The list held to its polls: a chat's row opens a chat, and a step to a question from there draws the item's screen anew.
+  await page.getByTestId("filter-open").click();
+  await page.locator('[data-testid="filter-kind"]').first().waitFor();
+  for (const kind of ["poll", "ask"]) await page.locator('[data-testid="filter-kind"][data-kind="' + kind + '"]').check();
+  await page.getByTestId("filter-done").click();
+  await expect(page.getByTestId("filter-bar")).toBeVisible();
+  const items = await listedIds(page), at = items.indexOf(id), below = items[at + 1], beside = below ?? items[at - 1];
+  if (at < 0 || beside === undefined) throw new Error("no item stands beside the question");
+  await rowOf(page, beside).getByTestId("row-open").click({ position: ROW_START });
+  const item = page.getByTestId("item"), field = item.getByTestId("bar-text"), send = item.getByTestId("bar-send");
+  await expect(item).toHaveAttribute("data-item", beside, { timeout: ROW_WAIT_MS });
+  await item.getByTestId(below === undefined ? "item-next" : "item-prev").tap();
+  await expect(item).toHaveAttribute("data-item", id, { timeout: ROW_WAIT_MS });
+  await expect(field).toBeVisible();
+  // The fleet asks one question, of a line or two: its heading is made longer in the page, to the six lines a heading shows whole.
+  const heading = item.locator(".item-ask");
+  await heading.evaluate((element) => {
+    const said = element.textContent ?? "", line = parseFloat(getComputedStyle(element).lineHeight);
+    while (element.getBoundingClientRect().height < 5.5 * line) element.firstChild!.textContent += " " + said;
+  });
+  await field.evaluate((element) => { Reflect.set(window, "__field", element); });
+  const keyboard = (left: number | null): Promise<void> => page.evaluate((height) => {
+    const seen = window.visualViewport;
+    if (seen === null) throw new Error("no visual viewport");
+    if (height === null) Reflect.deleteProperty(seen, "height");
+    else Object.defineProperty(seen, "height", { configurable: true, get: () => height });
+    seen.dispatchEvent(new Event("resize"));
+  }, left);
+  const stood = [await boxOf(heading), await boxOf(field), await boxOf(send)];
+  await field.tap();
+  await expect(field).toBeFocused();
+  await keyboard(KEYBOARD_LEAVES_PX);
+  await expect(page.locator(":root")).toHaveAttribute("data-keyboard", "open");
+  await waitedOut(page, SETTLE_MS);
+  expect(await field.evaluate((element) => Reflect.get(window, "__field") === element), "the field he tapped still stands").toBe(true);
+  await expect(field).toBeFocused();
+  await page.keyboard.type(SAID);
+  // Each is whole between the bar and the keyboard, and is what a finger at its middle lands on.
+  const bar = await boxOf(item.locator(":scope > .bar"));
+  for (const part of [field, send]) {
+    const [, top = 0, , height = 0] = await boxOf(part);
+    expect([top >= bar[1]! + bar[3]!, top + height <= KEYBOARD_LEAVES_PX], "in sight, from " + String(top) + " to " + String(top + height)).toEqual([true, true]);
+    expect(await part.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      return element.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    })).toBe(true);
+  }
+  await expect(send).toBeEnabled();
+  await heading.evaluate((element) => element.scrollIntoView({ block: "start" }));
+  expect((await boxOf(heading))[1], "the question's top is under the bar again").toBeGreaterThanOrEqual(bar[1]! + bar[3]!);
+  await expect(field).toHaveValue(SAID);
+  await field.evaluate((element) => { element.blur(); });
+  await keyboard(null);
+  await expect(page.locator(":root")).not.toHaveAttribute("data-keyboard");
+  await waitedOut(page, SETTLE_MS);
+  expect([await boxOf(heading), await boxOf(field), await boxOf(send)], "everything stands where it stood").toEqual(stood);
+  await takeSelectReports(guard, browserName, 1);
 });
 
 // CC-210. The filter by kind knows the question from a poll: beside dev-ask's

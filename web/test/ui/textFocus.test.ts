@@ -87,6 +87,14 @@ describe("a text box's focus on a touch screen", () => {
     expect([one.state.blurs, button.state.blurs]).toEqual([1, 0]);
   });
 
+  it("underTheKeyboardAnItemScrollsAsAWholeSoThatItsFieldAndSendCanBeReached", () => {
+    const sheet = readText("src/styles/item.css"), open = ':root[data-keyboard="open"] ';
+    expect(sheet).toContain(open + ".item {\n  overflow: hidden auto;");
+    expect(sheet).toContain(open + ".item > .bar {\n  position: sticky;\n  top: 0;\n}");
+    expect(sheet).toContain(open + '.item:not([data-context-behind="true"]) > .panel {\n  max-height: none;\n  overflow-y: visible;\n}');
+    expect(readText("src/ui/textFocus.ts")).toContain('(field.closest(".item-typed") ?? field).scrollIntoView({ block: "nearest" });');
+  });
+
   it("itHearsNothingUnderAMouseAndNothingOnceEnded", () => {
     const mouse = page(), touch = page();
     watchTextFocus(false, mouse.stands);

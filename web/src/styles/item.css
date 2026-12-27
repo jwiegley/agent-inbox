@@ -122,6 +122,29 @@
   overscroll-behavior: contain;
 }
 
+/* Under a phone's keyboard the panel stays pinned while he writes in its
+   field (CC-278; ItemScreen.tsx, `fit`), and a long question over it leaves
+   the field, or its Send, below what the keyboard leaves of the pane. The
+   item then scrolls as a whole, its bar staying, and the panel has the
+   height of what it holds. No part is moved or drawn anew for it, and with
+   the keyboard gone nothing is out of the pane and the item stands as it
+   stood. One page has no more than the pane, and scrolls in itself. */
+:root[data-keyboard="open"] .item {
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scroll-padding-top: calc(var(--bar-min) + env(safe-area-inset-top) + 1px);
+}
+
+:root[data-keyboard="open"] .item > .bar {
+  position: sticky;
+  top: 0;
+}
+
+:root[data-keyboard="open"] .item:not([data-context-behind="true"]) > .panel {
+  max-height: none;
+  overflow-y: visible;
+}
+
 /* What scrolls: the header, the context and the Options block, one under
    another, no wider than a column of reading. */
 .item-scroll {

@@ -51,6 +51,14 @@ export function writesInPanel(pane: { contains(el: Element): boolean }, focused:
   return focused !== null && isTextField(focused) && pane.contains(focused) && focused.closest(".panel") !== null;
 }
 
+// The field that he writes in, in the panel of `pane`, brought into sight with its Send over the keyboard, as far as it is out of it: called as
+// the height that the keyboard leaves changes, and at no drawing, so that a place he scrolled to stays (styles/item.css lets the item scroll then).
+export function showField(pane: HTMLElement): void {
+  const field = document.activeElement;
+  if (!browserPage.keyboard() || field === null || !writesInPanel(pane, field)) return;
+  (field.closest(".item-typed") ?? field).scrollIntoView({ block: "nearest" });
+}
+
 // An event, as much of it as the watch reads.
 export interface FocusEventSeen { readonly type: string; readonly timeStamp: number; readonly target: unknown; readonly pointerType?: string }
 

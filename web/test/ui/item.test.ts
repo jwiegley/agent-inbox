@@ -1787,7 +1787,7 @@ describe("the frame's place for the item (3.2)", () => {
       for (const [property, value] of Object.entries(rule.decls))
         if (/color$|^border(?:-top)?$|^background/.test(property)) expect(value, rule.selector + " { " + property + " }").toMatch(/^(?:0|(?:1px solid )?var\(--[a-z0-9-]+\))$/);
     expect(sheet.filter((rule) => rule.selector.includes("data-context")).map((rule) => rule.selector)).toEqual([
-      '.item[data-context-behind="true"] > .item-top', '.item:not([data-context-behind="true"]) > .panel', '.item[data-context-behind="true"]', '.item[data-context-behind="true"] > .bar', '.item[data-context-behind="true"] > .freshness-room',
+      '.item[data-context-behind="true"] > .item-top', '.item:not([data-context-behind="true"]) > .panel', ':root[data-keyboard="open"] .item:not([data-context-behind="true"]) > .panel', '.item[data-context-behind="true"]', '.item[data-context-behind="true"] > .bar', '.item[data-context-behind="true"] > .freshness-room',
       '.item[data-context-behind="true"] > .item-scroll', '.item[data-context-behind="true"] > .panel',
       '.item[data-context-behind="true"] > .laid-over', '.item[data-context-behind="true"] > .foot-band', '.item[data-context-behind="true"] > .item-was',
       '.item[data-context-front="true"] > .panel > :not(.item-bar):not(.panel-kept)', '.item[data-context-front="true"] > .panel .item-bar > :not(.item-escapes)']);
@@ -2176,7 +2176,9 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     // And in two that give a text field the focus inside the press that asked for it, so that a phone raises its keyboard (CC-278): the field of
     // a typed answer that the list asked for, and the box his press on `Submit custom response` opened. Neither is of an armed answer.
     expect(text.match(/useLayoutEffect/g)).toHaveLength(10);
-    // The panel is not moved while its field is written in.
+    // The panel is not moved while its field is written in, and the field is brought into sight as the keyboard takes its height, and at no drawing.
+    expect(text).toContain("    return watchFit(pane, () => {\n      fit();\n      showField(pane);\n    });\n");
+    expect(text.match(/showField\(/g)).toHaveLength(1);
     expect(text).toContain("if (pane !== null && fitted.current === laid && writesInPanel(pane)) return;");
     expect(text).toContain("  const awaits = view?.awaits === true;\n  useLayoutEffect(() => {\n    page.current.onAwaits?.(awaits);\n    return () => page.current.onAwaits?.(false);\n  }, [awaits]);\n"
       + "  useLayoutEffect(() => {\n    page.current.onShows(");
