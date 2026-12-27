@@ -2665,7 +2665,7 @@ def tick_once(ctx, at):
     judged, and rule 9 says nothing of any session."""
     from agent_inbox.engine import Engine
     from tests.fakes import FakeSources
-    run(Engine(ctx, FakeSources(now=at, router_rows=[], stewards={}, hosts={})).tick())
+    run(Engine(ctx, FakeSources(now=at, stewards={}, hosts={})).tick())
 
 
 @pytest.mark.parametrize("source", ["discussion", "conductor"])
@@ -2741,12 +2741,14 @@ def test_a_reply_does_not_bring_a_discussions_chat_back_beside_a_question_of_its
     ctx, d = sent_message(tmp_path)
     session = steward_session(ctx)
     put_item(ctx.db, {**get_item(ctx.db, STEWARD_CHAT), "source": "discussion"}, float(NOW), ctx.tag_key)
-    card = session_item(ctx, "qna:00000000aaaa", "poll", "menu", session.id, ts(NOW), stream="blocking")
+    card = session_item(ctx, "page:" + "a" * 32, "poll", "menu", session.id, ts(NOW), stream="blocking")
+    card["native"]["tool_use_id"] = "toolu_q"                          # a call of the session's own
+    card = put_item(ctx.db, card, float(NOW), ctx.tag_key)
     ctx.engine = engine = Engine(ctx, None)
 
     def tick(at):
         ctx.clock.t = at
-        engine.sources = FakeSources(now=at, router_rows=None, stewards={}, hosts={}, discussions=None)
+        engine.sources = FakeSources(now=at, stewards={}, hosts={}, discussions=None)
         run(engine.tick())
 
     def in_stream(after):

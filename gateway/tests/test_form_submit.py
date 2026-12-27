@@ -627,13 +627,13 @@ def test_the_writes_level_is_the_highest_of_the_questions_that_it_answers(tmp_pa
     assert item["risk"]["level"] == "routine"                        # the item's own risk is its first step's
     assert [question["risk"] for question in item["form"]["questions"]] == ["routine", "protected"]
     both = body_of(ctx, PI_ID, [{"choice": "1"}, {"choice": "1"}])
-    assert _check_form(ctx, item, _given(both), None, None, ctx.clock.now())[1] == "protected"
+    assert _check_form(ctx, item, _given(both), None, ctx.clock.now())[1] == "protected"
     first = {**both, "form": {**both["form"], "answers": [{"choice": "1"}]}}   # were it the first alone: routine
     questions = item["form"]["questions"][:1]
     assert _check_form(ctx, {**item, "form": {**item["form"], "questions": questions}},
                        _given({**first, "form": {**first["form"], "digest": form_digest(
                            {**item, "form": {**item["form"], "questions": questions}})}}),
-                       None, None, ctx.clock.now())[1] == "routine"
+                       None, ctx.clock.now())[1] == "routine"
 
 
 @pytest.mark.parametrize("item_id,answers", [(SHED_ID, SHED), (PICNIC_ID, [{"choice": "1"}])])

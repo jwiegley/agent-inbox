@@ -373,10 +373,10 @@ def test_a_reader_that_says_nothing_of_panes_changes_nothing_and_an_item_that_le
 
 
 def test_only_an_own_calls_item_leaves_by_the_proof(tmp_path):
-    from tests.test_piasks import card
+    from tests.test_piasks import PAGED, menu_page
     ctx, engine = engine_of(tmp_path)
     tick(ctx, engine, T0, NONE)
-    card(ctx)                                                        # a router card of the same session
+    menu_page(ctx)                                                   # a page of the scanner's of the same session
     gone(ctx)
     tick(ctx, engine, T0 + 10, None, sessions={})
-    assert state_of(ctx, "qna:00000000aaaa")[0] == "open"            # rule 9's own bound is its only way out
+    assert state_of(ctx, PAGED)[0] == "open"            # rule 9's own bound is its only way out

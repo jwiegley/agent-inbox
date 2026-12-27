@@ -1,10 +1,10 @@
 # gateway/tests/test_server.py
-import json, plistlib, subprocess
+import json, plistlib, subprocess, shutil
 from pathlib import Path
 from agent_inbox.server import startup
-from agent_inbox.store import put_item, get_item
-from agent_inbox.readers.routerstore import RouterRow
-from tests.helpers import run, make_ctx, router_row, records, accept_into
+from agent_inbox.launch import data_dir
+from agent_inbox.store import put_item, get_item, open_items
+from tests.helpers import run, make_ctx, records, accept_into
 
 FIX = Path(__file__).parent / "fixtures"
 T0 = 1794090010.0
@@ -21,7 +21,6 @@ def test_restart_drops_holds_and_calls_no_owner(tmp_path):
     d1(ctx, "qna:000000000001", "000000000001", "held")
     ctx.holds.place("7c1e2b9a40d3", "answer", "qna:000000000001", 3000, T0)
     d1(ctx, "qna:000000000002", "000000000002", "sending")    # as an old store may hold one: no call answers it now
-    ctx.read_row = lambda qid: RouterRow(**router_row(id=qid, status="recorded", choice=1))
     async def no_calls(argv, **kw):
         calls.append(argv)
         raise AssertionError("startup must not call an owner")
@@ -30,7 +29,7 @@ def test_restart_drops_holds_and_calls_no_owner(tmp_path):
     report = run(startup(ctx))
     assert (report["holds_dropped"], report["sends_settled"]) == (1, 0) and calls == []
     assert get_item(ctx.db, "qna:000000000001")["reason"]["text"] == "Not sent: gateway restarted"
-    assert get_item(ctx.db, "qna:000000000002")["state"] == "sending"   # the engine's first tick follows its row
+    assert get_item(ctx.db, "qna:000000000002")["state"] == "sending"   # the engine's first tick closes it (CC-276)
 
 
 def test_plist():
@@ -60,13 +59,11 @@ from agent_inbox.ids import new_token
 from agent_inbox.logrule import setup_logging
 from agent_inbox.model import blank_message
 from agent_inbox.readers.catalog import Catalog
-from agent_inbox.readers.routerstore import read_row
 from agent_inbox.receipts import line_receipt
 from agent_inbox.routercopy import CopyGuard
 from agent_inbox.sources import LiveSources
 from agent_inbox.store import get_messages, put_message
-from tests.helpers import (CTX_NOW, enrol, enrol_web, fake_runner, fixture_sources, kept_as, make_router_db,
-                           router_store_of, sign_headers, web_toml)
+from tests.helpers import (CTX_NOW, enrol, enrol_web, fake_runner, fixture_sources, kept_as, sign_headers, web_toml)
 from tests.test_discussion_chat import CHAT, DISC, chat
 from tests.test_steward_answers import STQ, cut_off_send, in_flight
 
@@ -337,8 +334,6 @@ def test_build_context_makes_one_context_whose_parts_share_the_engines_sources_a
         assert (isinstance(ctx.copy, CopyGuard), isinstance(ctx.catalog, Catalog),
                 isinstance(ctx.health_checks, Health), ctx.health()["gateway"]["env"]) == (True, True, True, "dev")
         assert ctx.tag_key == (tmp_path / "tag.key").read_bytes() and len(ctx.tag_key) == 32  # the development key
-        director = tmp_path / "fleet/director"  # the development fleet's stores, never the live conductor's
-        assert (ctx.read_row.func, ctx.read_row.args) == (read_row, (director / "discord-qna.sqlite3",))
         held = ctx.holds.place(DEVICE, "read", CARD, 3000, T0)
         for listener in ctx.engine.listeners:  # the holds hear the engine: an item it closes drops its holds
             listener(CARD, None)
@@ -484,14 +479,13 @@ def test_serving_binds_a_listener_it_could_not_once_its_address_can_be_trying_ag
 
 def test_the_first_tick_after_a_start_follows_the_first_listing_and_writes_no_item_event(tmp_path, monkeypatch):
     ctx = serving_ctx(tmp_path, monkeypatch)
-    store = router_store_of(ctx.cfg, tmp_path)
-    store.parent.mkdir(parents=True, exist_ok=True)
-    # a pending card at local/ares-pipeline, a session of John's own group, from Codex, whose card rests on the router's
-    # parse alone, so that no program is run to shape it
-    make_router_db(store, [router_row(snapshot={**router_row()["snapshot"], "tool": "codex"})])
+    director = data_dir(ctx.cfg)
+    director.mkdir(parents=True, exist_ok=True)
+    # a menu that the scanner pages at local/ares-pipeline, a session of John's own group
+    shutil.copy(FIX / "state_pass.json", director / "state.json")
     run(server.startup(ctx)); run(ctx.engine.tick())
-    assert (get_item(ctx.db, "qna:2b3b5c56de32")["state"], get_item(ctx.db, "qna:2b3b5c56de32")["positron"]) == (
-        "open", False)
+    menu = next(item for item in open_items(ctx.db) if item["source"] == "menu")
+    assert (menu["asker"]["session_id"], menu["positron"]) == ("0a1b2c3d-1794000000", False)
     head = ctx.db.execute("SELECT MAX(seq) FROM events").fetchone()[0]
     replies = {("list",): json.loads((FIX / "catalog_list.json").read_text()), ("remote", "list"): [],
                ("conductor", "status"): json.loads((FIX / "conductor_status.json").read_text())}

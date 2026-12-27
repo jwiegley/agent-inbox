@@ -71,6 +71,7 @@ route's reply, nor a prose question that the scanner paged brings it back (`With
 """
 import copy
 import json
+import re
 import sqlite3
 from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING
@@ -84,7 +85,6 @@ from agent_inbox.notify.policy import arrive_again, level_of
 from agent_inbox.readers.scanstate import location_clean
 from agent_inbox.readers.wardenheld import SEND_OP as WARDEN_OP
 from agent_inbox.receipts import writer_of
-from agent_inbox.shape.cards import pending_calls
 from agent_inbox.shape.chats import shown_digest
 from agent_inbox.shape.fleet import halted
 from agent_inbox.shape.pages import local_only
@@ -95,6 +95,10 @@ from agent_inbox.suggested import SEND_OP as SUGGESTED_OP
 if TYPE_CHECKING:  # the context's own module needs nothing of this one
     from agent_inbox.context import Context
 
+# A tool_use_id as `thread_transcript.py` reads one: Claude's `toolu_`, then the characters of the reader's TOKEN,
+# `[A-Za-z0-9_.-]`, 160 in all at most (director/thread_transcript.py:36).
+_TOOL_USE_ID = re.compile(r"toolu_[A-Za-z0-9_.-]{1,154}")
+_READS = ("pending", "completed")  # `thread_transcript.py`'s outcomes of a `question` read that read the transcript
 GONE_AFTER_S = 120.0  # rule 9: a session is gone once the listings have shown it gone for this long, and twice
 # A message of John's that its route has yet to type into its session (C2.2's delivery states): in its hold, being
 # sent, or saved with the director, whose worker has not sent it yet.
@@ -116,15 +120,14 @@ PAGED_LETTERS_LEAST = 16  # a page of fewer letters and digits than this is no e
 _SHOWN = "shown:"  # and of a message that the director showed after a hold (C8.3)
 READING_BACK_S = 3600.0  # rule 11: a chat stored closed while the model's reading was to come is looked at this long
 # One row for one question: a chat that a question of its session took out comes back no sooner than this after a
-# question of the session last stood, so that a card and a Pi call's own item hand over to each other, and a card
-# follows a card, without the chat showing between them. It is the reader of Pi's files' pace for a remote, so that
-# a reading made after a card went is in hand by then.
+# question of the session last stood, so that one call's item follows another without the chat showing between them. It
+# is the reader of Pi's files' pace for a remote.
 QUESTION_QUIET_S = 30.0
 UNDER_QUESTION = "chats_under_question"  # meta's key: the ids of the chats that a question of their session took out
 # A row of `items` that is a question of its session standing (`Currency._note_questions`), its one parameter
 # IN_FLIGHT_STATES as JSON
-QUESTION = ("(stream IS NOT NULL OR state IN (SELECT value FROM json_each(?))) AND ((id >= 'qna:' AND id < 'qna;') OR "
-            "(id >= 'page:' AND id < 'page;' AND json_extract(data, '$.native.tool_use_id') IS NOT NULL))")
+QUESTION = ("(stream IS NOT NULL OR state IN (SELECT value FROM json_each(?))) AND id >= 'page:' AND id < 'page;' "
+            "AND json_extract(data, '$.native.tool_use_id') IS NOT NULL")
 
 
 def in_flight(db: sqlite3.Connection, item: dict) -> bool:
@@ -146,13 +149,49 @@ def in_flight(db: sqlite3.Connection, item: dict) -> bool:
                       (item["id"], json.dumps(_ON_ITS_WAY))).fetchone() is not None
 
 
+def _dicts(value: object) -> bool:
+    return isinstance(value, list) and all(isinstance(entry, dict) for entry in value)
+
+
+def _pending_calls(transcript: dict) -> list[dict] | None:
+    """The pending AskUserQuestion calls of a `question` result, as `thread_transcript.py` gives them: each with its
+    `tool_use_id`, in the form the reader gives one (`_TOOL_USE_ID`), and its `questions`; each question with its
+    text, its `options` and, if it has one, its boolean `multiSelect`, as Claude wrote it; each option with a `label`
+    and, if it has one, a `description`. The texts, the labels and the descriptions are text. A held read has none,
+    nor has the launcher's failure, which lacks the key. None for anything else: a result in another shape joins
+    nothing, so that no item serves an id the reader would not have given."""
+    calls = transcript.get("pending_questions", [])
+    if not (_dicts(calls) and all(isinstance(call.get("tool_use_id"), str)
+                                  and _TOOL_USE_ID.fullmatch(call["tool_use_id"]) and _dicts(call.get("questions"))
+                                  for call in calls)):
+        return None
+    for question in (question for call in calls for question in call["questions"]):
+        if not (isinstance(question.get("question"), str) and isinstance(question.get("multiSelect", False), bool)
+                and _dicts(question.get("options"))
+                and all(isinstance(choice.get("label"), str) and isinstance(choice.get("description"), str | None)
+                        for choice in question["options"])):
+            return None
+    return calls
+
+
+def pending_calls(result: dict) -> list[dict] | None:
+    """The calls that a `question` read shows pending, for `went_on`: the read's `pending_questions`
+    when it read the transcript, its `outcome` `pending` or `completed`, and names them, in the reader's form
+    (`_pending_calls`), an empty list for a transcript with no call pending. None for anything else, which
+    proves nothing of any call: a held read, the launcher's failure, any other outcome, a result that lacks the key,
+    and a list out of the reader's form."""
+    if result.get("outcome") not in _READS or "pending_questions" not in result:
+        return None
+    return _pending_calls(result)
+
+
 def went_on(result: dict, chat: dict, said: dict[str, tuple[str, str, str]]) -> bool:
     """Whether `result`, a `question` read of the session of the open chat `chat` whose newest request is one that
     the chat knows, shows that the session went on by itself since it asked (rule 10):
 
     - its `outcome` is `pending` with no call pending, `pending_questions` an empty list in the reader's form
-      (`shape.cards.pending_calls`): it is at work again, with no question of its own open. A read that shows a
-      call pending proves nothing here, since that question has a card of its own, or is this one;
+      (`pending_calls`): it is at work again, with no question of its own open. A read that shows a
+      call pending proves nothing here, since that question has an item of its own, or is this one;
     - its `outcome` is `completed` under a `request_id` and a `message_id` other than those of the first such read
       made since the chat's newest agent message, which `said` keeps by the chat's id with the chat's `since`: it
       has said more under the same request, and stopped again. The first read after a new agent message proves
@@ -186,7 +225,7 @@ def judged_for_asking(item: dict) -> bool:
     """Whether `item` is one that rule 11 judges (J93): the chat of a session whose questions the director bound as
     discussions (`source` `discussion`), and a chat of any source while its newest agent message is a prose
     question that the scanner paged and the engine folded into it (`folded_question`; CC-9), but neither while a
-    declaration decorates it (`shape` `declared`; C8.12). A card, a steward's question and a notice are never
+    declaration decorates it (`shape` `declared`; C8.12). A steward's question and a notice are never
     judged, nor is a chat of the direct route's own while it holds only John's own conversation with its
     session."""
     return (item["chat"] is not None and item["shape"] != "declared"
@@ -486,8 +525,8 @@ class Currency:
         self._boxes_noted: dict[str, tuple[str, str]] = {}
 
     def _note_questions(self, snap: Snapshot) -> None:
-        """Note, once a tick and before the chats are registered, the sessions that have a question standing: a
-        router card or the item of a Pi session's own `ask_user` call (C8.13), in the stream or with its answer on
+        """Note, once a tick and before the chats are registered, the sessions that have a question standing: the
+        item of a session's own call (C8.13), in the stream or with its answer on
         its way. One query, whatever the number of chats."""
         rows = self.ctx.db.execute(f"SELECT DISTINCT session_id FROM items WHERE session_id IS NOT NULL AND {QUESTION}",
                                    (json.dumps(IN_FLIGHT_STATES),))
@@ -509,12 +548,12 @@ class Currency:
 
         A session is in at the first tick that finds it so, and that tick's time is kept. It is out when a pass
         reads the page's place cleanly and lists the page no more, when another page takes its place, which
-        begins its own count, when a question of the session stands, a call's own item or a card, or a reading
+        begins its own count, when a question of the session stands, a call's own item, or a reading
         shows a call of it pending, and when the catalog lists the session no more. A pass that lists no page
         there because it could not read the place takes nothing out, nor does a tick with no pass to read.
 
         The log has one line for each such box, `chat.box_unread`: the chat's id, the reader's reading of the
-        session then, a code of `piasks.CARD_WHY` as `card.unclaimed` has it, and the note's own word, `box` or
+        session then, a code of `piasks.BOX_WHY`, and the note's own word, `box` or
         `form`; no word of the page. By it the boxes that no item carried are counted by why none did."""
         from agent_inbox.shape.pages import box_noted  # which imports the fixed rule's module, as this one does
         from agent_inbox.withdrawal import _as_served  # which imports this module
@@ -528,7 +567,7 @@ class Currency:
             note = box_noted(page)
             if note is None or page.owner not in snap.sessions or asked(page.owner):
                 continue
-            chat = get_item(self.ctx.db, f"chat:{page.owner}")  # which holds a card's page and a discussion's never
+            chat = get_item(self.ctx.db, f"chat:{page.owner}")  # which holds a discussion's page never
             if chat is not None and folded_question(chat) and chat["native"].get("dedupe_key") == page.key:
                 found[page.owner] = (page.key, chat["native"]["location"], note)
         for session_id in list(waits):
@@ -545,7 +584,7 @@ class Currency:
             waits[session_id] = (snap.now, session.host)
             self._boxes_noted[session_id] = (key, location)
             log_event("chat.box_unread", item=f"chat:{session_id}", note=note,
-                      why=self._unclaimed(session, p.started_at, snap))
+                      why=self._unclaimed(session, p.started_at))
 
     def _under_question(self, chat: dict, now: float, *, entering: bool) -> bool:
         """Whether a question of its session keeps `chat` out of the stream (C1.8, "One row for one question"):
@@ -554,8 +593,7 @@ class Currency:
         open chat leaves only while a question of its session stands, as this tick noted (`_note_questions`). A
         chat that would enter or come back (`entering`) is kept out for longer, so that it does not show between
         two rows of one box: also while a question of the session stood under QUESTION_QUIET_S ago; and while the
-        reader of Pi's files shows a call of the session pending, whose item a card's leaving is about to
-        bring.
+        reader of Pi's files shows a call of the session pending.
 
         And every chat of a session whose reading shows a call that pi-warden held waiting on the user
         (`piasks.NativeAsks._warden_holds`): there the agent's question is its own prose, the newest message of
@@ -868,7 +906,7 @@ class Currency:
     def _session_back(self, snap: Snapshot) -> None:
         """Each item that left with its session, `session_ended`, whose session a listing of its host that was got
         names again, neither archived nor halted, and whose source still holds its question open
-        (`Withdrawal._held_open`: a card's router row, a steward's ledger, the pass's pages, a session's menu, a
+        (`Withdrawal._held_open`: a steward's ledger, the pass's pages, a session's menu, a
         declaration that stands), back in the stream. One whose source let it go, or cannot be read, stays out,
         and so does a chat, which comes back when its agent speaks again (design section 7.3)."""
         listed = [session.id for session in snap.sessions.values() if not (session.archived or halted(session))

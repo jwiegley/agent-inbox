@@ -1229,7 +1229,7 @@ def _limit_runs(cfg: Config) -> bool:
     return _tmux(cfg, "has-session", "-t", f"={_target(LIMIT_MENU)}").returncode == 0
 
 
-def declare(cfg: Config, title: str, argv: list[str], *, menu: bool = False) -> str:
+def declare(cfg: Config, title: str, argv: list[str]) -> str:
     """A question declared for the fixture session `title`, as the session would declare it from its pane by running
     `tools/inbox-declare` with the arguments `argv` (`dev-fleet declare`; C4.6, C8.12): the record that the tool's
     own `build_record` makes of them, its `tmux_session` the fixture's and its `at` the time now, written by the
@@ -1239,8 +1239,7 @@ def declare(cfg: Config, title: str, argv: list[str], *, menu: bool = False) -> 
     Then the session asks: the response DECLARED_LEAD and the record's ask, said DECLARED_AFTER_S after the record's
     `at`, is made the session's live response with that time and appended to its transcript as the assistant's turn
     that ends, as the stand-in's `session send` says a reply, the live response first (`fake_cli._talk_back`). The
-    record is in the spool before the session asks, as a declaring session's is. With `menu`, the record alone is
-    written, and nothing of the session changes: its question is the menu that `rearm_menu` opens after it.
+    record is in the spool before the session asks, as a declaring session's is.
 
     Nothing is written for a production configuration, a title that is no pane fixture's, a fleet that is not
     written, a tool that is not at INBOX_DECLARE, which the error names, or arguments that the tool refuses, whose
@@ -1255,8 +1254,7 @@ def declare(cfg: Config, title: str, argv: list[str], *, menu: bool = False) -> 
         tool.write_record(record, spool_dir(cfg))
     except tool.Refused as refused:
         raise FleetError(f"inbox-declare: {refused}; nothing declared") from None
-    if not menu:
-        _say(cfg, fixture, row, DECLARED_LEAD + record["ask"], now + DECLARED_AFTER_S)
+    _say(cfg, fixture, row, DECLARED_LEAD + record["ask"], now + DECLARED_AFTER_S)
     return record["id"]
 
 

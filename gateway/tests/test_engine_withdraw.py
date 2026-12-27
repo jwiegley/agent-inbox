@@ -2,137 +2,58 @@
 import dataclasses, json
 from pathlib import Path
 from agent_inbox.engine import Engine
-from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.scanstate import parse_pass, StateView
 from agent_inbox.readers.catalog import HostState, parse_session
 from agent_inbox.readers.stewards import parse_decisions
-from agent_inbox.store import get_item, meta_get, put_item
+from agent_inbox.store import get_item, put_item
 from tests.fakes import FakeSources
-from tests.helpers import run, router_row, make_ctx
+from tests.helpers import run, make_ctx, session_item
 from tests.helpers import scripted_polls  # noqa: F401  (autouse: this file scripts what a poll answers)
 
 FIX = Path(__file__).parent / "fixtures"
 T0 = 1794090010.0
 RAW = json.loads((FIX / "state_pass.json").read_text())["last_full_monitor_pass"]
 SESSIONS = {s.id: s for s in (parse_session(r, "hera", None) for r in json.loads((FIX / "catalog_list.json").read_text()))}
-ROW = router_row()
 TRANSCRIPT = json.loads((FIX / "transcript_menu.json").read_text())
 
-def snap(rows, raw=RAW, hosts=None, changed=True, now=T0):
-    return FakeSources(now=now, router_rows=None if rows is None else [RouterRow(**r) for r in rows], sessions=SESSIONS,
+MENU = next(page.item_id for page in parse_pass(RAW, "America/Los_Angeles").pages if page.kind == "question")
+
+def snap(raw=RAW, hosts=None, changed=True, now=T0):
+    return FakeSources(now=now, sessions=SESSIONS,
                        hosts=hosts or {"hera": HostState(True, 0.0, now)}, question=TRANSCRIPT,
                        state=StateView(2, parse_pass(raw, "America/Los_Angeles"), {}), state_changed=changed)
 
 def settle(tmp_path, *later):
     ctx = make_ctx(tmp_path)
-    engine = Engine(ctx, snap([ROW], changed=False))
+    engine = Engine(ctx, snap())
     run(engine.tick())
     for s in later:
         engine.sources = s
         run(engine.tick())
     return ctx, engine
 
-def test_discord_answer_withdraws(tmp_path):
-    ctx, _ = settle(tmp_path, snap([{**ROW, "status": "recorded", "reply": "1435990000000000000"}], changed=False))
-    item = get_item(ctx.db, "qna:2b3b5c56de32")
-    assert (item["state"], item["stream"], item["reason"]["text"]) == ("answered_on_discord", None, "Answered on Discord")
-
-def test_superseded_and_gone(tmp_path):
-    newer = router_row(id="dddddddddddd", created=ROW["created"] + 60)
-    ctx, _ = settle(tmp_path, snap([{**ROW, "status": "resolved_elsewhere"}, newer], changed=False))
-    assert get_item(ctx.db, "qna:2b3b5c56de32")["reason"]["code"] == "superseded"
-    assert get_item(ctx.db, "qna:dddddddddddd")["marks"]["reread_at"] is not None
-    later = {**RAW, "timestamp": "2026-11-07T14:21:00", "completed_at": "2026-11-07T14:21:30",
-             "questions": [q for q in RAW["questions"] if q["where"] != "local/ares-pipeline"]}
-    ctx2, _ = settle(tmp_path / "b", snap([ROW], raw=later, now=T0 + 90))
-    assert get_item(ctx2.db, "qna:2b3b5c56de32")["reason"]["code"] == "question_gone"
-
-def test_unreachable_host_withdraws_nothing(tmp_path):
-    remote = {**ROW, "location": "clio/huquq-dryrun", "identity": {**ROW["identity"], "host": "clio", "remote": "clio"}}
-    later = {**RAW, "timestamp": "2026-11-07T14:21:00", "completed_at": "2026-11-07T14:21:30", "questions": []}
-    hosts = {"hera": HostState(True, 0.0, T0), "clio": HostState(False, T0, None)}
-    ctx = make_ctx(tmp_path)
-    engine = Engine(ctx, snap([remote], hosts=hosts, changed=False))
-    run(engine.tick())
-    engine.sources = snap([remote], raw=later, hosts=hosts, now=T0 + 90)
-    run(engine.tick())
-    item = get_item(ctx.db, "qna:2b3b5c56de32")
-    assert (item["state"], item["stream"]) == ("open", "blocking")
-
-def test_missed_router_read_changes_nothing(tmp_path):
-    ctx, _ = settle(tmp_path, snap(None, changed=False, now=T0 + 200))
-    assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "open"
-
-def test_a_missed_router_read_is_no_evidence_for_a_return_a_new_pass_or_the_first_starts_record(tmp_path):
-    # M59 of the final review: the plan's test above meets its missed read with no rule that a missing row could move.
-    # Here the missed read meets each that could: a marked-read card whose return has come, a new pass that read the
-    # card's location cleanly and found no question there, and a first start that waits on the router's store, whose
-    # record a read of no rows would write. Each is left as it was, and moves once the rows are read.
-    card = "qna:2b3b5c56de32"
-    ctx, engine, at = marked(tmp_path / "return")
-    engine.sources = snap(None, changed=False, now=at)
-    run(engine.tick())
-    assert (get_item(ctx.db, card)["state"], due_returns(ctx.db, at)) == ("marked_read", [card])
-    engine.sources = snap([ROW], changed=False, now=at + 5)
-    run(engine.tick())
-    assert (get_item(ctx.db, card)["state"], due_returns(ctx.db, at + 5)) == ("open", [])
-
-    def gone(minute):  # a pass that lists no question at the card's location, local/ares-pipeline
-        return {**RAW, "timestamp": f"2026-11-07T14:{minute}:00", "completed_at": f"2026-11-07T14:{minute}:30",
-                "questions": [q for q in RAW["questions"] if q["where"] != "local/ares-pipeline"]}
-    ctx, engine = settle(tmp_path / "pass")
-    engine.sources = snap(None, raw=gone(21), now=T0 + 90)
-    run(engine.tick())
-    assert get_item(ctx.db, card)["state"] == "open"
-    engine.sources = snap([ROW], raw=gone(22), now=T0 + 150)
-    run(engine.tick())
-    assert get_item(ctx.db, card)["reason"]["code"] == "question_gone"
-
-    ctx = make_ctx(tmp_path / "first")
-    engine = Engine(ctx, snap(None, changed=False, now=T0))
-    run(engine.tick())
-    assert (meta_get(ctx.db, "first_start_done"), meta_get(ctx.db, "first_start_rows")) == (None, None)
-    engine.sources = snap([ROW], changed=False, now=T0 + 5)
-    run(engine.tick())
-    assert (meta_get(ctx.db, "first_start_done"), json.loads(meta_get(ctx.db, "first_start_rows"))["open"]) == (
-        "1", [ROW["id"]])
-
 def test_steward_default_and_listeners(tmp_path):
     ctx = make_ctx(tmp_path)
     seen = []
-    engine = Engine(ctx, snap([], changed=True))
+    engine = Engine(ctx, snap(changed=True))
     engine.listeners.append(lambda item_id, winner: seen.append((item_id, winner)))
     run(engine.tick())
     files = engine.sources.steward_files["nix-steward"]
     extra = parse_decisions("D-4 20261107T231000Z nix-4 A hold | by: steward default | post: - | mail: -\n")
-    engine.sources = snap([], changed=False).with_stewards(
+    engine.sources = snap(changed=False).with_stewards(
         {"nix-steward": dataclasses.replace(files, decisions=files.decisions + tuple(extra))})
     run(engine.tick())
     assert get_item(ctx.db, "stq:nix-steward:nix-4")["state"] == "defaulted" and seen[-1][0] == "stq:nix-steward:nix-4"
 
 def test_unreadable_ledger_closes_no_steward_question(tmp_path):
     ctx = make_ctx(tmp_path)
-    engine = Engine(ctx, snap([], changed=True))
+    engine = Engine(ctx, snap(changed=True))
     run(engine.tick())
     files = engine.sources.steward_files["nix-steward"]
-    engine.sources = FakeSources(now=T0 + 5, router_rows=[], sessions=SESSIONS,
+    engine.sources = FakeSources(now=T0 + 5, sessions=SESSIONS,
                                  stewards={"nix-steward": dataclasses.replace(files, ledger=None)})
     run(engine.tick())
     assert get_item(ctx.db, "stq:nix-steward:nix-4")["state"] == "open"
-
-def test_rereading_clears_on_a_clean_new_pass(tmp_path):
-    ctx, engine = settle(tmp_path)
-    item = get_item(ctx.db, "qna:2b3b5c56de32")
-    refused = {"state": "refused", "code": "session_changed", "text": "Changed at the terminal: re-reading", "at": "2026-11-07T22:20:15.000Z"}
-    answer = {"answer_id": "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", "by": "app", "device_id": "7c1e2b9a40d3", "via": None,
-              "path": "screen", "choice": "1", "condition": None, "text": None, "given_at": "2026-11-07T22:20:05.123Z",
-              "hold_id": None, "due_at": None, "receipt": refused, "decision": None}
-    put_item(ctx.db, {**item, "state": "refused", "answer": answer, "marks": {**item["marks"], "rereading": True}}, T0 + 5, ctx.tag_key)
-    later = {**RAW, "timestamp": "2026-11-07T14:21:00", "completed_at": "2026-11-07T14:21:30"}   # the question still there
-    engine.sources = snap([ROW], raw=later, now=T0 + 90)
-    run(engine.tick())
-    assert get_item(ctx.db, "qna:2b3b5c56de32")["marks"]["rereading"] is False
-
 
 # What follows goes beyond the brief's nine: the rest of each rule, and the rulings carried to this task.
 
@@ -166,84 +87,7 @@ def sending(ctx, item_id, at, choice="1"):
 
 # Rule 1: the router row left pending.
 
-def test_the_listeners_hear_the_routers_winner_with_every_key(tmp_path):
-    ctx = make_ctx(tmp_path)
-    engine = Engine(ctx, snap([ROW], changed=False))
-    heard = listening(engine)
-    run(engine.tick())
-    engine.sources = snap([{**ROW, "status": "recorded", "reply": "1435990000000000000", "choice": 2}], changed=False,
-                          now=T0 + 5)
-    assert run(engine.tick()).closed == 1
-    assert heard == [("qna:2b3b5c56de32", {"by": "discord", "device_id": None, "via": None, "choice": "2",
-                                           "at": "2026-11-07T22:20:15.000Z"})]
-
-def test_a_standing_policy_answer_closes_the_card_as_policy(tmp_path):
-    policy = {**ROW, "status": "recorded", "reply": "policy:claude-command-approval:2b3b5c56de32", "choice": 1}
-    ctx, _ = settle(tmp_path, snap([policy], changed=False))
-    item = get_item(ctx.db, "qna:2b3b5c56de32")
-    assert (item["state"], item["stream"], item["reason"]["text"]) == ("policy", None,
-                                                                      "Approved by your standing policy")
-
-@pytest.mark.parametrize("reply,choice,state,text", [
-    (APP, 1, "resolved_elsewhere", "Answered at the terminal: 1"),  # an older gateway's: no answer of this one's
-    ("bridge:someone", 2, "resolved_elsewhere", "Answered at the terminal: 2"),  # a winner the router does not name
-    ("bridge:someone", None, "resolved_elsewhere", "Answered at the terminal"),
-])
-def test_a_recorded_row_names_its_winner_in_the_history(tmp_path, reply, choice, state, text):
-    ctx, _ = settle(tmp_path, snap([{**ROW, "status": "recorded", "reply": reply, "choice": choice}], changed=False))
-    item = get_item(ctx.db, "qna:2b3b5c56de32")
-    assert (item["state"], item["reason"]["text"]) == (state, text)
-
-@pytest.mark.parametrize("row,sessions,hosts,code", [
-    (ROW, {}, {"hera": HostState(True, 0.0, T0)}, "session_ended"),
-    (ROW, {ARES: dataclasses.replace(SESSIONS[ARES], status="stopped")}, {"hera": HostState(True, 0.0, T0)},
-     "session_ended"),
-    (ROW, SESSIONS, {"hera": HostState(True, 0.0, T0)}, "question_gone"),
-    (ROW, {}, {"hera": HostState(False, T0, T0 - 60)}, "question_gone"),  # a listing not got is no evidence
-    ({**ROW, "location": "clio/huquq-dryrun"}, {},
-     {"hera": HostState(True, 0.0, T0), "clio": HostState(False, T0, None)},
-     "question_gone"),  # a remote that cannot be reached ends no session
-])
-def test_a_row_resolved_elsewhere_ends_its_session_only_on_a_listing_of_its_host(tmp_path, row, sessions, hosts, code):
-    ctx = make_ctx(tmp_path)
-    engine = Engine(ctx, snap([row], changed=False))
-    run(engine.tick())
-    engine.sources = FakeSources(now=T0 + 5, router_rows=[RouterRow(**{**row, "status": "resolved_elsewhere"})],
-                                 sessions=sessions, hosts=hosts, question=TRANSCRIPT)
-    run(engine.tick())
-    assert get_item(ctx.db, "qna:2b3b5c56de32")["reason"]["code"] == code
-
 # Rule 2: superseded with continuity.
-
-@pytest.mark.parametrize("after,continued", [(605, True), (606, False)])
-def test_a_question_asked_again_keeps_its_place_only_within_ten_minutes(tmp_path, after, continued):
-    gone = {**ROW, "status": "resolved_elsewhere"}
-    again = router_row(id="dddddddddddd", created=T0 + after)
-    ctx, _ = settle(tmp_path, snap([gone], changed=False, now=T0 + 5), snap([gone, again], changed=False, now=T0 + 800))
-    first, item = get_item(ctx.db, "qna:2b3b5c56de32"), get_item(ctx.db, "qna:dddddddddddd")
-    assert first["reason"]["at"] == ts(T0 + 5)
-    if continued:
-        assert (item["since"], item["marks"]["reread_at"]) == (first["since"], ts(T0 + 800))
-    else:
-        assert (item["since"], item["marks"]["reread_at"]) == (ts(T0 + after), None)
-
-# Answered on Discord, and by one the router does not name.
-@pytest.mark.parametrize("reply", ["1435990000000000000", "bridge:someone"])
-def test_a_question_answered_and_asked_again_is_a_new_wait(tmp_path, reply):
-    again = router_row(id="dddddddddddd", created=T0 + 60)
-    answered = {**ROW, "status": "recorded", "reply": reply}
-    ctx, _ = settle(tmp_path, snap([answered], changed=False, now=T0 + 5), snap([answered, again], changed=False,
-                                                                                now=T0 + 70))
-    item = get_item(ctx.db, "qna:dddddddddddd")
-    assert (item["since"], item["marks"]["reread_at"]) == (ts(T0 + 60), None)
-
-def test_a_new_question_with_another_ask_keeps_its_own_since(tmp_path):
-    other = router_row(id="dddddddddddd", created=ROW["created"] + 60,
-                       snapshot={**ROW["snapshot"], "question": "Which lanes should run first?",
-                                 "fingerprint": "d" * 64})
-    ctx, _ = settle(tmp_path, snap([{**ROW, "status": "resolved_elsewhere"}, other], changed=False))
-    item = get_item(ctx.db, "qna:dddddddddddd")
-    assert (item["since"], item["marks"]["reread_at"]) == (ts(ROW["created"] + 60), None)
 
 # Rule 3: the question gone, in the gateway's own view.
 
@@ -261,50 +105,22 @@ DIALOG_RAW = {**RAW, "questions": [q if q["where"] != "andoria-08/glm-5.2" else
 ])
 def test_a_question_page_is_gone_only_from_a_clean_pass_begun_after_it(tmp_path, timestamp, errors, state):
     ctx = make_ctx(tmp_path)
-    engine = Engine(ctx, snap([], raw=DIALOG_RAW, changed=True))
+    engine = Engine(ctx, snap(raw=DIALOG_RAW, changed=True))
     run(engine.tick())
     (page,) = [i for i in open_items(ctx.db) if i["native"]["location"] == "andoria-08/glm-5.2"]
     assert page["id"].startswith("page:")
     later = {**RAW, "timestamp": timestamp, "completed_at": "2026-11-07T14:21:30", "errors": RAW["errors"] + errors,
              "questions": [q for q in RAW["questions"] if q["where"] != "andoria-08/glm-5.2"]}
-    engine.sources = snap([], raw=later, now=T0 + 90)
+    engine.sources = snap(raw=later, now=T0 + 90)
     run(engine.tick())
     assert get_item(ctx.db, page["id"])["state"] == state
-
-def test_a_card_asked_again_is_gone_only_from_a_pass_begun_after_its_own_row(tmp_path):
-    # The card keeps the place of the one it superseded (rule 2), so its `since` is older than its row: a pass begun
-    # between the two could not have seen its question.
-    again = router_row(id="dddddddddddd", created=T0 + 60)  # 22:21:10Z
-    ctx, engine = settle(tmp_path, snap([{**ROW, "status": "resolved_elsewhere"}, again], changed=False, now=T0 + 70))
-    assert get_item(ctx.db, "qna:dddddddddddd")["since"] == ts(ROW["created"])
-    begun = {**RAW, **LATER, "questions": [q for q in RAW["questions"] if q["where"] != "local/ares-pipeline"]}
-    engine.sources = snap([again], raw=begun, now=T0 + 90)  # begun 22:21:00Z
-    run(engine.tick())
-    assert get_item(ctx.db, "qna:dddddddddddd")["state"] == "open"
-
-def test_rereading_waits_for_a_pass_begun_after_the_refusal(tmp_path):
-    ctx, engine = settle(tmp_path)
-    sent = sending(ctx, "qna:2b3b5c56de32", T0 + 1)
-    refused = {"state": "refused", "code": "session_changed", "text": "Changed at the terminal: re-reading",
-               "at": "2026-11-07T22:20:15.000Z"}
-    put_item(ctx.db, {**sent, "state": "refused", "stream": "blocking", "marks": {**sent["marks"], "rereading": True},
-                      "answer": {**sent["answer"], "receipt": refused}}, T0 + 5, ctx.tag_key)
-    engine.sources = snap([ROW], raw={**RAW, "timestamp": "2026-11-07T14:20:12", "completed_at": "2026-11-07T14:20:40"},
-                          now=T0 + 30)
-    run(engine.tick())
-    assert get_item(ctx.db, "qna:2b3b5c56de32")["marks"]["rereading"] is True
-    gone = {**RAW, **LATER, "questions": [q for q in RAW["questions"] if q["where"] != "local/ares-pipeline"]}
-    engine.sources = snap([ROW], raw=gone, now=T0 + 90)
-    run(engine.tick())
-    item = get_item(ctx.db, "qna:2b3b5c56de32")
-    assert (item["state"], item["reason"]["code"]) == ("resolved_elsewhere", "question_gone")
 
 # Rule 4: the stewards' evidence.
 
 def steward_engine(tmp_path):
     """An engine that has registered nix-4 from its row and its page, its listeners heard, and the steward's files."""
     ctx = make_ctx(tmp_path)
-    engine = Engine(ctx, snap([], changed=True))
+    engine = Engine(ctx, snap(changed=True))
     heard = listening(engine)
     run(engine.tick())
     return ctx, engine, heard, engine.sources.steward_files["nix-steward"]
@@ -329,7 +145,7 @@ def lines(files, *text):
 ])
 def test_a_decisions_line_closes_its_question_with_its_winner(tmp_path, decision, state, text, winner):
     ctx, engine, heard, files = steward_engine(tmp_path)
-    engine.sources = snap([], changed=False, now=T0 + 5).with_stewards({"nix-steward": lines(files, decision)})
+    engine.sources = snap(changed=False, now=T0 + 5).with_stewards({"nix-steward": lines(files, decision)})
     run(engine.tick())
     item = get_item(ctx.db, "stq:nix-steward:nix-4")
     assert (item["state"], item["stream"], item["reason"]["text"]) == (state, None, text)
@@ -339,7 +155,7 @@ def test_johns_line_for_another_letter_closes_a_question_in_sending_and_refuses_
     ctx, engine, heard, files = steward_engine(tmp_path)
     sending(ctx, "stq:nix-steward:nix-4", T0 + 1, choice="A")
     other = f"D-4 20261107T231000Z nix-4 B follow unstable | by: {JOHN} | post: - | mail: -"
-    engine.sources = snap([], changed=False, now=T0 + 5).with_stewards({"nix-steward": lines(files, other)})
+    engine.sources = snap(changed=False, now=T0 + 5).with_stewards({"nix-steward": lines(files, other)})
     run(engine.tick())
     item = get_item(ctx.db, "stq:nix-steward:nix-4")
     assert (item["state"], item["reason"]["text"]) == ("resolved_elsewhere", "Answered at the terminal: B")
@@ -351,7 +167,7 @@ def test_johns_line_for_the_letter_sent_is_left_to_the_settle(tmp_path):
     ctx, engine, heard, files = steward_engine(tmp_path)
     sent = sending(ctx, "stq:nix-steward:nix-4", T0 + 1, choice="A")
     same = f"D-4 20261107T231000Z nix-4 A pin | by: {JOHN} | post: - | mail: -"
-    engine.sources = snap([], changed=False, now=T0 + 5).with_stewards({"nix-steward": lines(files, same)})
+    engine.sources = snap(changed=False, now=T0 + 5).with_stewards({"nix-steward": lines(files, same)})
     run(engine.tick())
     assert get_item(ctx.db, "stq:nix-steward:nix-4")["rev"] == sent["rev"] and heard == []
 
@@ -360,7 +176,7 @@ def test_a_line_counts_only_from_the_questions_own_since(tmp_path, stamp, state)
     # nix-4's row says since 22:10Z; the gateway first saw it at 22:20:10Z (the ruling carried to Task 26, (b)).
     ctx, engine, _, files = steward_engine(tmp_path)
     decision = f"D-4 {stamp} nix-4 A hold | by: steward default | post: - | mail: -"
-    engine.sources = snap([], changed=False, now=T0 + 5).with_stewards({"nix-steward": lines(files, decision)})
+    engine.sources = snap(changed=False, now=T0 + 5).with_stewards({"nix-steward": lines(files, decision)})
     run(engine.tick())
     assert get_item(ctx.db, "stq:nix-steward:nix-4")["state"] == state
 
@@ -376,7 +192,7 @@ def without_nix4(files):
 ])
 def test_a_steward_question_is_gone_with_its_row_or_its_topic(tmp_path, stewards, state):
     ctx, engine, _, files = steward_engine(tmp_path)
-    engine.sources = snap([], changed=False, now=T0 + 5).with_stewards(stewards(files))
+    engine.sources = snap(changed=False, now=T0 + 5).with_stewards(stewards(files))
     run(engine.tick())
     item = get_item(ctx.db, "stq:nix-steward:nix-4")
     assert item["state"] == state
@@ -411,7 +227,7 @@ def test_a_reused_q_id_closes_the_old_topics_question_before_the_new_one_registe
     ctx, engine, heard, files = steward_engine(tmp_path)
     if held:
         holding(ctx, "stq:nix-steward:nix-4", T0 + 1)
-    engine.sources = snap([], changed=False, now=T0 + 120).with_stewards({"nix-steward": restarted(files, row_since)})
+    engine.sources = snap(changed=False, now=T0 + 120).with_stewards({"nix-steward": restarted(files, row_since)})
     run(engine.tick())
     item = get_item(ctx.db, "stq:nix-steward:nix-4")
     assert (item["state"], item["since"], item["reason"], item["answer"]) == ("open", ts(T0 + 120), None, None)
@@ -425,10 +241,10 @@ def test_a_reused_q_id_registers_afresh_over_the_old_topics_closed_question(tmp_
     # and its default would apply at its deadline unseen.
     ctx, engine, heard, files = steward_engine(tmp_path)
     defaulted = "D-4 20261107T222015Z nix-4 A hold | by: steward default | post: - | mail: -"
-    engine.sources = snap([], changed=False, now=T0 + 5).with_stewards({"nix-steward": lines(files, defaulted)})
+    engine.sources = snap(changed=False, now=T0 + 5).with_stewards({"nix-steward": lines(files, defaulted)})
     run(engine.tick())
     assert get_item(ctx.db, "stq:nix-steward:nix-4")["state"] == "defaulted" and len(heard) == 1
-    engine.sources = snap([], changed=False, now=T0 + 60).with_stewards({"nix-steward": restarted(files, row_since)})
+    engine.sources = snap(changed=False, now=T0 + 60).with_stewards({"nix-steward": restarted(files, row_since)})
     run(engine.tick())
     item = get_item(ctx.db, "stq:nix-steward:nix-4")
     assert (item["state"], item["stream"], item["since"], item["reason"]) == ("open", "blocking", ts(T0 + 60), None)
@@ -439,7 +255,7 @@ def test_a_reused_q_id_closes_the_old_question_before_the_new_one_reaches_john(t
     # Else an answer to the old question would be typed as `nix-4 A`, and the steward would apply it to the new one.
     ctx, engine, heard, files = steward_engine(tmp_path)
     unpaged = {**RAW, "questions": [q for q in RAW["questions"] if q["where"] != "local/conductor-nix-steward"]}
-    engine.sources = snap([], raw=unpaged, changed=False, now=T0 + 120).with_stewards(
+    engine.sources = snap(raw=unpaged, changed=False, now=T0 + 120).with_stewards(
         {"nix-steward": restarted(files, row_since, rung="routed")})
     run(engine.tick())
     item = get_item(ctx.db, "stq:nix-steward:nix-4")
@@ -449,7 +265,7 @@ def test_a_reused_q_id_closes_the_old_question_before_the_new_one_reaches_john(t
 @pytest.mark.parametrize("row_since", ["22:10Z", "22:19Z"])  # asked before the minute topic_since was written in
 def test_a_topic_since_written_after_the_question_was_asked_closes_nothing(tmp_path, row_since):
     ctx, engine, heard, files = steward_engine(tmp_path)
-    engine.sources = snap([], changed=False, now=T0 + 120).with_stewards({"nix-steward": restarted(files, row_since)})
+    engine.sources = snap(changed=False, now=T0 + 120).with_stewards({"nix-steward": restarted(files, row_since)})
     run(engine.tick())
     item = get_item(ctx.db, "stq:nix-steward:nix-4")
     assert (item["state"], item["since"], heard) == ("open", ts(T0), [])
@@ -470,7 +286,7 @@ def chat_sources(now, turns, observed=None):
     # A session at rest under `observed`: a read that is `pending` with no call pending is one at work again, which
     # C1.8's rule 10 takes for the session moving on (tests/test_currency.py).
     read = {"outcome": "completed", "state": {"observed_request_id": observed}, "pending_questions": []}
-    return FakeSources(now=now, router_rows=[], stewards={}, discussions=([DISCUSSION], turns),
+    return FakeSources(now=now, stewards={}, discussions=([DISCUSSION], turns),
                        question=None if observed is None else read)
 
 def test_a_request_the_gateway_did_not_send_closes_the_chat_a_minute_at_a_time(tmp_path):
@@ -520,7 +336,7 @@ def test_a_new_agent_message_brings_the_chat_back(tmp_path, state, code):
 
 def notices(tmp_path):
     ctx = make_ctx(tmp_path)
-    engine = Engine(ctx, snap([], changed=True))
+    engine = Engine(ctx, snap(changed=True))
     run(engine.tick())
     return ctx, engine
 
@@ -533,7 +349,7 @@ def test_a_stall_is_never_an_item_and_asks_for_nothing(tmp_path):
     assert STALL not in [event["data"]["id"] for event in events_after(ctx.db, 0, 500) if event["type"] == "item"]
     assert get_item(ctx.db, ERROR)["state"] == "open"                # every other page as before
     for dt in (5, 65):
-        engine.sources = snap([], raw={**RAW, **LATER}, changed=True, now=T0 + dt)
+        engine.sources = snap(raw={**RAW, **LATER}, changed=True, now=T0 + dt)
         run(engine.tick())
     assert get_item(ctx.db, STALL) is None
 
@@ -542,18 +358,18 @@ def test_a_stall_page_that_stood_before_the_rule_is_closed_and_never_comes_back(
     from tests.helpers import session_item
     ctx = make_ctx(tmp_path)
     session_item(ctx, STALL, "notice", "page", "0a1b2c3d-1794000000", ts(T0 - 3600), stream="rest", native_kind="stall")
-    engine = Engine(ctx, snap([], changed=True))
+    engine = Engine(ctx, snap(changed=True))
     run(engine.tick())                                               # the first tick under the rule
     page = get_item(ctx.db, STALL)
     assert (page["state"], page["stream"], page["reason"]["code"]) == ("cleared", None, "expired")
-    engine.sources = snap([], raw={**RAW, **LATER}, changed=True, now=T0 + 65)
+    engine.sources = snap(raw={**RAW, **LATER}, changed=True, now=T0 + 65)
     run(engine.tick())                                               # a later pass that lists the stall still
     assert get_item(ctx.db, STALL)["stream"] is None and get_item(ctx.db, STALL)["rev"] == page["rev"]
 
 @pytest.mark.parametrize("errors,state", [([], "cleared"), ([{"where": "clio/list", "error": "refused"}], "open")])
 def test_an_error_page_clears_on_a_pass_whose_host_is_clean(tmp_path, errors, state):
     ctx, engine = notices(tmp_path)
-    engine.sources = snap([], raw={**RAW, **LATER, "errors": errors}, now=T0 + 90)
+    engine.sources = snap(raw={**RAW, **LATER, "errors": errors}, now=T0 + 90)
     run(engine.tick())
     page = get_item(ctx.db, ERROR)
     assert page["state"] == state
@@ -564,30 +380,33 @@ def test_an_error_page_clears_on_a_pass_whose_host_is_clean(tmp_path, errors, st
                                           ([{"where": "steward/conductor-nix-steward", "error": "EIO"}], "open")])
 def test_a_stale_steward_page_clears_only_on_a_clean_pass_that_no_longer_lists_it(tmp_path, errors, state):
     ctx, engine = notices(tmp_path)
-    engine.sources = snap([], raw={**RAW, **LATER, "steward_alerts": [], "errors": RAW["errors"] + errors}, now=T0 + 90)
+    engine.sources = snap(raw={**RAW, **LATER, "steward_alerts": [], "errors": RAW["errors"] + errors}, now=T0 + 90)
     run(engine.tick())
     page = get_item(ctx.db, STALE)
     assert page["state"] == state
     if state == "cleared":
         assert page["reason"]["text"] == "STATUS fresh again 14:21"
 
-def menu_sources(now, substate="interactive-menu", rows=(), hosts=None):
+def menu_sources(now, substate="interactive-menu", hosts=None):
     session = dataclasses.replace(SESSIONS[ARES], substate=substate)
-    return FakeSources(now=now, router_rows=[RouterRow(**r) for r in rows], stewards={}, question=TRANSCRIPT,
+    return FakeSources(now=now, stewards={}, question=TRANSCRIPT,
                        sessions={ARES: session}, hosts=hosts or {"hera": HostState(True, 0.0, now)})
 
 @pytest.mark.parametrize("later,state", [
     (menu_sources(T0 + 185, substate="idle-at-empty-prompt"), "resolved_elsewhere"),
-    (menu_sources(T0 + 185, rows=[ROW]), "resolved_elsewhere"),  # an item registered for its session
+    (menu_sources(T0 + 185, hosts={"hera": HostState(True, 0.0, T0)}), "resolved_elsewhere"),  # and an item of its own
     (menu_sources(T0 + 185, substate="idle-at-empty-prompt", hosts={"hera": HostState(False, T0, T0)}), "open"),
 ])
 def test_a_missed_menu_leaves_when_its_session_leaves_the_menu_or_gains_an_item(tmp_path, later, state):
+    gains = later.sessions[ARES].substate == "interactive-menu"
     ctx = make_ctx(tmp_path)
     engine = Engine(ctx, menu_sources(T0))
     for now in (T0, T0 + 180):
         engine.sources = menu_sources(now)
         run(engine.tick())
     assert get_item(ctx.db, f"menu:{ARES}")["state"] == "open"
+    if gains:
+        session_item(ctx, "page:" + "a" * 32, "poll", "menu", ARES, ts(T0 + 184), stream="blocking", native_kind="question")
     engine.sources = later
     run(engine.tick())
     menu = get_item(ctx.db, f"menu:{ARES}")
@@ -598,33 +417,33 @@ def test_a_missed_menu_leaves_when_its_session_leaves_the_menu_or_gains_an_item(
 # Rule 8: Mark read's return.
 
 def marked(tmp_path, *, noise=False):
-    """A card marked read at T0 + 5, its return kept as the answer call keeps it, and when it is due."""
+    """A menu's page marked read at T0 + 5, its return kept as the answer call keeps it, and when it is due."""
     ctx, engine = settle(tmp_path)
-    item = get_item(ctx.db, "qna:2b3b5c56de32")
+    item = get_item(ctx.db, MENU)
     read, at = mark_read(item, T0 + 5, TZ, noise=noise)
     put_item(ctx.db, read, T0 + 5, ctx.tag_key)
     at = T0 + 5 + 4 * 3600 if at is None else at  # Not a question schedules none: one is forced, to be refused
     set_return_at(ctx.db, item["id"], at)
     return ctx, engine, at
 
-def test_a_marked_read_question_comes_back_once_while_its_card_is_open(tmp_path):
+def test_a_marked_read_question_comes_back_once_while_its_page_is_listed(tmp_path):
     ctx, engine, at = marked(tmp_path)
     for now, state in ((at - 1, "marked_read"), (at, "open")):
-        engine.sources = snap([ROW], changed=False, now=now)
+        engine.sources = snap(changed=False, now=now)
         run(engine.tick())
-        assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == state
-    item = get_item(ctx.db, "qna:2b3b5c56de32")
+        assert get_item(ctx.db, MENU)["state"] == state
+    item = get_item(ctx.db, MENU)
     assert (item["marks"]["returned"], item["stream"], due_returns(ctx.db, at + 1)) == (True, "blocking", [])
     assert mark_read(item, at + 5, TZ, noise=False)[1] is None  # read again, it never comes back
 
-def test_a_question_marked_read_is_back_30_minutes_on_once_while_its_card_is_open(tmp_path):
+def test_a_question_marked_read_is_back_30_minutes_on_once_while_its_page_is_listed(tmp_path):
     # J241 (CC-205; John, 2026-12-17): "A question you marked read returns to the Inbox when its session is still
     # waiting on it 30 minutes later, once". The return is the one Mark read gives, kept as the write keeps it.
-    card = "qna:2b3b5c56de32"
+    card = MENU
     ctx, engine, at = marked(tmp_path)
     assert (get_item(ctx.db, card)["kind"], at) == ("poll", T0 + 5 + 1800)
     for now, state in ((T0 + 5 + 1799, "marked_read"), (T0 + 5 + 1800, "open")):
-        engine.sources = snap([ROW], changed=False, now=now)
+        engine.sources = snap(changed=False, now=now)
         run(engine.tick())
         assert get_item(ctx.db, card)["state"] == state, now - T0
     item = get_item(ctx.db, card)
@@ -635,34 +454,33 @@ def test_a_question_marked_read_is_back_30_minutes_on_once_while_its_card_is_ope
     put_item(ctx.db, read, at + 5, ctx.tag_key); set_return_at(ctx.db, card, again)
     assert again is None
     for now in (at + 5 + 1800, at + 5 + 14400):
-        engine.sources = snap([ROW], changed=False, now=now)
+        engine.sources = snap(changed=False, now=now)
         run(engine.tick())
         item = get_item(ctx.db, card)
         assert (item["state"], item["stream"], item["marks"]["returned"]) == ("marked_read", None, True), now - at
 
-def test_a_question_marked_read_is_not_back_30_minutes_on_when_its_card_has_closed(tmp_path):
-    # J241's "when its session is still waiting on it": rule 8's own condition, at the new time. The card's row is
-    # recorded, so its source holds the question no longer: nothing comes back, then or 4 hours on, and the return is
+def test_a_question_marked_read_is_not_back_30_minutes_on_when_its_question_has_gone(tmp_path):
+    # J241's "when its session is still waiting on it": rule 8's own condition, at the new time. The latest pass
+    # lists its page no longer: nothing comes back, then or 4 hours on, and the return is
     # spent.
-    card = "qna:2b3b5c56de32"
+    card = MENU
     ctx, engine, at = marked(tmp_path)
     assert at == T0 + 5 + 1800
-    engine.sources = snap([{**ROW, "status": "recorded", "reply": "1435990000000000000"}], changed=False, now=at)
+    engine.sources = snap(raw={**RAW, "questions": []}, changed=False, now=at)
     run(engine.tick())
     item = get_item(ctx.db, card)
     assert (item["state"], item["stream"], item["marks"]["returned"]) == ("marked_read", None, False)
     assert due_returns(ctx.db, T0 + 5 + 14400) == []
-    engine.sources = snap([ROW], changed=False, now=T0 + 5 + 14400)          # nor by a later read that lists the row
+    engine.sources = snap(changed=False, now=T0 + 5 + 14400)          # nor by a later read that lists it
     run(engine.tick())
     assert get_item(ctx.db, card)["state"] == "marked_read"
 
-@pytest.mark.parametrize("rows,noise", [([{**ROW, "status": "recorded", "reply": "1435990000000000000"}], False),
-                                        ([ROW], True)])
-def test_no_return_when_its_card_closed_or_it_was_noise(tmp_path, rows, noise):
+@pytest.mark.parametrize("raw,noise", [({**RAW, "questions": []}, False), (RAW, True)])
+def test_no_return_when_its_question_has_gone_or_it_was_noise(tmp_path, raw, noise):
     ctx, engine, at = marked(tmp_path, noise=noise)
-    engine.sources = snap(rows, changed=False, now=at)
+    engine.sources = snap(raw=raw, changed=False, now=at)
     run(engine.tick())
-    item = get_item(ctx.db, "qna:2b3b5c56de32")
+    item = get_item(ctx.db, MENU)
     assert (item["state"], due_returns(ctx.db, at + 1)) == ("marked_read", [])
 
 def test_a_stall_page_that_was_marked_read_never_comes_back_though_the_pass_lists_its_stall(tmp_path):
@@ -675,21 +493,22 @@ def test_a_stall_page_that_was_marked_read_never_comes_back_though_the_pass_list
         put_item(ctx.db, read, T0 + 5, ctx.tag_key)
         set_return_at(ctx.db, item_id, T0 + 60)
     assert get_item(ctx.db, STALL)["native"]["kind"] == "stall"
-    engine = Engine(ctx, snap([], changed=True, now=T0 + 61))
+    engine = Engine(ctx, snap(changed=True, now=T0 + 61))
     run(engine.tick())
     assert (get_item(ctx.db, ERROR)["state"], get_item(ctx.db, ERROR)["stream"]) == ("open", "rest")
     assert (get_item(ctx.db, STALL)["state"], get_item(ctx.db, STALL)["stream"]) == ("marked_read", None)
     assert due_returns(ctx.db, T0 + 3600) == []
 
-def test_a_return_waits_while_its_card_cannot_be_read(tmp_path):
+def test_a_return_waits_while_no_pass_can_be_read(tmp_path):
     ctx, engine, at = marked(tmp_path)
-    engine.sources = snap(None, changed=False, now=at)
+    engine.sources = snap(changed=False, now=at)
+    engine.sources.state = None
     run(engine.tick())
-    assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "marked_read" and due_returns(ctx.db, at) == [
-        "qna:2b3b5c56de32"]
-    engine.sources = snap([ROW], changed=False, now=at + 5)
+    assert get_item(ctx.db, MENU)["state"] == "marked_read" and due_returns(ctx.db, at) == [
+        MENU]
+    engine.sources = snap(changed=False, now=at + 5)
     run(engine.tick())
-    assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "open"
+    assert get_item(ctx.db, MENU)["state"] == "open"
 
 # The coordinator's rulings on Task 26 (applied in Task 30c): what registration notes for withdrawal survives a tick
 # that fails before rule 5 has used it, rule 5 brings each chat back on its own, and each chat is read at the second of
@@ -715,40 +534,18 @@ def test_a_tick_whose_rule_5_raises_keeps_its_bookkeeping_for_the_next_tick(tmp_
     async def raising(snap):
         raise sqlite3.OperationalError("database is locked")
     engine._chat_evidence = raising
-    engine.sources = FakeSources(now=T0 + 10, router_rows=[RouterRow(**ROW)], stewards={},
+    engine.sources = FakeSources(now=T0 + 10, stewards={},
                                  discussions=([DISCUSSION], [one, two]), question=TRANSCRIPT)
     with pytest.raises(sqlite3.OperationalError):
         run(engine.tick())
     assert get_item(ctx.db, CHAT)["state"] == "done_for_now"  # the reply is stored, and the chat not yet back
-    assert ([item_id for _, item_id in engine._new_cards], engine._new_agent_messages) == (["qna:2b3b5c56de32"],
-                                                                                          {CHAT})
+    assert engine._new_agent_messages == {CHAT}
     del engine._chat_evidence  # the rule as it is
     engine.sources = chat_sources(T0 + 15, [one, two])
     run(engine.tick())
     chat = get_item(ctx.db, CHAT)
     assert (chat["state"], chat["chat"]["parked"]) == ("open", False)
-    assert (engine._new_cards, engine._new_agent_messages) == ([], set())
-
-def test_a_card_noted_in_a_tick_that_failed_before_rule_2_keeps_its_place_at_the_next(tmp_path):
-    gone = {**ROW, "status": "resolved_elsewhere"}
-    again = router_row(id="dddddddddddd", created=T0 + 60)
-    ctx, engine = settle(tmp_path, snap([gone], changed=False, now=T0 + 5))
-    assert get_item(ctx.db, "qna:2b3b5c56de32")["reason"]["code"] == "question_gone"
-    def raising(snap):
-        raise sqlite3.OperationalError("database is locked")
-    engine._router_left_pending = raising
-    engine.sources = snap([gone, again], changed=False, now=T0 + 70)
-    with pytest.raises(sqlite3.OperationalError):
-        run(engine.tick())
-    # Registered, and rule 2 not yet run: since J91 its first version keeps the place already, so that a card is
-    # never stored at one place and then moved to another.
-    first = get_item(ctx.db, "qna:dddddddddddd")
-    assert (first["since"], first["marks"]["reread_at"], first["rev"]) == (ts(ROW["created"]), ts(T0 + 70), 1)
-    del engine._router_left_pending
-    engine.sources = snap([gone, again], changed=False, now=T0 + 75)
-    run(engine.tick())
-    item = get_item(ctx.db, "qna:dddddddddddd")
-    assert (item["since"], item["marks"]["reread_at"], item["rev"]) == (ts(ROW["created"]), ts(T0 + 70), 1)
+    assert engine._new_agent_messages == set()
 
 OTHER_CHAT = "chat:5e6f7a8b-1794003600"
 OTHER = Discussion(id="0f1e2d3c4b5a69788796a5b4", location="local/conductor-nix-steward",
@@ -759,7 +556,7 @@ def other_turn(event, at):
     return dataclasses.replace(turn(event, at, None), discussion=OTHER.id)
 
 def two_chats(now, turns):
-    return FakeSources(now=now, router_rows=[], stewards={}, discussions=([DISCUSSION, OTHER], turns))
+    return FakeSources(now=now, stewards={}, discussions=([DISCUSSION, OTHER], turns))
 
 def test_each_chat_comes_back_on_its_own_and_one_that_fails_is_tried_again(tmp_path, caplog):
     caplog.set_level(logging.INFO, logger="agent_inbox")
@@ -839,29 +636,20 @@ def executor_at_work(answer):
     finally:
         steward._SENDING.pop(key, None)
 
-def test_a_row_with_no_reply_tells_the_listeners_of_no_winner(tmp_path):
-    ctx, engine = settle(tmp_path)
-    heard = listening(engine)
-    engine.sources = snap([{**ROW, "status": "recorded", "reply": None, "choice": 2}], changed=False, now=T0 + 5)
-    run(engine.tick())
-    item = get_item(ctx.db, "qna:2b3b5c56de32")
-    assert (item["state"], item["reason"]["text"], heard) == ("resolved_elsewhere", "Answered at the terminal: 2",
-                                                              [("qna:2b3b5c56de32", None)])
-
 def failing_at(where, text):
     return {**RAW, **LATER, "errors": [{"where": where, "error": text}]}
 
 def test_an_error_page_clears_only_once_its_location_is_clean_whatever_its_text(tmp_path):
     ctx = make_ctx(tmp_path)
-    engine = Engine(ctx, snap([], raw=failing_at("local/ares-pipeline", "boom 1")))
+    engine = Engine(ctx, snap(raw=failing_at("local/ares-pipeline", "boom 1")))
     run(engine.tick())
     (page,) = [item for item in open_items(ctx.db) if item["native"]["location"] == "local/ares-pipeline"
                and item["native"]["kind"] == "error"]
-    engine.sources = snap([], raw={**failing_at("local/ares-pipeline", "boom 2"), "timestamp": "2026-11-07T14:22:00",
+    engine.sources = snap(raw={**failing_at("local/ares-pipeline", "boom 2"), "timestamp": "2026-11-07T14:22:00",
                                    "completed_at": "2026-11-07T14:22:30"}, now=T0 + 150)
     run(engine.tick())  # another page for the same location, the first no longer listed, and hera listed cleanly
     assert get_item(ctx.db, page["id"])["state"] == "open"
-    engine.sources = snap([], raw={**RAW, "timestamp": "2026-11-07T14:23:00", "completed_at": "2026-11-07T14:23:30",
+    engine.sources = snap(raw={**RAW, "timestamp": "2026-11-07T14:23:00", "completed_at": "2026-11-07T14:23:30",
                                    "errors": []}, now=T0 + 210)
     run(engine.tick())
     assert (get_item(ctx.db, page["id"])["state"], get_item(ctx.db, page["id"])["reason"]["text"]) == (
@@ -872,15 +660,15 @@ def test_a_pages_kind_is_the_scanners_as_the_item_keeps_it_never_its_text(tmp_pa
     # no more than any other error, and a clean pass that no longer lists it does, with an error's line.
     ctx = make_ctx(tmp_path)
     failing = failing_at("local/ares-pipeline", "No meaningful pane progress for the policy threshold.")
-    engine = Engine(ctx, snap([], raw=failing))
+    engine = Engine(ctx, snap(raw=failing))
     run(engine.tick())
     (error,) = [item for item in open_items(ctx.db) if item["native"]["kind"] == "error"]
     assert error["ask"] == "No meaningful pane progress for the policy threshold."
-    engine.sources = snap([], raw=failing, changed=False, now=T0 + 150)
+    engine.sources = snap(raw=failing, changed=False, now=T0 + 150)
     engine.sources.state = StateView(2, parse_pass(failing, TZ), {"local/ares-pipeline": T0 + 100})
     run(engine.tick())
     assert get_item(ctx.db, error["id"])["state"] == "open"
-    engine.sources = snap([], raw={**RAW, "timestamp": "2026-11-07T14:22:00", "completed_at": "2026-11-07T14:22:30",
+    engine.sources = snap(raw={**RAW, "timestamp": "2026-11-07T14:22:00", "completed_at": "2026-11-07T14:22:30",
                                    "errors": []}, now=T0 + 160)
     run(engine.tick())
     assert get_item(ctx.db, error["id"])["reason"]["text"] == "Running again 14:22"
@@ -889,7 +677,7 @@ def test_a_reused_q_id_refuses_the_answer_being_sent_to_the_old_question(tmp_pat
     ctx, engine, heard, files = steward_engine(tmp_path)
     sent = sending(ctx, "stq:nix-steward:nix-4", T0 + 1, choice="A")
     answers_row(ctx, sent["answer"]["receipt"])
-    engine.sources = snap([], changed=False, now=T0 + 120).with_stewards({"nix-steward": restarted(files, "22:21Z")})
+    engine.sources = snap(changed=False, now=T0 + 120).with_stewards({"nix-steward": restarted(files, "22:21Z")})
     with executor_at_work(sent["answer"]):
         run(engine.tick())
     old = [e["data"] for e in events_after(ctx.db, 0, 1000) if e["type"] == "item"
@@ -912,7 +700,7 @@ def test_rule_4_refuses_the_answer_of_a_question_it_closes_in_sending_on_the_ite
     sent = sending(ctx, "stq:nix-steward:nix-4", T0 + 1, choice="A")
     answers_row(ctx, sent["answer"]["receipt"])
     unpaged = {**RAW, "questions": [q for q in RAW["questions"] if q["where"] != "local/conductor-nix-steward"]}
-    engine.sources = snap([], raw=unpaged, changed=False, now=T0 + 120).with_stewards({"nix-steward": closing(files)})
+    engine.sources = snap(raw=unpaged, changed=False, now=T0 + 120).with_stewards({"nix-steward": closing(files)})
     with executor_at_work(sent["answer"]):
         run(engine.tick())
     item = get_item(ctx.db, "stq:nix-steward:nix-4")
@@ -924,29 +712,12 @@ def test_rule_4_leaves_an_answer_in_sending_to_the_settle_when_its_row_goes_or_i
     sent = sending(ctx, "stq:nix-steward:nix-4", T0 + 1, choice="A")
     default = "D-4 20261107T231000Z nix-4 A hold | by: steward default | post: - | mail: -"
     for stewards in ({"nix-steward": without_nix4(files)}, {"nix-steward": lines(files, default)}):
-        engine.sources = snap([], changed=False, now=T0 + 5).with_stewards(stewards)
+        engine.sources = snap(changed=False, now=T0 + 5).with_stewards(stewards)
         run(engine.tick())
         item = get_item(ctx.db, "stq:nix-steward:nix-4")
         assert (item["state"], item["answer"], heard) == ("sending", sent["answer"], [])
 
 # Coverage (Task 26's review, M9).
-
-def test_a_question_asked_again_with_other_labels_keeps_its_own_since(tmp_path):
-    other = router_row(id="dddddddddddd", created=ROW["created"] + 60,
-                       snapshot={**ROW["snapshot"], "options": {"1": "Lenient", "2": "Permissive"},
-                                 "fingerprint": "d" * 64})
-    ctx, _ = settle(tmp_path, snap([{**ROW, "status": "resolved_elsewhere"}, other], changed=False))
-    item = get_item(ctx.db, "qna:dddddddddddd")
-    assert (item["ask"], item["since"], item["marks"]["reread_at"]) == (
-        get_item(ctx.db, "qna:2b3b5c56de32")["ask"], ts(ROW["created"] + 60), None)
-
-def test_a_card_being_sent_is_not_gone_from_a_clean_pass(tmp_path):
-    ctx, engine = settle(tmp_path)
-    sending(ctx, "qna:2b3b5c56de32", T0 + 1)
-    gone = {**RAW, **LATER, "questions": [q for q in RAW["questions"] if q["where"] != "local/ares-pipeline"]}
-    engine.sources = snap([ROW], raw=gone, now=T0 + 90)
-    run(engine.tick())
-    assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "sending"
 
 def read_then_due(ctx, item_id, at, reach=None):
     """The stored item marked read at `at` with `reach` (`lifecycle.close`'s), its return due at once."""
@@ -964,7 +735,7 @@ def read_then_due(ctx, item_id, at, reach=None):
 def test_a_marked_read_steward_question_comes_back_only_while_its_files_hold_it_open(tmp_path, stewards, state, due):
     ctx, engine, _, files = steward_engine(tmp_path)
     read_then_due(ctx, "stq:nix-steward:nix-4", T0 + 5)
-    engine.sources = snap([], changed=False, now=T0 + 10).with_stewards(stewards(files))
+    engine.sources = snap(changed=False, now=T0 + 10).with_stewards(stewards(files))
     run(engine.tick())
     assert (get_item(ctx.db, "stq:nix-steward:nix-4")["state"], due_returns(ctx.db, T0 + 10)) == (state, due)
 
@@ -972,13 +743,13 @@ def test_a_marked_read_steward_question_comes_back_only_while_its_files_hold_it_
                                               (None, "marked_read", True)])
 def test_a_marked_read_page_comes_back_only_while_the_latest_pass_lists_it(tmp_path, listed, state, due):
     ctx = make_ctx(tmp_path)
-    engine = Engine(ctx, snap([], raw=DIALOG_RAW, changed=True))  # amended for Task 6: a page of a dialog
+    engine = Engine(ctx, snap(raw=DIALOG_RAW, changed=True))  # amended for Task 6: a page of a dialog
     run(engine.tick())
     (page,) = [i for i in open_items(ctx.db) if i["native"]["location"] == "andoria-08/glm-5.2"]
     assert page["id"].startswith("page:")
     read_then_due(ctx, page["id"], T0 + 5)
     later = {**RAW, **LATER, "questions": [q for q in RAW["questions"] if q["where"] != "andoria-08/glm-5.2"]}
-    engine.sources = snap([], raw=DIALOG_RAW if listed else later, changed=False, now=T0 + 10)
+    engine.sources = snap(raw=DIALOG_RAW if listed else later, changed=False, now=T0 + 10)
     if listed is None:
         engine.sources.state = None  # no pass read yet: nothing is known of it
     run(engine.tick())
@@ -1023,16 +794,16 @@ def test_a_missed_menu_back_by_its_return_has_reply_and_chat_present_and_disable
         menu = get_item(ctx.db, f"menu:{ARES}")
         assert (menu["state"], menu["marks"]["returned"], menu["escapes"]) == ("open", True, shaped)
 
-def test_a_card_back_by_its_return_never_offers_its_sessions_chat_and_is_shaped_again(tmp_path):
+def test_a_question_back_by_its_return_never_offers_its_sessions_chat(tmp_path):
     ctx, engine = settle(tmp_path)
-    shaped = get_item(ctx.db, "qna:2b3b5c56de32")["escapes"]
-    read_then_due(ctx, "qna:2b3b5c56de32", T0 + 5, reach=LISTED)
-    assert get_item(ctx.db, "qna:2b3b5c56de32")["escapes"]["chat"]["via"] == "conductor"
+    shaped = get_item(ctx.db, MENU)["escapes"]
+    read_then_due(ctx, MENU, T0 + 5, reach=LISTED)
+    assert get_item(ctx.db, MENU)["escapes"]["chat"]["via"] == "conductor"
     seen = []
     for now in (T0 + 10, T0 + 15):
-        engine.sources = snap([ROW], changed=False, now=now)
+        engine.sources = snap(changed=False, now=now)
         run(engine.tick())
-        card = get_item(ctx.db, "qna:2b3b5c56de32")
+        card = get_item(ctx.db, MENU)
         assert card["state"] == "open" and card["escapes"]["chat"]["via"] != "conductor"
         seen.append(card["escapes"])
     assert seen[-1] == shaped
@@ -1058,13 +829,12 @@ def failures_of(caplog, item_id):
 def test_an_open_item_whose_kind_cannot_be_read_stops_no_rule_of_another_item(tmp_path, caplog):
     caplog.set_level(logging.INFO, logger="agent_inbox")
     ctx = make_ctx(tmp_path)
-    engine = Engine(ctx, snap([ROW]))
+    engine = Engine(ctx, snap())
     run(engine.tick())
     put_item(ctx.db, before_native_kind({**get_item(ctx.db, STALE), "id": BROKEN}), T0 + 1, ctx.tag_key)
-    engine.sources = snap([{**ROW, "status": "recorded", "reply": "1435990000000000000"}],
-                          raw={**RAW, **LATER, "errors": []}, now=T0 + 90)
+    engine.sources = snap(raw={**RAW, **LATER, "questions": [], "errors": []}, now=T0 + 90)
     run(engine.tick())
-    assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "answered_on_discord"
+    assert get_item(ctx.db, MENU)["state"] == "resolved_elsewhere"
     assert (get_item(ctx.db, ERROR)["state"], get_item(ctx.db, BROKEN)["state"]) == ("cleared", "open")
     assert failures_of(caplog, BROKEN) == {("shape.failed", "keyerror"), ("withdraw.failed", "keyerror")}
 
@@ -1114,7 +884,7 @@ def raced(tmp_path, before, after, observed):
     run(engine.tick())
     at = slot_after(CHAT, T0)
     read = {"outcome": "completed", "state": {"observed_request_id": observed}, "pending_questions": []}
-    engine.sources = Racing(now=at, router_rows=[], stewards={}, discussions=([DISCUSSION], [old, *before]),
+    engine.sources = Racing(now=at, stewards={}, discussions=([DISCUSSION], [old, *before]),
                             question=read, after=None if after is None else ([DISCUSSION], [old, *after]))
     run(engine.tick())
     return get_item(ctx.db, CHAT)["state"], [call[0] for call in engine.sources.calls if call[0] != "snapshot"]
@@ -1150,7 +920,7 @@ def prose_snap(questions, timestamp, now, errors=()):
     raw = {**RAW, "timestamp": timestamp, "completed_at": timestamp[:-2] + "50", "questions": questions,
            "stalled_sessions": [], "steward_alerts": [], "errors": list(errors), "actions": [],
            "session_ids": {"local/dev-prose": PROSE_SESSION}}
-    return FakeSources(now=now, router_rows=[], stewards={}, sessions={PROSE_SESSION: DEV_PROSE},
+    return FakeSources(now=now, stewards={}, sessions={PROSE_SESSION: DEV_PROSE},
                        hosts={"hera": HostState(True, 0.0, now)},
                        state=StateView(int(now), parse_pass(raw, TZ), {}), state_changed=True)
 
@@ -1368,79 +1138,3 @@ DISCORD, POLICY = "1435990000000000000", "policy:claude-command-approval:1"
 
 def gone(item):
     return item["state"], item["stream"], item["reason"]["code"], item["reason"]["text"]
-
-def tick_over(engine, row, now):
-    """One more tick of `engine`, its memory kept, over the router's `row` at `now`."""
-    engine.sources = snap([{**ROW, **row}], changed=False, now=now)
-    run(engine.tick())
-
-@pytest.mark.parametrize("status", ["submitting", "awaiting_confirmation", "unconfirmed", "recorded"])
-@pytest.mark.parametrize("left", ["open", "sending"])
-def test_rule_1_closes_an_old_answers_card_at_once_whatever_its_row_says(tmp_path, status, left):
-    # A card whose row an answer of a gateway before CC-271 claimed, `sending` still or not: no call of it is at work,
-    # so it is closed as any row that was answered, and never waits.
-    ctx, engine = settle(tmp_path)
-    if left == "sending":
-        sending(ctx, "qna:2b3b5c56de32", T0 + 1)
-    tick_over(engine, {"status": status, "reply": APP, "choice": 1}, T0 + 9)
-    assert gone(get_item(ctx.db, "qna:2b3b5c56de32")) == ("resolved_elsewhere", None, "answered_in_pane",
-                                                          "Answered at the terminal: 1")
-
-@pytest.mark.parametrize("reply", [APP, DISCORD, POLICY, None])
-def test_rule_1_credits_nobody_for_a_row_that_expired(tmp_path, reply):
-    # no Enter went: an open card neither reads Answered on Discord nor Approved by your standing policy
-    ctx, engine = settle(tmp_path)
-    told = listening(engine)
-    tick_over(engine, {"status": "expired", "reply": reply}, T0 + 5)
-    assert gone(get_item(ctx.db, "qna:2b3b5c56de32")) == ("resolved_elsewhere", None, "question_gone", "Question gone")
-    assert told == [("qna:2b3b5c56de32", None)]
-
-@pytest.mark.parametrize("reply,then,expected", [
-    (DISCORD, "expired", ("resolved_elsewhere", None, "question_gone", "Question gone")),
-    (POLICY, "expired", ("resolved_elsewhere", None, "question_gone", "Question gone")),
-    (DISCORD, "recorded", ("answered_on_discord", None, "answered_on_discord", "Answered on Discord")),
-    (POLICY, "recorded", ("policy", None, "policy", "Approved by your standing policy"))])
-def test_rule_1_credits_discord_or_the_policy_only_once_the_row_has_left_submitting(tmp_path, reply, then, expected):
-    # the router claims a row `submitting` before its walk and may yet write `expired`: a tick between the two reads
-    # nothing from it, so that the card is never closed as answered by a reply whose Enter was never sent (C8.1)
-    ctx, engine = settle(tmp_path)
-    told = listening(engine)
-    tick_over(engine, {"status": "submitting", "reply": reply}, T0 + 5)
-    item = get_item(ctx.db, "qna:2b3b5c56de32")
-    assert (item["state"], item["stream"], told) == ("open", "blocking", [])
-    tick_over(engine, {"status": then, "reply": reply, "choice": None if then == "expired" else 1}, T0 + 10)
-    assert gone(get_item(ctx.db, "qna:2b3b5c56de32")) == expected
-    ((_, winner),) = told
-    assert (None if winner is None else winner["by"]) == (
-        None if then == "expired" else "discord" if reply == DISCORD else "policy")
-
-@pytest.mark.parametrize("reply,code", [(DISCORD, "answered_on_discord"), (POLICY, "policy")])
-def test_a_claim_of_discords_or_the_policys_that_never_settles_is_credited_after_the_routers_longest_run(
-        tmp_path, reply, code):
-    # a router killed between its claim and its settle leaves the row `submitting` for good: the card does not wait
-    # on it for ever, and 120 s after the engine first saw the row so, the reply that claimed it is credited
-    ctx, engine = settle(tmp_path)
-    claimed = {"status": "submitting", "reply": reply}
-    tick_over(engine, claimed, T0 + 5)
-    tick_over(engine, claimed, T0 + 124)
-    assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "open"
-    tick_over(engine, claimed, T0 + 125)
-    item = get_item(ctx.db, "qna:2b3b5c56de32")
-    assert (item["state"], item["reason"]["code"]) == (code, code)
-
-@pytest.mark.parametrize("then,imported", [("expired", False), ("recorded", True)])
-def test_a_policy_answer_is_imported_only_once_its_row_has_left_submitting(tmp_path, then, imported):
-    ctx = make_ctx(tmp_path)
-    with txn(ctx.db):  # the first start ended, having read none of the router's rows
-        ctx.db.execute("INSERT OR REPLACE INTO meta VALUES ('first_start_done', '1')")
-        ctx.db.execute("INSERT OR REPLACE INTO meta VALUES ('first_start_rows', ?)",
-                       (json.dumps({"newest": None, "open": []}),))
-    engine = Engine(ctx, snap([], changed=False))
-    row = {"id": "0000000000e1", "reply": POLICY}
-    tick_over(engine, {**row, "status": "submitting"}, T0 + 5)
-    assert get_item(ctx.db, "qna:0000000000e1") is None  # the router is still at its walk: nothing is approved yet
-    tick_over(engine, {**row, "status": then, "choice": None if then == "expired" else 1}, T0 + 10)
-    item = get_item(ctx.db, "qna:0000000000e1")
-    assert (item is not None) is imported
-    if imported:
-        assert (item["reason"]["code"], item["reason"]["text"]) == ("policy", "Approved by your standing policy")

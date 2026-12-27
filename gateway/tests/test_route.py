@@ -11,13 +11,12 @@ from agent_inbox.readers.catalog import HostState
 from agent_inbox.route import LINES, TAIL, Routes, closed, routed
 from agent_inbox.routercopy import COPY_KEY
 from agent_inbox.store import events_after, get_item, put_item, txn
-from agent_inbox.vocab import ANSWER_IN_PANE, at_terminal
+from agent_inbox.vocab import ANSWER_IN_PANE
 from tests.helpers import make_ctx, run
-from tests.test_engine_withdraw import ROW, T0, settle, snap
+from tests.test_engine_withdraw import MENU, T0, settle, snap
 
 OPEN = Routes()                                      # no stop stands
 NOW = 1794090010.0
-CARD = "qna:2b3b5c56de32"
 OWN = "page:" + "a" * 32                              # a session's own call
 
 
@@ -54,17 +53,6 @@ def reasons(item):
 
 
 # The route of each kind of question, and what closes it.
-
-def test_a_card_is_never_offered_and_names_the_terminal(tmp_path):
-    card = question(CARD, reply="router-text")
-    line = "Answer at the terminal: ares-pipeline on hera"
-    assert closed(OPEN, ctx_of(), card, NOW) == ("no_route", line)
-    shown = routed(OPEN, ctx_of(), card, NOW)
-    assert live(shown) == [] and reasons(shown) == {line} and shown["marks"]["needs_pane"] == line
-    assert shown["escapes"]["reply"] == {"enabled": False, "via": "router-text", "reason": line}
-    assert live(card) == ["1", "2"] and card["marks"]["needs_pane"] is None        # the item given was not changed
-    assert routed(OPEN, ctx_of(), shown, NOW) is shown                             # as offered already: nothing more
-
 
 def test_what_was_closed_is_given_back_as_it_was_shaped_and_twice_is_once(tmp_path):
     asked = question(OWN, call="toolu_q", reply="native-text")
@@ -105,45 +93,30 @@ def test_the_four_stops_close_every_route_the_gateways_own_among_them(routes, pa
 
 
 def test_the_order_is_the_answer_calls_own(tmp_path):
-    card, asked = question(CARD), question(OWN, call="toolu_q")
+    asked = question(OWN, call="toolu_q")
     every = Routes(off=True, tripped=True, unreachable=frozenset({"hera"}))
-    assert closed(every, ctx_of(("0a1b2c3d-1794000000",)), card, NOW)[0] == "writes_disabled"
-    assert closed(Routes(tripped=True, unreachable=frozenset({"hera"})), ctx_of(), card, NOW)[0] == "breaker_tripped"
+    assert closed(every, ctx_of(("0a1b2c3d-1794000000",)), asked, NOW)[0] == "writes_disabled"
+    assert closed(Routes(tripped=True, unreachable=frozenset({"hera"})), ctx_of(), asked, NOW)[0] == "breaker_tripped"
     stopped = Routes(unreachable=frozenset({"hera"}))
-    assert closed(stopped, ctx_of(("0a1b2c3d-1794000000",)), card, NOW)[0] == "no_route"
     assert closed(stopped, ctx_of(("0a1b2c3d-1794000000",)), asked, NOW)[0] == "target_paused"
     assert closed(stopped, ctx_of(), asked, NOW)[0] == "host_unreachable"
 
 
 def test_a_positron_items_line_names_no_title_and_one_with_no_host_names_none(tmp_path):
-    secret = question(CARD, title="positron-eval-harness", positron=True)
-    assert closed(OPEN, ctx_of(), secret, NOW)[1] == "Answer at the terminal: the session on hera"
-    assert "positron-eval" not in str(routed(OPEN, ctx_of(), secret, NOW)["marks"])
-    untitled = question(CARD, title=None)
-    assert closed(OPEN, ctx_of(), untitled, NOW)[1] == "Answer at the terminal: the session on hera"
-    nowhere = question(CARD, title="ares-pipeline", host=None)
-    assert closed(OPEN, ctx_of(), nowhere, NOW)[1] == "Answer at the terminal: ares-pipeline"
-
-
-def test_a_card_that_its_shaper_closed_says_the_terminal_and_never_the_router(tmp_path):
-    card = question(CARD, reply=None)
-    # amended for the coordinator's ruling of 2026-12-02 (J99): the shaper's own line, which named the router until
-    # then, is this line now, and what the route writes over it is the same words
-    line = "Answer at the terminal: ares-pipeline on hera"
-    assert at_terminal(card["asker"], card["positron"]) == line
-    for one in card["options"]:
-        one.update(enabled=False, disabled_reason=line)
-    card["marks"]["needs_pane"] = line
-    shown = routed(OPEN, ctx_of(), card, NOW)
-    assert reasons(shown) == {line} and shown["marks"]["needs_pane"] == line
-    assert routed(Routes(off=True), ctx_of(), card, NOW)["marks"]["needs_pane"] == (
-        "Answers are switched off on hera. " + line)                 # and it follows the cause, as its own line does
+    OFF = Routes(off=True)
+    secret = question(OWN, call="toolu_q", title="positron-eval-harness", positron=True)
+    assert closed(OFF, ctx_of(), secret, NOW)[1] == "Answers are switched off on hera. Answer at the terminal: the session on hera"
+    assert "positron-eval" not in str(routed(OFF, ctx_of(), secret, NOW)["marks"])
+    untitled = question(OWN, call="toolu_q", title=None)
+    assert closed(OFF, ctx_of(), untitled, NOW)[1] == "Answers are switched off on hera. Answer at the terminal: the session on hera"
+    nowhere = question(OWN, call="toolu_q", title="ares-pipeline", host=None)
+    assert closed(OFF, ctx_of(), nowhere, NOW)[1] == "Answers are switched off on hera. Answer at the terminal: ares-pipeline"
 
 
 def test_what_a_questions_own_shaper_says_is_the_terminals_is_left_as_it_says(tmp_path):
     several = question("page:" + "a" * 32, call="toolu_q")
     several["marks"]["needs_pane"] = "Several choices: answer at the terminal"
-    in_pane = question(CARD)
+    in_pane = question(OWN, call="toolu_q")
     in_pane["marks"]["needs_pane"] = ANSWER_IN_PANE
     scanned = question("page:" + "c" * 32)                           # a scanner's page: no route of the inbox's at all
     for item in (several, in_pane, scanned):
@@ -152,7 +125,7 @@ def test_what_a_questions_own_shaper_says_is_the_terminals_is_left_as_it_says(tm
 
 
 def test_only_a_question_in_the_stream_is_routed(tmp_path):
-    held = question(CARD, stream=None, state="held")
+    held = question("page:" + "c" * 32, stream=None, state="held")
     notice = {**question("pipe:not-delivered:1"), "kind": "notice"}
     chat = {**question("chat:0a1b2c3d-1794000000"), "kind": "chat"}
     for item in (held, notice, chat):
@@ -187,23 +160,9 @@ def test_the_routes_are_read_from_the_switches_and_the_catalog_and_never_from_th
 
 # The engine: every question it stores is written as its route offers it, and one it did not shape again too.
 
-def versions(ctx, item_id=CARD):
+def versions(ctx, item_id):
     return [event["data"]["rev"] for event in events_after(ctx.db, 0, 5000)
             if event["type"] == "item" and event["data"]["id"] == item_id]
-
-
-def test_a_card_is_stored_with_no_live_option_and_no_version_more_at_each_tick(tmp_path):
-    ctx, engine = settle(tmp_path)
-    card = get_item(ctx.db, CARD)
-    line = card["marks"]["needs_pane"]
-    assert line.startswith("Answer at the terminal: ") and live(card) == [] and reasons(card) == {line}
-    assert (card["state"], card["stream"]) == ("open", "blocking")   # still there, to answer at its terminal
-    seen = versions(ctx)
-    ctx.switches.pause_path("router", "router_drift", T0 + 5)        # as an old store may still have it
-    for dt in (5, 10, 15):                                           # tick after tick: no version more, no flapping
-        engine.sources = snap([ROW], changed=False, now=T0 + dt)
-        run(engine.tick())
-    assert versions(ctx) == seen and get_item(ctx.db, CARD) == card
 
 
 def test_a_question_that_no_tick_shapes_again_is_rerouted_all_the_same(tmp_path):
@@ -212,22 +171,22 @@ def test_a_question_that_no_tick_shapes_again_is_rerouted_all_the_same(tmp_path)
     asked = question("stq:ops-steward:ops-2", "steward", title="ops-steward", stream="rest")
     asked["native"].update(steward="ops-steward", q_id="ops-2")
     put_item(ctx.db, asked, T0, ctx.tag_key)
-    engine.sources = snap([ROW], changed=False, now=T0 + 5)
+    engine.sources = snap(changed=False, now=T0 + 5)
     run(engine.tick())
     assert live(get_item(ctx.db, asked["id"])) == ["1", "2"]         # no copy is needed for it: offered
     make_kill_switch(ctx.cfg)
-    engine.sources = snap([ROW], changed=False, now=T0 + 10)
+    engine.sources = snap(changed=False, now=T0 + 10)
     run(engine.tick())
     off = "Answers are switched off on hera. Answer at the terminal: "
     stored = get_item(ctx.db, asked["id"])
     assert live(stored) == [] and stored["marks"]["needs_pane"] == off + "ops-steward on hera"
-    assert get_item(ctx.db, CARD)["marks"]["needs_pane"].startswith(off)
+    assert get_item(ctx.db, MENU)["marks"]["needs_pane"] == ANSWER_IN_PANE    # its shaper's own word stands
     seen = versions(ctx, asked["id"])
-    engine.sources = snap([ROW], changed=False, now=T0 + 15)
+    engine.sources = snap(changed=False, now=T0 + 15)
     run(engine.tick())
     assert versions(ctx, asked["id"]) == seen                        # written once
     ctx.cfg.kill_switch_path.unlink()
-    engine.sources = snap([ROW], changed=False, now=T0 + 20)
+    engine.sources = snap(changed=False, now=T0 + 20)
     run(engine.tick())
     assert live(get_item(ctx.db, asked["id"])) == ["1", "2"] and get_item(ctx.db, asked["id"])["marks"]["needs_pane"] is None
 
@@ -282,9 +241,9 @@ def test_an_escape_that_its_shaper_withheld_is_never_offered_by_the_route(tmp_pa
 
 def test_the_refusal_names_the_terminal_to_answer_at(tmp_path):
     from agent_inbox.vocab import error_body, not_answerable
-    status, body = error_body(not_answerable(question(CARD)), "America/Los_Angeles")
+    status, body = error_body(not_answerable(question("page:" + "c" * 32)), "America/Los_Angeles")
     assert (status, body["error"]["code"], body["error"]["reason"], body["error"]["args"]) == (
         422, "not_answerable", "Answer at the terminal: ares-pipeline on hera.", {"where": "ares-pipeline on hera"})
-    secret = question(CARD, title="positron-eval", positron=True)
+    secret = question("page:" + "c" * 32, title="positron-eval", positron=True)
     assert error_body(not_answerable(secret), "America/Los_Angeles")[1]["error"]["reason"] == (
         "Answer at the terminal: the session on hera.")

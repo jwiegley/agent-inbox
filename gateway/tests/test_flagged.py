@@ -10,7 +10,6 @@ import pytest
 
 from agent_inbox import flags, health
 from agent_inbox.api.reads import current_counts
-from agent_inbox.clock import ts
 from agent_inbox.lifecycle import FLAGGED_SQL, UNLISTED_SQL, counts, flagged, inbox_badge, inbox_row, unlisted
 from agent_inbox.notify.policy import card_item, closed, failed, level_of, summarized
 from agent_inbox.store import get_item, notification, open_items, put_item, session_flags, txn
@@ -882,20 +881,3 @@ def test_a_turn_that_the_record_shows_begun_before_the_look_that_saw_the_rest_co
     judged(ctx, resting)
     assert ARES not in session_flags(ctx.db) and cleared_by(ctx) == ["output"]
 
-
-def test_a_question_read_from_the_screen_counts_only_when_it_came_after_from(tmp_path):
-    from types import SimpleNamespace
-    ctx, _ = ha_ctx(tmp_path)
-    ctx.fleet = None
-    resting = listed_as(ctx, "waiting", substate="idle")
-    ctx.pinative = Said(ares=CTX_NOW - 600)
-    flag(ctx)
-    ctx.clock.t += 30
-    for asked in (SimpleNamespace(screen=True, asked_at=CTX_NOW - 5),      # stood before the flag
-                  SimpleNamespace(screen=False, asked_at=CTX_NOW + 5)):    # the record's own: by its agent_at
-        ctx.pinative = Said(state="pending", asked=asked, ares=CTX_NOW - 600)
-        judged(ctx, resting)
-        assert ARES in session_flags(ctx.db), asked
-    ctx.pinative = Said(state="pending", asked=SimpleNamespace(screen=True, asked_at=CTX_NOW + 5), ares=CTX_NOW - 600)
-    judged(ctx, resting)
-    assert ARES not in session_flags(ctx.db) and cleared_by(ctx) == ["output"]

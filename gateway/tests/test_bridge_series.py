@@ -223,7 +223,7 @@ def test_the_write_of_a_series_counts_as_its_riskiest_question(tmp_path, monkeyp
     ctx, _, item = made(tmp_path, spec=spec)
     given = {"form": {"v": 1, "opening": item["direct"]["opening"], "answers": [{"choices": ["1"]}, {"choices": ["2"]}]},
              "display_digest": item["display_digest"], "path": "screen", "outbox": False, "hold_ms": 3000}
-    assert writes._check_form(ctx, item, given, None, None, CTX_NOW)[1] == "protected"
+    assert writes._check_form(ctx, item, given, None, CTX_NOW)[1] == "protected"
 
 
 def test_auto_approve_takes_no_series_not_even_one_whose_first_question_it_would():

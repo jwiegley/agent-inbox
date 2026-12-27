@@ -13,12 +13,11 @@ from agent_inbox.engine import Engine
 from agent_inbox.executors.discussion import delivery
 from agent_inbox.model import blank_message
 from agent_inbox.readers.catalog import HostState, parse_session
-from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.sanitize import sanitize
 from agent_inbox.store import get_item, get_messages, newest_message, put_item, put_message
 from agent_inbox.suggested import SEND_OP as SUGGESTED_OP
 from tests.fakes import FakeSources
-from tests.helpers import make_ctx, router_row, run, session_item
+from tests.helpers import make_ctx, run, session_item
 
 FIX = Path(__file__).parent / "fixtures"
 T0 = 1794090010.0
@@ -53,8 +52,12 @@ def state_of(ctx, item_id):
     return item["state"], item["stream"], (item["reason"] or {}).get("code")
 
 
-def card(ctx, item_id="qna:00000000aaaa", session=GONE, **more):
-    return session_item(ctx, item_id, "poll", "menu", session, SINCE, stream="blocking", **more)
+ONE, TWO = "page:" + "a" * 32, "page:" + "b" * 32
+
+
+def card(ctx, item_id=ONE, session=GONE, **more):
+    """A question of the session's in the blocking run, as the scanner paged it."""
+    return session_item(ctx, item_id, "poll", "menu", session, SINCE, stream="blocking", native_kind="question", **more)
 
 
 # Rule 9 (John's rule 1): the session is gone.
@@ -63,16 +66,16 @@ def test_an_item_whose_session_two_clean_listings_lack_leaves_once_it_was_missed
     ctx, engine = engine_of(tmp_path)
     card(ctx)
     session_item(ctx, "page:" + "1" * 32, "notice", "page", GONE, SINCE, stream="rest", native_kind="error")
-    card(ctx, "qna:00000000bbbb", session=ARES)  # a session that the listing names stays, whatever the time
+    card(ctx, TWO, session=ARES)  # a session that the listing names stays, whatever the time
     ticks(engine, listing(T0))
-    assert state_of(ctx, "qna:00000000aaaa") == ("open", "blocking", None)   # one listing lacks it
+    assert state_of(ctx, ONE) == ("open", "blocking", None)   # one listing lacks it
     ticks(engine, listing(T0 + 10))
-    assert state_of(ctx, "qna:00000000aaaa") == ("open", "blocking", None)   # two do, but not yet for long enough
+    assert state_of(ctx, ONE) == ("open", "blocking", None)   # two do, but not yet for long enough
     ticks(engine, listing(T0 + AFTER))
-    assert state_of(ctx, "qna:00000000aaaa") == ("resolved_elsewhere", None, "session_ended")
-    assert get_item(ctx.db, "qna:00000000aaaa")["reason"]["text"] == "Session ended"
+    assert state_of(ctx, ONE) == ("resolved_elsewhere", None, "session_ended")
+    assert get_item(ctx.db, ONE)["reason"]["text"] == "Session ended"
     assert state_of(ctx, "page:" + "1" * 32) == ("cleared", None, "session_ended")  # a notice leaves as cleared
-    assert state_of(ctx, "qna:00000000bbbb") == ("open", "blocking", None)
+    assert state_of(ctx, TWO) == ("open", "blocking", None)
 
 
 def test_one_listing_read_at_every_tick_is_one_listing_however_long_it_stands(tmp_path):
@@ -80,7 +83,7 @@ def test_one_listing_read_at_every_tick_is_one_listing_however_long_it_stands(tm
     card(ctx)
     stale = {"hera": HostState(True, 0.0, T0)}
     ticks(engine, *(listing(T0 + dt, hosts=stale) for dt in (0, 5, AFTER, 10 * AFTER)))
-    assert state_of(ctx, "qna:00000000aaaa") == ("open", "blocking", None)
+    assert state_of(ctx, ONE) == ("open", "blocking", None)
 
 
 @pytest.mark.parametrize("hosts", [{"hera": HostState(False, T0, T0)},   # its last listing was not got
@@ -93,7 +96,7 @@ def test_a_host_that_cannot_be_read_closes_nothing(tmp_path, hosts):
         moved = {name: dataclasses.replace(state, listed_at=T0 + dt if state.reachable else state.listed_at)
                  for name, state in hosts.items()}
         ticks(engine, listing(T0 + dt, hosts=moved))
-    assert state_of(ctx, "qna:00000000aaaa") == ("open", "blocking", None)
+    assert state_of(ctx, ONE) == ("open", "blocking", None)
 
 
 def test_a_listing_that_was_not_got_neither_counts_nor_breaks_the_run_and_one_that_names_the_session_starts_it_over(
@@ -101,17 +104,17 @@ def test_a_listing_that_was_not_got_neither_counts_nor_breaks_the_run_and_one_th
     ctx, engine = engine_of(tmp_path)
     card(ctx)
     ticks(engine, listing(T0), listing(T0 + AFTER, reachable=False))
-    assert state_of(ctx, "qna:00000000aaaa") == ("open", "blocking", None)   # one clean listing, then none got
+    assert state_of(ctx, ONE) == ("open", "blocking", None)   # one clean listing, then none got
     ticks(engine, listing(T0 + AFTER + 10))
-    assert state_of(ctx, "qna:00000000aaaa")[2] == "session_ended"           # the second clean one, long after the first
+    assert state_of(ctx, ONE)[2] == "session_ended"           # the second clean one, long after the first
 
     ctx, engine = engine_of(tmp_path / "back")
     card(ctx)
     back = {**SESSIONS, GONE: dataclasses.replace(SESSIONS[ARES], id=GONE)}
     ticks(engine, listing(T0), listing(T0 + 10), listing(T0 + 20, back), listing(T0 + AFTER), listing(T0 + AFTER + 10))
-    assert state_of(ctx, "qna:00000000aaaa") == ("open", "blocking", None)   # missed again, but for 10 s only
+    assert state_of(ctx, ONE) == ("open", "blocking", None)   # missed again, but for 10 s only
     ticks(engine, listing(T0 + 2 * AFTER + 20))
-    assert state_of(ctx, "qna:00000000aaaa")[2] == "session_ended"
+    assert state_of(ctx, ONE)[2] == "session_ended"
 
 
 @pytest.mark.parametrize("change,leaves", [({"status": "stopped"}, True), ({"status": "queued"}, True),
@@ -122,9 +125,9 @@ def test_a_session_stopped_queued_or_archived_is_gone_and_one_in_error_exists(tm
     card(ctx, session=ARES)
     listed = {**SESSIONS, ARES: dataclasses.replace(SESSIONS[ARES], **change)}
     ticks(engine, listing(T0, listed), listing(T0 + 10, listed))
-    assert state_of(ctx, "qna:00000000aaaa") == ("open", "blocking", None)   # a restart shows a session stopped too
+    assert state_of(ctx, ONE) == ("open", "blocking", None)   # a restart shows a session stopped too
     ticks(engine, listing(T0 + AFTER, listed))
-    assert state_of(ctx, "qna:00000000aaaa") == (
+    assert state_of(ctx, ONE) == (
         ("resolved_elsewhere", None, "session_ended") if leaves else ("open", "blocking", None))
 
 
@@ -202,23 +205,27 @@ def test_a_send_being_typed_is_in_flight_and_one_that_waits_for_its_reply_is_not
 
 def test_an_item_that_left_with_its_session_returns_when_the_session_is_listed_again_and_its_source_holds_it_open(
         tmp_path):
-    # Nothing is lost to a host that listed nothing for a while: a card whose router row still holds its question.
+    # Nothing is lost to a host that listed nothing for a while: a page that the latest pass still lists.
+    from tests import test_engine_withdraw as W
+    def passed(errors):
+        raw = {**W.RAW, "questions": [], "stalled_sessions": [], "steward_alerts": [], "errors": errors,
+               "session_ids": {"local/gone": GONE}}
+        return {"state": StateView(1, parse_pass(raw, "America/Los_Angeles"), {})}
     ctx, engine = engine_of(tmp_path)
-    row = router_row(id="00000000aaaa", identity={"session": GONE, "host": "hera"})
-    rows = [RouterRow(**row)]
-    ticks(engine, listing(T0, router_rows=rows))
-    assert state_of(ctx, "qna:00000000aaaa")[0] == "open"
+    held, let_go = passed([{"where": "local/gone", "error": "boom"}]), passed([])
+    (page,) = held["state"].pass_result.pages
+    ticks(engine, listing(T0, state_changed=True, **held))
+    assert state_of(ctx, page.item_id)[0] == "open"
     chat_of(ctx, source="conductor")   # the direct route's own: a discussion's chat leaves under the card (C1.8)
-    ticks(engine, listing(T0 + 10, router_rows=rows), listing(T0 + AFTER, router_rows=rows))
-    assert state_of(ctx, "qna:00000000aaaa")[2] == state_of(ctx, f"chat:{GONE}")[2] == "session_ended"
+    ticks(engine, listing(T0 + 10, **held), listing(T0 + AFTER, **held))
+    assert state_of(ctx, page.item_id)[2] == state_of(ctx, f"chat:{GONE}")[2] == "session_ended"
     back = {**SESSIONS, GONE: dataclasses.replace(SESSIONS[ARES], id=GONE, substate="idle-at-empty-prompt")}
-    ticks(engine, listing(T0 + AFTER + 10, back, router_rows=rows))
-    assert state_of(ctx, "qna:00000000aaaa")[:1] == ("open",) and get_item(ctx.db, "qna:00000000aaaa")["reason"] is None
+    ticks(engine, listing(T0 + AFTER + 10, back, **held))
+    assert state_of(ctx, page.item_id)[:1] == ("open",) and get_item(ctx.db, page.item_id)["reason"] is None
     assert state_of(ctx, f"chat:{GONE}")[2] == "session_ended"  # a chat comes back when its agent speaks, and asks
-    done = [RouterRow(**{**row, "status": "resolved_elsewhere"})]
-    ticks(engine, listing(T0 + AFTER + 20, router_rows=done), listing(T0 + AFTER + 30, router_rows=done),
-          listing(T0 + 3 * AFTER, router_rows=done), listing(T0 + 3 * AFTER + 10, back, router_rows=done))
-    assert state_of(ctx, "qna:00000000aaaa")[0] == "resolved_elsewhere"  # its row let it go: it does not return
+    ticks(engine, listing(T0 + AFTER + 20, **let_go), listing(T0 + AFTER + 30, **let_go),
+          listing(T0 + 3 * AFTER, **let_go), listing(T0 + 3 * AFTER + 10, back, **let_go))
+    assert state_of(ctx, page.item_id)[0] == "cleared"          # its source let it go: it does not return
 
 
 # Rule 10 (John's rule 2): the session has moved on. By the chat's turn, and by the read that rule 5 makes.
@@ -243,7 +250,7 @@ def turn(event, at, request, *, state="done", result="Append speed. Where does t
 def bound(now, turns=(), read=None, discussion=DISCUSSION):
     """A tick's sources with DISCUSSION and `turns`, hera's listing not got, so that rule 9 says nothing of the
     session; `read` is what a `question` read of it gives."""
-    return FakeSources(now=now, router_rows=[], stewards={}, discussions=([discussion], list(turns)), question=read,
+    return FakeSources(now=now, stewards={}, discussions=([discussion], list(turns)), question=read,
                        hosts={"hera": HostState(False, 0.0, None)})
 
 
@@ -427,7 +434,7 @@ def test_a_discussions_chat_and_a_page_the_scanner_folded_are_judged_never_a_dec
     assert asks(ctx, bound_chat) is False                           # a discussion's turn: a question's to carry
     assert state_of(ctx, "chat:d1e2f3a4-1794020001")[2] == "nothing_asked"
     card(ctx, session=ARES, )                                       # and no question, whatever it asks
-    assert asks(ctx, get_item(ctx.db, "qna:00000000aaaa"))
+    assert asks(ctx, get_item(ctx.db, ONE))
 
 
 @pytest.mark.parametrize("said", ["Shall I run the migration now?", "Do you approve the plan?",
@@ -815,15 +822,15 @@ def test_a_notice_that_a_mark_read_holds_is_not_judged(tmp_path):
 
 def passed(now, raw, progress=None):
     """A tick's sources whose pass is `raw`, read anew, as tests/test_engine_withdraw.py makes them."""
-    sources = W.snap([], raw=raw, now=now)
+    sources = W.snap(raw=raw, now=now)
     sources.state = StateView(2, parse_pass(raw, "America/Los_Angeles"), {}, progress or {})
     return sources
 
 
 def pages(tmp_path):
     ctx = make_ctx(tmp_path)
-    engine = Engine(ctx, W.snap([], changed=True))
-    ticks(engine, W.snap([], changed=True))
+    engine = Engine(ctx, W.snap(changed=True))
+    ticks(engine, W.snap(changed=True))
     assert [state_of(ctx, page)[0] for page in (W.ERROR, W.STALE)] == ["open", "open"]
     assert get_item(ctx.db, W.STALL) is None                           # the pass's stall is no item (J92)
     return ctx, engine
@@ -882,7 +889,7 @@ def test_only_the_page_whose_own_place_was_not_read_is_kept_by_that(tmp_path, er
 
 def test_with_no_pass_read_no_page_expires(tmp_path):
     ctx, engine = pages(tmp_path)
-    sources = W.snap([], changed=False, now=W.T0 + 3 * DAY)
+    sources = W.snap(changed=False, now=W.T0 + 3 * DAY)
     sources.state = None
     ticks(engine, sources)
     assert [state_of(ctx, page)[0] for page in (W.ERROR, W.STALE)] == ["open", "open"]
@@ -932,7 +939,10 @@ def test_the_first_tick_after_the_upgrade_closes_dozens_at_once_and_notifies_for
     # stand on the phone is withdrawn there, by its clear, with no line for a session that ended (J261); an item never
     # notified sends nothing.
     ctx, posts = ha_ctx(tmp_path)
-    notified = ha_burst(ctx, 2, session=GONE)                       # two blocking cards of a session long gone
+    # two blocking questions of a session long gone
+    notified = [put_item(ctx.db, {**item, "id": "page:" + item["id"][4:].rjust(32, "0")}, ctx.clock.now(), ctx.tag_key)
+                for item in ha_burst(ctx, 2, session=GONE)]
+    ctx.db.execute("DELETE FROM items WHERE id LIKE 'qna:%'")
     for n in range(55):                                             # and 55 chats that only reported, never notified
         chat_of(ctx, f"d1e2f3a4-17940{20001 + n}", ask=None)
     ha_due(ctx)

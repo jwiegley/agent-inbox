@@ -673,7 +673,7 @@ def _chat_taken(ctx: Context, chat: dict, now: float) -> GatewayError:
     device as its winner, `by` `app` with no choice, at the time the hold was placed, so that John's own Done is never
     put down to the pane (C1.2's `by` has no `device`, and `app` with the
     device's id names it; `writes._write_holding`); else the winner that the item writes name."""
-    return _already_answered(ctx.db, chat, None, None, now)
+    return _already_answered(ctx.db, chat, None, now)
 
 
 async def _apply_done(ctx: Context, hold: dict) -> None:

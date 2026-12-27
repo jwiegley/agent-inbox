@@ -30,7 +30,7 @@ comes back only once the tries have ENDED: while an answer is `delivering` it is
 does not come back for a call that the record shows over: the engine closes that item as it always did. So that
 no notice is shown only to be taken away within a tick, the notice of such an item (`own_call`) waits
 NOTICE_AFTER_S, whatever the reader reads when the tries end, and is raised then, by `tick`, only if the question
-is `undelivered` still: as where the reader proves nothing of the session, or a router card took the row.
+is `undelivered` still: as where the reader proves nothing of the session.
 
 **He is told once** (C7.8). Before CC-167 the notice was the one notification of the tries' end, and a question
 that came back notified nothing, since an item notifies once. Now the end of the tries is one notification

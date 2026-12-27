@@ -215,8 +215,8 @@ class Holds:
         and C11.1's line for `winner` (`already_answered_line`, given the winner's default and the item's Positron
         flag, an item no longer stored taken as Positron's), its first letter lowered and its closing period dropped,
         as `Not sent: already answered at the terminal (B)`; or `Not sent` alone, for no winner or one that C11.1 has no
-        line for. A winner that names an answer of the app's, its device and its id, as rule 1 does when it settles an
-        item from its router row, is that answer's own outcome, and that answer's hold is left in place (the
+        line for. A winner that names an answer of the app's, its device and its id, as rule 4 does for an answer
+        that a steward applied, is that answer's own outcome, and that answer's hold is left in place (the
         coordinator's ruling on Task 26). A hold whose op's applier passes over each item of its hold that left it
         (`Applier.drop_when_resolved` false), a batch of notices read, is left too: its target is only the first of its
         items, and one item's end is no reason to drop the others' (the review of Task 32). The engine tells of every
@@ -815,8 +815,8 @@ def _targets(row: sqlite3.Row) -> list[str] | None:
 
 
 def _own_answer(winner: dict | None) -> tuple[str, str] | None:
-    """The device and the answer id of the app's answer that `winner` names, as rule 1 names the answer whose router
-    row it reads (`winner_of`'s `app`); None for any other winner."""
+    """The device and the answer id of the app's answer that `winner` names, as rule 4 names the answer that a
+    steward applied; None for any other winner."""
     if not isinstance(winner, dict) or winner.get("by") != "app":
         return None
     device_id, answer_id = winner.get("device_id"), winner.get("answer_id")

@@ -1,20 +1,15 @@
 # gateway/tests/test_answer.py
-import copy
 import json
 from pathlib import Path
 import pytest
-from agent_inbox import copycaps
 from agent_inbox.api.app import build_app
 from agent_inbox.store import put_item, get_item
 from agent_inbox.model import blank_item, option
 from agent_inbox.readers.catalog import HostState
-from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.stewards import StewardReader, parse_q_line
-from agent_inbox.engine import Engine
-from agent_inbox.shape.cards import join_claude, shape_card
 from agent_inbox.shape.steward import shape_steward_question
-from tests.fakes import FakeSources
-from tests.helpers import ARES, ASKED, run, client_for, signed, make_ctx, enrol, fake_runner, poll, real_launcher, router_row, kept_as
+from agent_inbox.vocab import ANSWER_IN_PANE
+from tests.helpers import ARES, ASKED, run, client_for, signed, make_ctx, enrol, fake_runner, poll, real_launcher, kept_as
 from tests.test_conductor_route import IDENTITY, answering
 
 FIX = Path(__file__).parent / "fixtures"
@@ -95,29 +90,18 @@ def test_risky_paths_and_switches(tmp_path):
             assert (r.status, (await r.json())["error"]["code"]) == (503, "writes_disabled")
     run(go())
 
-@pytest.mark.parametrize("which", ["card", "steward"])
-def test_an_item_protected_by_a_word_in_one_option_alone_refuses_the_swipe(tmp_path, which):
-    # M56: the shapers' own risk, from a word of VOCAB in one option alone, carried through POST /answer: a swipe is a
+def test_an_item_protected_by_a_word_in_one_option_alone_refuses_the_swipe(tmp_path):
+    # M56: the shaper's own risk, from a word of VOCAB in one option alone, carried through POST /answer: a swipe is a
     # risky path (§12.7 check 8) and nothing is held, while the same answer from the screen is taken.
     ctx, d, _ = setup(tmp_path)
-    if which == "card":
-        snapshot = copy.deepcopy(router_row()["snapshot"])
-        snapshot["options"]["2"] = "Delete skipped lanes"
-        transcript = json.loads((FIX / "transcript_menu.json").read_text())
-        transcript["pending_questions"][0]["questions"][0]["options"][1]["label"] = "Delete skipped lanes"
-        shaped = shape_card(RouterRow(**router_row(id="5a5a5a5a5a5a", snapshot=snapshot)),
-                            join=join_claude(snapshot, transcript), session=None, positron_hosts=(),
-                            caps=copycaps.Capabilities(True, True, False, False))
-        item_id, choice = "qna:5a5a5a5a5a5a", "1"
-    else:
-        steward = StewardReader(ctx.cfg.conductor_dir).scan()["nix-steward"]
-        line = parse_q_line("Q nix-4: settle the pin: A push it to origin, B hold?")
-        shaped = shape_steward_question(steward, q_id="nix-4", row=next(q for q in steward.ledger.questions
-                                                                        if q.q == "nix-4"),
-                                        qline=line, page=None, detail=None, session=None, positron_hosts=(),
-                                        first_seen=float(NOW))
-        item_id, choice = "stq:nix-steward:nix-4", "A"
-    assert shaped["risk"]["level"] == "protected" and shaped["risk"]["rule"] in ("vocab:delete", "vocab:push")
+    steward = StewardReader(ctx.cfg.conductor_dir).scan()["nix-steward"]
+    line = parse_q_line("Q nix-4: settle the pin: A push it to origin, B hold?")
+    shaped = shape_steward_question(steward, q_id="nix-4", row=next(q for q in steward.ledger.questions
+                                                                    if q.q == "nix-4"),
+                                    qline=line, page=None, detail=None, session=None, positron_hosts=(),
+                                    first_seen=float(NOW))
+    item_id, choice = "stq:nix-steward:nix-4", "A"
+    assert shaped["risk"]["level"] == "protected" and shaped["risk"]["rule"] == "vocab:push"
     shaped.update(seq=0, rev=0, display_digest="", tag="")
     digest = put_item(ctx.db, shaped, float(NOW), ctx.tag_key)["display_digest"]
     async def go():
@@ -130,21 +114,6 @@ def test_an_item_protected_by_a_word_in_one_option_alone_refuses_the_swipe(tmp_p
             assert r.status == 202, await r.text()
     run(go())
 
-
-def test_hold_dropped_when_router_row_leaves_pending(tmp_path):
-    ctx, d, _ = setup(tmp_path)
-    discord = RouterRow(**router_row(status="recorded", reply="1435990000000000000", choice=2))
-    engine = Engine(ctx, FakeSources(now=NOW + 1, router_rows=[discord], stewards={}))
-    ctx.holds.attach(engine)
-    async def go():
-        async with client_for(build_app(ctx)) as c:
-            assert (await post(c, d)).status == 202
-            await engine.tick()                          # the Discord answer lands inside the hold
-            await ctx.holds.tick(NOW + 4)
-            assert routed(ctx) == []
-            got = await (await post(c, d)).json()
-            assert got["receipt"]["state"] == "dropped" and got["receipt"]["text"] == "Not sent: already answered on Discord: 2"
-    run(go())
 
 def test_second_device_inside_hold_gets_409_with_winner(tmp_path):
     ctx, d, ipad, item = setup_asked(tmp_path)
@@ -227,7 +196,7 @@ import hashlib
 from agent_inbox.api import writes
 from agent_inbox.api.writes import binding_sha256
 from agent_inbox.clock import ts
-from agent_inbox.lifecycle import close, mark_read
+from agent_inbox.lifecycle import close
 
 ITEM = "qna:2b3b5c56de32"
 ANSWER_ID = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"
@@ -548,18 +517,6 @@ def test_three_digest_mismatches_trip_the_breaker_and_the_next_answer_meets_it(t
 
 # The winners of decided items, and cards marked read.
 
-def test_a_card_decided_on_discord_names_the_router_rows_winner(tmp_path):
-    ctx, d, _ = setup(tmp_path)
-    rewrite(ctx, **close(stored(ctx), "answered_on_discord", "answered_on_discord", NOW - 30, TZ))
-    ctx.read_row = lambda qid: RouterRow(**router_row(id=qid, status="recorded", reply=DISCORD, choice=2))
-    async def go():
-        async with client_for(build_app(ctx)) as c:
-            return await (await post(c, d)).json()
-    got = run(go())
-    assert got["winner"] == {"by": "discord", "device_id": None, "via": None, "choice": "2", "at": ts(NOW - 30)}
-    assert got["error"] == {"code": "already_answered", "reason": "Already answered on Discord: 2.",
-                            "args": {"key": "2", "default": None, "positron": False}, "retry_after_s": None}
-
 def test_a_decided_card_whose_row_cannot_be_read_is_refused_all_the_same(tmp_path):
     ctx, d, _ = setup(tmp_path)  # make_ctx's router store is not there: no row can be read
     rewrite(ctx, **close(stored(ctx), "policy", "policy", NOW - 30, TZ))
@@ -569,23 +526,6 @@ def test_a_decided_card_whose_row_cannot_be_read_is_refused_all_the_same(tmp_pat
     got = run(go())
     assert (got["error"]["reason"], got["winner"]) == ("Already answered at the terminal.", {
         "by": "unknown", "device_id": None, "via": None, "choice": None, "at": ts(NOW - 30)})
-
-def test_a_card_marked_read_is_answerable_from_the_history_until_its_row_leaves_pending(tmp_path):
-    ctx, d, _ = setup(tmp_path)
-    rewrite(ctx, **mark_read(stored(ctx), NOW - 60, TZ, noise=False)[0])
-    row = {"status": "pending", "reply": None, "choice": None}
-    ctx.read_row = lambda qid: RouterRow(**router_row(id=qid, **row))
-    async def go():
-        async with client_for(build_app(ctx)) as c:
-            row.update(status="recorded", reply=DISCORD, choice=2)
-            r = await post(c, d)
-            got = await r.json()
-            assert (r.status, got["error"]["reason"], got["winner"]["at"]) == (
-                409, "Already answered on Discord: 2.", ts(NOW - 60))
-            row.update(status="pending", reply=None, choice=None)
-            assert (await post(c, d)).status == 202
-    run(go())
-    assert stored(ctx)["state"] == "held" and stored(ctx)["reason"] is None
 
 def test_an_uncertain_answer_is_the_winner_and_is_never_answered_again(tmp_path):
     ctx, d, ipad = setup(tmp_path)
@@ -619,25 +559,25 @@ def test_a_steward_question_decided_by_its_default_prints_the_defaults_time(tmp_
 
 def test_an_option_is_refused_by_its_own_reason_where_the_item_has_no_mark(tmp_path):
     options = json.loads((FIX / "item_d1.json").read_text())["options"]
-    options[1] = {**options[1], "enabled": False, "disabled_reason": "Labels differ: answer at the terminal"}
+    options[1] = {**options[1], "enabled": False, "disabled_reason": ANSWER_IN_PANE}
     options[2] = {**options[2], "enabled": False, "disabled_reason": "This option needs the terminal."}
-    ctx, d, _ = setup(tmp_path, options=options)  # a Pi card's: the keys and labels are D1's, so is its digest
+    ctx, d, _ = setup(tmp_path, options=options)  # the keys and labels are D1's, so is its digest
     async def go():
         async with client_for(build_app(ctx)) as c:
             # three choices are three answers, each under an id of its own (C3.1; the fix wave's Task 50)
-            assert await refusal(await post(c, d, choice="2")) == (409, "labels_differ")
+            assert await refusal(await post(c, d, choice="2")) == (422, "needs_pane")
             assert await refusal(await post(c, d, answer_id=OTHER_ID, choice="3")) == (422, "choice_needs_pane")
             assert (await post(c, d, answer_id=THIRD_ID, choice="1")).status == 202
     run(go())
 
-def test_the_labels_mark_is_labels_differ_and_a_notice_is_not_answerable(tmp_path):
-    marks = {"needs_pane": "Labels differ: answer at the terminal", "still_open": False, "reread_at": None,
+def test_a_marked_item_needs_the_pane_and_a_notice_is_not_answerable(tmp_path):
+    marks = {"needs_pane": ANSWER_IN_PANE, "still_open": False, "reread_at": None,
              "rereading": False, "returned": False}
     ctx, d, _ = setup(tmp_path, marks=marks)
     card(ctx, 1, kind="notice", source="page", options=[])
     async def go():
         async with client_for(build_app(ctx)) as c:
-            assert await refusal(await post(c, d)) == (409, "labels_differ")
+            assert await refusal(await post(c, d)) == (422, "needs_pane")
             assert await refusal(await post_to(c, d, "qna:000000000001", answer_id=OTHER_ID)) == (422, "not_answerable")
     run(go())
 
@@ -927,28 +867,3 @@ def test_the_accepted_answers_record_keeps_its_signed_body_its_tap_and_its_outbo
     assert (accepted["given_at"], accepted["outbox"], accepted["replayed"]) == ("2026-11-07T22:20:01.500Z", True, False)
     assert "body_base64" not in replayed  # the answer's record is the accepted one's
 
-
-def test_an_always_allow_key_is_invalid_choice(tmp_path):
-    # C1.2: the gateway drops a permission card's always-allow row whatever `one_time` says, so its key is no option of
-    # the item: refused before any hold, though the card also needs the pane.
-    from tests.helpers import set_capabilities
-    ctx, d, _ = setup(tmp_path)
-    set_capabilities(ctx, copycaps.Capabilities(True, True, True, True))
-    snapshot = {"body": "Bash command\n\n  pytest -q gateway/tests\n\nDo you want to proceed?",
-                "question": "Do you want to proceed?", "selected": 1, "command_permission": True,
-                "options": {"1": "Yes", "2": "Yes, and don't ask again for pytest commands",
-                            "3": "No, and tell Claude what to do differently (esc)"},
-                "one_time": {"yes": "2", "no": "3"}, "fingerprint": "f" * 64}
-    shaped = shape_card(RouterRow(**router_row(id="4e7a1c9b0d2f", snapshot=snapshot)), join=None, session=None,
-                        positron_hosts=(), caps=copycaps.of(ctx.db))
-    assert [o["key"] for o in shaped["options"]] == ["1", "3"]
-    shaped.update(seq=0, rev=0, display_digest="", tag="")
-    digest = put_item(ctx.db, shaped, float(NOW), ctx.tag_key)["display_digest"]
-    async def go():
-        async with client_for(build_app(ctx)) as c:
-            r = await post_to(c, d, "qna:4e7a1c9b0d2f", choice="2", display_digest=digest)
-            assert await refusal(r) == (422, "invalid_choice")
-            r = await post_to(c, d, "qna:4e7a1c9b0d2f", answer_id=OTHER_ID, choice="1", display_digest=digest)
-            assert await refusal(r) == (422, "needs_pane")
-    run(go())
-    assert ctx.db.execute("SELECT count(*) FROM holds").fetchone()[0] == 0 and routed(ctx) == []

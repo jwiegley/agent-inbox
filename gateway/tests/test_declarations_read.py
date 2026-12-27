@@ -16,7 +16,7 @@ from agent_inbox.lifecycle import close
 from agent_inbox.model import blank_item
 from agent_inbox.readers.declarations import (FAILURES, FILES_A_TICK, KEYS, MAX_BYTES, Declaration, Spool, failure,
                                               from_json, parse, spool_dir)
-from agent_inbox.shape.declared import holds_ask, norm_declared, prose_text
+from agent_inbox.shape.declared import holds_ask, prose_text
 from agent_inbox.store import prune, put_item, txn
 from tests.helpers import ARES, CTX_NOW, contract_blocks, declare, make_ctx, events
 
@@ -281,10 +281,6 @@ def test_the_bounds_at_their_most_are_valid():
     assert failure(raw(options=[{"letter": c, "label": c, "consequence": None} for c in "ABC"]), ID) is None
     assert failure(raw(deadline="2026-11-12T22:20:05.413Z", ask="  an ask keeps its ends  "), ID) is None   # 1 ms on
     assert failure(raw().replace(b"\n", b" \n"), ID) is None            # white space of JSON's own around the object
-
-def test_norm_declared_is_c8_2s_normalization():
-    assert norm_declared("  Push \n now (Recommended) ") == "Push now" and norm_declared("Hold") == "Hold"
-    assert norm_declared("Push (Recommended) (Recommended)") == "Push (Recommended)"      # one, and no prefix clause
 
 def test_the_spool_is_the_environments_own(tmp_path):
     assert spool_dir(make_ctx(tmp_path / "dev", "dev").cfg) == tmp_path / "dev" / "declarations"

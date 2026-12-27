@@ -15,7 +15,6 @@ from agent_inbox.drain import Drain
 from agent_inbox.executors.locks import SessionLocks
 from agent_inbox.limits import AddressLimiter, DeviceRequests, Switches
 from agent_inbox.readers.catalog import Catalog
-from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.run import RunResult, TextResult, run_json, run_text
 from agent_inbox.routercopy import CopyGuard
 
@@ -79,9 +78,6 @@ class Context:
     run_text: Callable[..., Awaitable[TextResult]] = run_text  # the same runner for agent-mail's two calls (C3.7)
     holds: Holds | None = None  # the undo holds (§6.6): placed by the writes, applied as they fall due
     locks: SessionLocks = field(default_factory=SessionLocks)  # one write at a time for each session (§12.2 item 5)
-    # The router's row by its id, read off the event loop, for the router executor's waits and settles (C8.2); None
-    # reads the router's store in `launch.data_dir` with `readers.routerstore.read_row`.
-    read_row: Callable[[str], RouterRow | None] | None = None
     # The engine's sources, which whoever makes the engine (Task 38) gives the context too: the fleet reads the
     # stewards' files through them (CC-22; the coordinator's ruling on Task 28). None reads no steward's files.
     sources: Sources | None = None

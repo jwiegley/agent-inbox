@@ -521,7 +521,7 @@ def test_the_engines_ticks_let_the_send_go_while_rule_9_closes_its_chat_and_noth
         ctx.clock.advance(NOW + at - ctx.clock.now())
         listing.update(rows=[row for row in LISTED if row["id"] != SID])
         run(ctx.catalog.refresh_local())
-        sources = FakeSources(now=ctx.clock.now(), router_rows=[], stewards={}, sessions=sessions,
+        sources = FakeSources(now=ctx.clock.now(), stewards={}, sessions=sessions,
                               hosts=ctx.catalog.hosts())
         run(Engine(ctx, sources).tick())
     chat = get_item(ctx.db, STEWARD_CHAT)

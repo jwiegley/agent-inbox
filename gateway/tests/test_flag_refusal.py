@@ -3,15 +3,13 @@ button sends it anything, and the one way in is its chat, whose messages go as a
 which keeps a form's answers on the page; it reads the store's `session_flags`, not an item's stamp, so a chat out of
 the stream or an item written before the stamp is refused too. A replay of an answer accepted before the flag still
 gets its 202."""
-import json
 import uuid
 
-import pytest
 
 from agent_inbox import flags
 from agent_inbox.api.writes import bind_write
 from agent_inbox.receipts import HA_DEVICE, new_receipt
-from agent_inbox.store import session_flags, txn
+from agent_inbox.store import txn
 from agent_inbox.vocab import GatewayError
 from tests.helpers import ARES, ha_ctx, poll
 

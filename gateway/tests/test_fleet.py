@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 import agent_inbox.fleet
 from agent_inbox.api.app import build_app
-from agent_inbox.clock import parse_ts, ts
+from agent_inbox.clock import parse_ts
 from agent_inbox.engine import Engine
 from agent_inbox.fleet import PERIODS, PURPOSE_MOST, FleetCollector, content_of
 from agent_inbox.lifecycle import close, mark_read
@@ -161,7 +161,7 @@ def test_a_time_boundary_that_falls_inside_a_tick_moves_the_revision_once(tmp_pa
         "20261112T221100Z tick=15 open=6 active=2 waiting-john=0 last-post=20261112T220012Z doorbell=ok\n")
     ctx.clock.t = began = parse_ts("2026-11-12T22:40:59.900Z"); feed(ctx)
     first, stale, code = read(); assert (stale, code) == (False, "at_prompt")
-    tick = Snapshot(began, [], "ok", ([], []), None, False, run(ctx.sources.stewards()), ctx.catalog.sessions(), ctx.catalog.hosts())
+    tick = Snapshot(began, ([], []), None, False, run(ctx.sources.stewards()), ctx.catalog.sessions(), ctx.catalog.hosts())
     ctx.clock.t = parse_ts("2026-11-12T22:41:00.500Z"); assert read() == (first + 1, True, "status_old")   # the read
     ctx.clock.t = parse_ts("2026-11-12T22:41:00.600Z"); ctx.fleet.feed(tick)                               # the tick's end
     assert ctx.fleet.rev == first + 1 and read() == (first + 1, True, "status_old")
@@ -298,22 +298,6 @@ def reads(ctx, session_id):
     row = session_of(body_of(ctx), session_id)
     return row["status"], row["reason"]["code"], row["reason"]["text"]
 
-@pytest.mark.parametrize("state, code, args", [("answered", "answered", {"key": "1", "secs": 2}),
-                                               ("resolved_elsewhere", "answered_in_pane", {})])
-def test_a_menu_whose_card_closed_after_the_listing_is_passed_over_until_the_next_listing(tmp_path, state, code, args):
-    ex = example_fleet(tmp_path); ctx = ex.ctx
-    listed = ctx.clock.now()
-    relist(ex, ARES, substate="interactive-menu")                               # hera's listing shows its menu, the example's poll
-    assert reads(ctx, ARES) == ("needs_you", "waiting_on_you", "1 waiting on you")
-    closed_at(ctx, "qna:2b3b5c56de32", state, code, listed + 2, **args)         # answered, or in its pane, 2 s after that listing
-    assert session_of(body_of(ctx), ARES)["as_of"] == ts(listed)                # which is still the row's
-    assert reads(ctx, ARES) == ("idle", "at_prompt", "at its prompt")           # the menu it shows is the card's: C3.8 without that row
-    ctx.clock.t = listed + 5
-    relist(ex, ARES, substate="interactive-menu")                               # listed again after the close, and a menu still: another
-    assert reads(ctx, ARES) == MENU_OPEN
-    relist(ex, ARES, substate="idle-at-empty-prompt")
-    assert reads(ctx, ARES) == ("idle", "at_prompt", "at its prompt")
-
 def test_only_a_card_of_the_session_closed_after_its_listing_passes_the_menu_over(tmp_path):
     ex = example_fleet(tmp_path); ctx = ex.ctx
     session_item(ctx, "qna:cccccccccccc", "poll", "menu", POSITRON, "2026-11-12T22:00:00.000Z", stream="rest")
@@ -405,7 +389,7 @@ def nix_fed(ctx, state=None, **changed):
     status = {key: changed.pop(key) for key in ("stamp", "last_post", "waiting_john") if key in changed}
     held = {key: changed.pop(key) for key in ("paused_since",) if key in changed}
     files["nix-steward"] = replace(nix, status=replace(nix.status, **status), state=replace(nix.state, **held), **changed)
-    ctx.fleet.feed(Snapshot(ctx.clock.now(), [], "ok", ([], []), state, False, files, ctx.catalog.sessions(), ctx.catalog.hosts()))
+    ctx.fleet.feed(Snapshot(ctx.clock.now(), ([], []), state, False, files, ctx.catalog.sessions(), ctx.catalog.hosts()))
 
 def _listed_activity(ex, t):
     ex.handed["a time"] = t; relist(ex, ARES, last_activity_at="a time")

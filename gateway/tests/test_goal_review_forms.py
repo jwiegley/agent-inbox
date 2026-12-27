@@ -16,7 +16,7 @@ from agent_inbox.shape.piask import native_id
 from agent_inbox.store import get_item, open_items, put_item
 from tests.goalpanes import tasks
 from tests.test_goal_review import NONE_YET, reviewed
-from tests.test_piasks import SID, T0, card, engine_of, state_of, tick
+from tests.test_piasks import PAGED, SID, T0, engine_of, menu_page, state_of, tick
 
 CALL = tasks("s1", change_summary="First plan")
 WHOLE = native_id(SID, TASKS_CALL + "s1")
@@ -77,13 +77,13 @@ def test_while_an_answer_to_one_form_is_in_hand_no_other_form_is_made_and_it_is_
     tick(ctx, engine, T0, shows(1))
     answered(ctx, WHOLE, state, T0 + 1)
     for at, page in ((T0 + 5, 2), (T0 + 7, 3)):                                # as the gateway's own walk turns them
-        card(ctx, f"qna:0000000{int(at - T0):05d}")
+        menu_page(ctx, f"page:{int(at - T0):032d}")
         tick(ctx, engine, at, shows(page))
         assert rows(ctx) == {WHOLE: (state, None, None)}
-        assert state_of(ctx, f"qna:0000000{int(at - T0):05d}")[2] == "superseded"   # a card gives way to it still
-    card(ctx, "qna:00000000ffff")
+        assert state_of(ctx, f"page:{int(at - T0):032d}")[2] == "superseded"   # a page gives way to it still
+    menu_page(ctx)
     tick(ctx, engine, T0 + 9, shows(1), read_at=T0)                            # its own form, of an older reading
-    assert rows(ctx) == {WHOLE: (state, None, None)} and state_of(ctx, "qna:00000000ffff")[2] == "superseded"
+    assert rows(ctx) == {WHOLE: (state, None, None)} and state_of(ctx, PAGED)[2] == "superseded"
     ctx, engine = engine_of(tmp_path / "page")                                 # and the other way about
     tick(ctx, engine, T0, shows(1, None))
     assert rows(ctx) == {page_id(1): ("open", "blocking", None)}
@@ -144,7 +144,7 @@ def test_a_form_whose_answer_is_kept_for_another_try_is_still_the_boxs_row_whate
     ctx, engine = engine_of(tmp_path)
     tick(ctx, engine, T0, shows(1))
     answered(ctx, WHOLE, "delivering", T0 + 5, ("retrying", "other_box", "Answered 1, not delivered yet"))
-    card(ctx)
+    menu_page(ctx)
     tick(ctx, engine, T0 + 6, shows(1), read_at=T0 + 4)                        # read before that receipt
     assert rows(ctx) == {WHOLE: ("delivering", None, None)}                    # the rule is for a form to be made
-    assert state_of(ctx, "qna:00000000aaaa")[2] == "superseded"
+    assert state_of(ctx, PAGED)[2] == "superseded"

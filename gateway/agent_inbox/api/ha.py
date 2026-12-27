@@ -422,7 +422,7 @@ async def _answer_option(ctx: Context, item: dict, nonce: sqlite3.Row, given: di
     request of a device's carried."""
     db, item_id = ctx.db, item["id"]
     arrived = ctx.clock.now()
-    row, files = await writes._evidence(ctx, item_id)
+    files = await writes._evidence(ctx, item_id)
     now = ctx.clock.now()
     item = get_item(db, item_id)
     if item is not None and item["display_digest"] != nonce["display_digest"]:
@@ -430,7 +430,7 @@ async def _answer_option(ctx: Context, item: dict, nonce: sqlite3.Row, given: di
     writes._check_switches(ctx, item_id, item, now)
     choice, via = nonce["choice"], given["via"]
     writes._check_item(ctx, item, {"choice": choice, "condition": None, "display_digest": nonce["display_digest"],
-                                   "path": "notification", "outbox": False}, row, files, now)
+                                   "path": "notification", "outbox": False}, files, now)
     owner = item_id.partition(":")[0]
     if owner not in writes._EXECUTORS:
         raise not_answerable(item)

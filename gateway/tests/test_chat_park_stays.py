@@ -238,7 +238,7 @@ def reporting():
 
 def test_a_bound_chat_back_for_a_turn_held_unsent_stays_though_its_newest_agent_turn_asks_nothing(tmp_path):
     ctx, d = bound.setup(tmp_path)
-    fake = FakeSources(now=float(NOW), router_rows=[], stewards={}, sessions={bound.SID: bound.remote_session()},
+    fake = FakeSources(now=float(NOW), stewards={}, sessions={bound.SID: bound.remote_session()},
                        discussions=([reporting()], []), hosts=listed_at(float(NOW)))
     engine = Engine(ctx, fake)
     run(engine.tick())
@@ -274,7 +274,7 @@ def test_a_held_turn_whose_bringing_back_fails_is_stored_with_it_or_not_at_all_a
     # No wait longer than a tick, and none for ever: the turn's delivery and the chat's return are one transaction,
     # so that a tick which cannot bring the chat back has not stored the delivery either, and the next one does both.
     ctx, d = bound.setup(tmp_path)
-    fake = FakeSources(now=float(NOW), router_rows=[], stewards={}, sessions={bound.SID: bound.remote_session()},
+    fake = FakeSources(now=float(NOW), stewards={}, sessions={bound.SID: bound.remote_session()},
                        discussions=([bound.discussion()], []), hosts=listed_at(float(NOW)))
     engine = Engine(ctx, fake)
     run(engine.tick())
@@ -309,7 +309,7 @@ def test_a_held_turn_whose_bringing_back_fails_is_stored_with_it_or_not_at_all_a
 def test_a_bound_chat_back_for_a_refused_message_stays_though_its_session_reads_at_work_again(tmp_path, parked):
     ctx, d = bound.setup(tmp_path)
     at_work = read_of("pending", "r1", human="r1")  # under the discussion's own request, which the chat knows
-    fake = FakeSources(now=float(NOW), router_rows=[], stewards={}, sessions={bound.SID: ctx.catalog.session(bound.SID)},
+    fake = FakeSources(now=float(NOW), stewards={}, sessions={bound.SID: ctx.catalog.session(bound.SID)},
                        discussions=([bound.discussion("local")], []), hosts=listed_at(float(NOW)), question=at_work)
     engine = Engine(ctx, fake)
     run(engine.tick())
@@ -342,7 +342,7 @@ def test_a_bound_chat_back_for_a_refused_message_stays_though_its_session_reads_
 ])
 def test_rule_5_takes_such_a_bound_chat_out_only_for_a_request_typed_at_the_terminal(tmp_path, read, leaves):
     ctx, d = bound.setup(tmp_path)
-    fake = FakeSources(now=float(NOW), router_rows=[], stewards={}, sessions={bound.SID: ctx.catalog.session(bound.SID)},
+    fake = FakeSources(now=float(NOW), stewards={}, sessions={bound.SID: ctx.catalog.session(bound.SID)},
                        discussions=([bound.discussion("local")], []), hosts=listed_at(float(NOW)), question=read)
     engine = Engine(ctx, fake)
     run(engine.tick())

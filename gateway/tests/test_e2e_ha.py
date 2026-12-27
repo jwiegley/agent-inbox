@@ -36,13 +36,12 @@ from agent_inbox.lifecycle import close, stream_of
 from agent_inbox.model import summary_tag
 from agent_inbox.notify.compose import encode
 from agent_inbox.notify.webhook import NotAccepted
-from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.store import get_item, notification, put_item, txn
 from agent_inbox.vocab import ANSWER_IN_PANE
-from tests.helpers import (ARES, ASKED, CTX_NOW, NIX, blocking_chat, client_for, ha_ctx, poll, router_row, run,
+from tests.helpers import (ARES, ASKED, CTX_NOW, NIX, blocking_chat, client_for, ha_ctx, poll, run,
                            until)
 from tests.test_conductor_route import IDENTITY, answering
-from tests.test_ha_dispatch import DISCORD, RISKY, YES_NO, launcher, rewritten
+from tests.test_ha_dispatch import RISKY, YES_NO, launcher, rewritten
 from tests.test_ha_intake import ha_answers
 from tests.test_steward_answers import sends
 
@@ -449,7 +448,7 @@ REFUSED_WORDS = {"secret": "secret", "host": "host", "user": "user", "no_user": 
     ("replay", 409, "nonce_used", None),
     ("expired", 409, "nonce_expired", "Not sent"),
     ("changed", 409, "item_changed", "Not sent: the question changed"),
-    ("answered", 409, "already_answered", "Not sent: already answered on Discord: 2"),
+    ("answered", 409, "already_answered", "Not sent: already answered at the terminal"),
     ("paused", 503, "writes_disabled", "Not sent: answers paused on hera"),
     ("unlock", 422, "risky_needs_unlock", "Not sent"),
     ("needs_pane", 422, "needs_pane", "Not sent")])
@@ -490,10 +489,9 @@ def test_each_refusal_end_to_end(tmp_path, how, status, code, line):
                 ctx.clock.t += 86400                                        # the card stands; its nonces' day is over
             elif how == "changed":                                          # changed, its nonces not yet voided
                 rewritten(ctx, item, ask="Both files, or neither?")
-            elif how == "answered":                                         # closed after its card, by Discord's 2
-                rewritten(ctx, item, **close(get_item(ctx.db, item["id"]), "answered_on_discord",
-                                             "answered_on_discord", now, ctx.cfg.tz))
-                ctx.read_row = lambda qid: RouterRow(**router_row(status="recorded", reply=DISCORD, choice=2))
+            elif how == "answered":                                         # closed after its card, in the pane
+                rewritten(ctx, item, **close(get_item(ctx.db, item["id"]), "resolved_elsewhere",
+                                             "answered_in_pane", now, ctx.cfg.tz))
             elif how == "paused":
                 ctx.cfg.kill_switch_path.write_text("")
             elif how == "unlock":                                           # as if issued for a button without it
@@ -530,7 +528,7 @@ def test_each_refusal_end_to_end(tmp_path, how, status, code, line):
         assert [(record["verdict"], record["answer_id"]) for record in ha_answers(ctx)] == [(code, None)]
         assert (after[0]["body"], after[0]["level"]) == (line, "passive")
         if how == "answered":                                               # the withdrawal's clear follows the line
-            assert (after[1]["op"], phone, stored["state"]) == ("clear", {}, "answered_on_discord")
+            assert (after[1]["op"], phone, stored["state"]) == ("clear", {}, "resolved_elsewhere")
             assert nonce_states(ctx) == {"used", "void"}
         elif how in ("expired", "changed"):                                 # the item's card again, its buttons working
             again = after[1]

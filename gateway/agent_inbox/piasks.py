@@ -14,35 +14,17 @@ two tools' calls hold different things. The names here, and the store's key, are
 
 **What is registered.** The reader keeps, in the background, a reading of each listed Pi session, with the time of
 its read; a tick takes them as they stand and never waits for a read. A session whose reading is `pending` has the
-call's item (`shape.piask.shape_pi_ask`), in the blocking run, unless the box has a row already (below); and so
+call's item (`shape.piask.shape_pi_ask`), in the blocking run; and so
 has a reading of `none` with a request of the agent's that stands while a turn which began by itself runs (`_shown`;
 CC-274). Any other reading of `none`, one of `unknown`, and no reading at all open nothing.
 
-**One row, not two.** While a session is stopped inside `ask_user` it shows one box, so an open router card of that
-session, a `qna:` item whose asker is the session, in the stream or with its answer on its way, is that same box as
-the director's scanner read it. One of the two is the row (`_card_is_row`):
-
-- **The call's item** (C8.15, C8.16): the reading is exact, it says the whole question, and where the inbox answers it
-  a tap does. No tap answers a card (CC-271), so the card gives way, `superseded`, for as long as the call's item
-  stands, in the stream or with John's answer on its way.
-- **The card**, where an answer to it, of a gateway before CC-271, is still unsettled. While the card is the row no
-  item is made for the call, and one that stands already closes `superseded`. When the card has gone and a read of the
-  session's file that began after the gateway saw it gone still finds the call pending, the call's item is made, or
-  comes back; a reading older than that may be of the box that the card's own answer has since closed, and brings
-  nothing.
-
-**An answered question does not come back** (John's J90; the coordinator's ruling of 2026-12-02; C8.13). A new card
-whose row the router made while a call's own item of its session stood is that call's late copy (`_copy_of_call`):
-it is stored closed, `superseded`, and is never in the stream, whether the call is pending still or was answered
-since. The two rules above ask for a reading that shows the call pending when the card is judged; a card that waited
-out its bound, as every Claude menu's does for a join that no copy gives, was judged after John had answered, and was
-shown. The stored item stays after its call is answered, and says whose box the row was.
-
+**One row, not two.** While a session is stopped inside `ask_user` it shows one box, and the call's item (C8.15,
+C8.16) is its row: the reading is exact, it says the whole question, and where the inbox answers it a tap does.
 The scanner's own page of the box, a question's `page:` item of the session, cannot be answered and says less, so it
-closes `superseded` while the call's item stands. Where the scanner pages the box as a prose question, which the
+closes `superseded` while the call's item stands, in the stream or with John's answer on its way. Where the scanner pages the box as a prose question, which the
 engine would fold into the session's chat (CC-9), the page is folded nowhere while a reading shows a call of the
-session pending, nor after it while the passes go on listing that page (`_calls_page`); and a chat that took such a question before the call was read leaves `superseded`
-while the call's item or a card stands, and does not come back with the question's going
+session pending, nor after it while the passes go on listing that page (`_calls_page`); and a chat that took such a
+question before the call was read leaves `superseded` while the call's item stands, and does not come back with the question's going
 (`currency.Currency._under_question`).
 
 **A call of several questions** that the inbox answers a question at a time (C8.18) is one item, a form, shaped
@@ -97,8 +79,8 @@ call of that session known till then is over (`_ended`), its item closes `Sessio
 back, and it makes none and holds no chat out, whatever the file goes on showing. The calls that are over are kept
 in the store. What this does not see is a process killed and started again between two listings.
 
-What the mixin keeps between ticks in memory costs nothing to lose: for each session whose box had a card, when the
-card was first seen gone; for each session, the item of the call that it last showed pending; and the scanner's
+What the mixin keeps between ticks in memory costs nothing to lose: for each session, the item of the call that it
+last showed pending; and the scanner's
 pages that were a call's box, without which one pass begun before an answer may fold its page once.
 """
 import copy
@@ -110,7 +92,6 @@ from agent_inbox import redelivery
 from agent_inbox.clock import parse_ts
 from agent_inbox.lifecycle import reopen
 from agent_inbox.logrule import log_event
-from agent_inbox.model import broker_owned
 from agent_inbox.formsteps import Progress, read_forms
 from agent_inbox.readers import claudenative
 from agent_inbox.readers.catalog import Session
@@ -119,7 +100,6 @@ from agent_inbox.readers.pinative import UNREAD_AFTER_S, GoalAsked, Reading
 from agent_inbox.readers.scanstate import HERA
 from agent_inbox.readers.selectscreen import SelectAsked
 from agent_inbox.readers.wardenheld import WardenAsked, WardenHeld
-from agent_inbox.shape.cards import classify
 from agent_inbox.shape.claudeask import shape_claude_ask
 from agent_inbox.shape.codexask import shape_codex_approval, shape_codex_ask
 from agent_inbox.readers.goaldialogs import PAGE_CALL, TASKS_CALL, QuestAsked, ReviewAsked, TasksAsked, call_of
@@ -136,22 +116,20 @@ from agent_inbox.sources import Snapshot
 from agent_inbox.store import IN_FLIGHT_STATES, get_item, meta_get, meta_set, open_items, txn
 from agent_inbox.suggested import RESUME, RESUMABLE, Suggested
 
-# Settled before it is shown (the module's docstring; John's decision of 2026-12-01, J91). How long a new card or
+# Settled before it is shown (the module's docstring; John's decision of 2026-12-01, J91). How long
 # a new page of the scanner's waits for a reading of its session that is newer than itself: two rounds of the
 # reader of its host (`readers.pinative`: 10 s on hera, 30 s for a remote) and a tick.
 SETTLE_LOCAL_S, SETTLE_REMOTE_S = 25.0, 65.0
 _READ_TOOLS = ("pi", "claude")  # the tools whose sessions' own records the reader reads, wherever they are
-# Why no call's own item claims a card that is shown (`NativeAsks._unclaimed`), a code of this fixed list:
-# `not_read`, its session is none that a reader reads, no reader at all, a session that the catalog does not list,
-# or a tool whose record the reader does not read; `no_reading`, the reader has no reading of it; `none`, a reading
-# newer than the card's row that finds no call pending, and `none_old`, one no newer than it; `unknown`, a reading
+# Why no call's own item stands for a box that the scanner's page notes (`NativeAsks._unclaimed`), a code of this
+# fixed list: `not_read`, its session is none that a reader reads, no reader at all, a session that the catalog does
+# not list, or a tool whose record the reader does not read; `no_reading`, the reader has no reading of it; `none`, a
+# reading newer than the pass that finds no call pending, and `none_old`, one no newer than it; `unknown`, a reading
 # that proves nothing, as `unknown.<cause>` with the reader's own cause where it is a code and `unknown.other`
-# where it is not; and of a reading that shows a call pending, `pending_old`, one no newer than the card's row,
-# `pending_over`, a call that is over though its file shows it, `pending_unshaped`, one that no item could be
-# made of, and `pending_card_is_row`, the card being the row of the box by the module's "One row, not two".
-CARD_WHY: tuple[str, ...] = ("not_read", "no_reading", "none", "none_old", "unknown", "unknown.<cause>",
-                             "unknown.other", "pending_old", "pending_over", "pending_unshaped",
-                             "pending_card_is_row")
+# where it is not; and of a reading that shows a call pending, `pending_old`, one no newer than the pass,
+# and `pending_over`, a call that is over though its file shows it.
+BOX_WHY: tuple[str, ...] = ("not_read", "no_reading", "none", "none_old", "unknown", "unknown.<cause>",
+                            "unknown.other", "pending_old", "pending_over")
 _CAUSE = re.compile(r"[a-z][a-z0-9-]{0,31}")  # a reader's cause that may stand in a code as it is
 # The causes of a reading `unknown` that say the reader finds no record of the session to read at all
 # (`readers.pinative`): no later reading will show a call of it, so nothing waits for one.
@@ -166,7 +144,7 @@ FRESH_S = 24 * 3600.0  # a message that suggests replies and is older than this 
 INERT, ACTED, LATER, STANDS = "inert", "acted", "later", "stands"
 
 # The closes that the call's item comes back from at registration, when a read later than the close shows its call
-# pending: the card that took its place has gone, and a read that said `none` wrongly, as where the directory's
+# pending: what took its place has gone, and a read that said `none` wrongly, as where the directory's
 # newest file was for a moment another Pi process's while the box stood open, is followed by one that shows the same
 # call pending again.
 _BACK_FROM = ("superseded", "answered_in_pane")
@@ -220,37 +198,10 @@ shaped = _shaped  # for the executor, which shapes a form anew at the step that 
 def _shown(reading: Reading) -> Reading:
     """`reading` as an item is made of it: pending with the request that stands while a turn which began by itself runs
     (`Reading.standing`; CC-274), so that he has its buttons then too, since such a turn follows most requests at once
-    and may run for an hour; any other as it is. For the item alone: a card of that session's is no copy of it."""
+    and may run for an hour; any other as it is."""
     if reading.state != "none" or reading.standing is None or reading.opening is not None:
         return reading
     return replace(reading, state="pending", asked=reading.standing, stood=True)
-
-
-def _cards(items: list[dict]) -> dict[str, list[dict]]:
-    """The open router cards among `items`, the open items, by their session."""
-    found: dict[str, list[dict]] = {}
-    for item in items:
-        if item["id"].startswith("qna:"):
-            found.setdefault(item["asker"]["session_id"], []).append(item)
-    return found
-
-
-def _card_is_row(native: dict, cards: list[dict]) -> bool:
-    """Whether, of `native`, a call's own item as it is shaped or stored, and `cards`, the open router cards of its
-    session, the card is the one row of the box (the module's "One row, not two"): only while a card's answer, of a
-    gateway before CC-271, is on its way or its outcome unsettled, its state other than `open`."""
-    return not broker_owned(native) and any(card["state"] != "open" for card in cards)
-
-
-def _stood_at(call: dict, at: float) -> bool:
-    """Whether `call`, a call's own item as the store holds it, stood at `at` or closed only after it, and spoke
-    for its box: it stands still, in the stream, in any state, or out of it with John's answer on its way or kept
-    (`_ON_ITS_WAY`); or it closed, its reason stamped at or after `at`. But never one that closed `superseded`:
-    it gave way to a card that was the row of its box, and says nothing of whose box a card's is."""
-    if call["stream"] is not None or call["state"] in _ON_ITS_WAY:
-        return True
-    reason = call["reason"]
-    return reason is not None and reason["code"] != "superseded" and parse_ts(reason["at"]) >= at
 
 
 def _merged(stored: dict | None, item: dict) -> dict:
@@ -267,26 +218,20 @@ class NativeAsks:
         self._native: dict[str, tuple[Reading, float]] = {}  # this tick's readings, by session id
         self._unread: dict[str, float] = {}  # the remotes the reader's command is failing for, and since when
         self._pane_gone: frozenset[str] = frozenset()  # the sessions whose pane the reader proved gone, this tick
-        # By session id, while its box has had a router card: None while the card stands, then the time of the
-        # tick that first saw it gone.
-        self._card_gone_at: dict[str, float | None] = {}
         self._last_call: dict[str, str] = {}  # by session id: the item's id of the call it last showed pending
         self._ended: frozenset[str] | None = None  # the store's ENDED, once read
         # By session id: the keys of the scanner's prose pages that were a pending call's box, for as long as the
         # passes go on listing them (`_calls_page`).
         self._boxes_paged: dict[str, set[str]] = {}
-        # Settled before it is shown (J91): when each new card (by its row's id) and each new page (by its item's
-        # id) was first seen while no reading newer than it had come.
+        # Settled before it is shown (J91): when each new page (by its item's id) was first seen while no reading newer than it had come.
         self._waiting_since: dict[str, float] = {}
-        self._shaped_calls: dict[str, dict] | None = None  # this tick's pending calls' items, once shaped
 
     def _read_native(self) -> None:
         """Take the reader's readings as they stand, for this tick, before anything is registered, so that the
-        cards and the calls' items are judged by one reading; none where the context has no reader, or where it
+        scanner's pages and the calls' items are judged by one reading; none where the context has no reader, or where it
         fails. And with them the remotes that its command is failing for, each with when that began
         (`PiNative.failing`)."""
         reader = self.ctx.pinative
-        self._shaped_calls = None
         try:
             self._native = {} if reader is None else reader.readings()
         except Exception as error:
@@ -304,29 +249,6 @@ class NativeAsks:
             log_event("piasks.readings_failed", error=type(error).__name__.lower())
             self._pane_gone = frozenset()
 
-    def _tell_menus(self, snap: Snapshot) -> None:
-        """Tell the reader which Claude sessions the router holds an open card of a menu for, as this tick's
-        snapshot read its store: by session id, the newest such row's id and when the router made it
-        (`PiNative.menus`). The reader looks at the pane of such a session while its transcript reads `none`,
-        for the dialog of a question whose line Claude Code has not written yet (`readers.menuscreen`; CC-178).
-        It is told of the router's row, not of the card's item: an item waits to be settled before it is
-        stored (J91), and the look is what would settle it. A reader that takes no such word is told nothing,
-        and neither is any at a tick that could not read the router's store: what it was last told stands."""
-        from agent_inbox.withdrawal import OPEN_ROWS  # which imports this module
-        told = getattr(self.ctx.pinative, "menus", None)
-        if not callable(told) or snap.router_rows is None:
-            return
-        cards: dict[str, tuple[str, float]] = {}
-        for row in snap.router_rows:
-            session_id = row.identity.get("session")
-            session = snap.sessions.get(session_id) if isinstance(session_id, str) else None
-            if row.status not in OPEN_ROWS or session is None or session.tool != "claude" \
-                    or classify(row.snapshot)[0] != "menu":
-                continue
-            if session.id not in cards or row.created > cards[session.id][1]:
-                cards[session.id] = (row.id, row.created)
-        told(cards)
-
     def _is_read(self, session: Session | None) -> bool:
         """Whether `session` is one whose own record the gateway's reader reads: a Pi or a Claude session of any
         host, and a Codex session of this host where the reader has what reads one (`readers.codexnative`,
@@ -338,14 +260,13 @@ class NativeAsks:
             session.tool == "codex" and session.host == HERA and getattr(reader, "codex", None) is not None)
 
     def _awaits_reading(self, key: str, since: float, session: Session | None, now: float) -> bool:
-        """Whether something new of `session`'s that the scanner or the router saw at `since`, a card or a page,
-        named `key`, is still to wait before it is stored at all (the module's "Settled before it is shown"):
+        """Whether a new page of `session`'s, first seen at `since` and named `key`, is still to wait before it is stored at all (the module's "Settled before it is shown"):
         its session is one that the reader reads, no reading of it that proves anything is newer than `since`,
         and its bound from this gateway's first sight of it has not passed. A session that no reader reads, one
         that the catalog does not list, one whose record the reader does not find at all (`_NO_RECORD`), as a
         fixture session's of the development fleet, and a gateway with no reader wait for nothing. Nor does a
         session of a host that the reader has failed to read for UNREAD_AFTER_S, Health's `pi-unread-<host>`
-        state: no reading of it is coming, so nothing will claim its box, and its card is shown at first sight."""
+        state: no reading of it is coming, so nothing will claim its box, and its page is shown at first sight."""
         if not self._is_read(session):
             self._waiting_since.pop(key, None)
             return False
@@ -364,17 +285,9 @@ class NativeAsks:
             return False
         return True
 
-    def _settled_since(self, session: Session | None, since: float) -> bool:
-        """Whether a reading of `session` that proves something is newer than `since`."""
-        reading, at = (None, 0.0) if session is None else self._native.get(session.id, (None, 0.0))
-        return reading is not None and reading.state != "unknown" and at > since
-
     def _calls_shaped(self, snap: Snapshot) -> dict[str, dict]:
         """This tick's pending calls' items as they are shaped, by session id, and those of the requests that stand
-        while a turn runs (`_shown`), for the sessions that the catalog lists; made once a tick, by whoever asks first,
-        a card's registration or the calls' own."""
-        if self._shaped_calls is not None:
-            return self._shaped_calls
+        while a turn runs (`_shown`), for the sessions that the catalog lists."""
         shaped: dict[str, dict] = {}
         forms = None  # where each form stands (C8.18), read once, and only where a call is pending
         for session_id, (reading, _) in self._native.items():
@@ -388,25 +301,13 @@ class NativeAsks:
                                              progress=forms.get(native_id(session_id, reading.asked.call_id)))
             except Exception as error:
                 log_event("shape.failed", item=f"pi-ask:{session_id}", error=type(error).__name__.lower())
-        self._shaped_calls = shaped
         return shaped
 
-    def _call_claims(self, card: dict, session: Session | None, since: float, snap: Snapshot) -> bool:
-        """Whether the box of `card`, a new card that the router made at `since`, is a call's whose own item is
-        the row: a reading of its session newer than the card shows a call pending, and that call's item, as it
-        is shaped now, is the row before the card (`_card_is_row`). Such a card is stored closed, `superseded`,
-        and is never in the stream, though the call's item is stored only later in the same tick (J91)."""
-        if session is None or not self._settled_since(session, since) or self._pending(session.id) is None:
-            return False  # (nor where a turn runs: the card is a dialog of that turn's; CC-274)
-        native = self._calls_shaped(snap).get(session.id)
-        return native is not None and not _card_is_row(native, [card])
-
-    def _unclaimed(self, session: Session | None, since: float, snap: Snapshot) -> str:
-        """Why no call's own item claims the box of a new router card of `session`, which the router made at `since`
-        and which is stored as an item of its own, in the stream: a code of CARD_WHY, read from this tick's reading
-        of its session as `_row_before` and `_call_claims` read it. For the log's line of such a card
-        (`card.unclaimed`, with the item's id and this code and nothing else; the coordinator's ruling of
-        2026-12-04): a card is often a question that John can meet only at the terminal, and nothing said
+    def _unclaimed(self, session: Session | None, since: float) -> str:
+        """Why no call's own item stands for the box that the scanner's page notes in `session`, by a pass begun at
+        `since`: a code of BOX_WHY, read from this tick's reading of its session. For the log's line of such a box
+        (`currency.Currency._note_boxes`, `chat.box_unread`; the coordinator's ruling of
+        2026-12-04): it is often a question that John can meet only at the terminal, and nothing said
         whether its session had no call, or had one that the reader did not read in time."""
         if not self._is_read(session):
             return "not_read"
@@ -419,13 +320,7 @@ class NativeAsks:
             return "unknown." + reading.cause if _CAUSE.fullmatch(str(reading.cause)) else "unknown.other"
         if reading.state != "pending":
             return "none" if at > since else "none_old"
-        if at <= since:
-            return "pending_old"
-        if self._pending(session.id) is None:
-            return "pending_over"
-        if self._calls_shaped(snap).get(session.id) is None:
-            return "pending_unshaped"
-        return "pending_card_is_row"
+        return "pending_old" if at <= since else "pending_over"
 
     def _pending(self, session_id: object) -> tuple[str, float] | None:
         """The id of the item of the call that this tick's reading shows pending for the session, and the time of
@@ -542,7 +437,7 @@ class NativeAsks:
 
     def _note_halted(self, snap: Snapshot) -> None:
         """Each call of a session that this tick's listing shows halted is over: the call that the session last
-        showed pending, whether it had an item or a card for its row, and every item of a call of that session
+        showed pending, whether it had an item or not, and every item of a call of that session
         that the store holds. Written only when one is new, the newest ENDED_MOST kept."""
         stopped = [session_id for session_id, session in snap.sessions.items() if halted(session)]
         if not stopped:
@@ -565,11 +460,10 @@ class NativeAsks:
         self._ended = frozenset(kept)
 
     def _register_native(self, snap: Snapshot) -> None:
-        """The item of each pending call of a session that the catalog lists, where it is the row of its box and no
-        card is (the module's "One row, not two"), each session in a guard of its own; and what gives way to a
+        """The item of each pending call of a session that the catalog lists, the row of its box
+        (the module's "One row, not two"), each session in a guard of its own; and what gives way to a
         call's item that stands, in the stream or with John's answer on its way, closed `superseded`: the scanner's
-        question pages of its session, and the session's open cards, those that stood before it; a card that the
-        router raises while it stands is refused at its registration (`_row_before`). An item stored already takes
+        question pages of its session. An item stored already takes
         what the call now says; one that closed `superseded`, or `Answered at the terminal` on a read that this one
         contradicts, comes back, in the stream with its own escapes (`_BACK_FROM`); and so does one whose answer
         was not delivered and whose tries have ended, `undelivered`, with that answer's receipt on it (CC-167; the
@@ -580,27 +474,10 @@ class NativeAsks:
             if reading.state == "pending":
                 self._last_call[session_id] = native_id(session_id, reading.asked.call_id)
         items = open_items(self.ctx.db)
-        cards = _cards(items)
         shaped = self._calls_shaped(snap)
-        # The sessions whose box has a card for its row: those with a card and no call's item to stand before it.
-        carded = {session_id for session_id, own in cards.items()
-                  if session_id not in shaped
-                  or _card_is_row(shaped[session_id], own)}
-        for session_id in carded:
-            self._card_gone_at[session_id] = None
-        for session_id in [session_id for session_id in self._card_gone_at if session_id not in carded]:
-            if self._pending(session_id) is None or session_id in cards:
-                del self._card_gone_at[session_id]  # nothing left to tell apart, or the call's item is the row now
-            elif self._card_gone_at[session_id] is None:
-                self._card_gone_at[session_id] = snap.now
-        standing = set()  # (not one whose turn runs: a card or a page of it is another question; `_shown`)
+        standing = set()  # (not one whose turn runs: a page of it is another question; `_shown`)
         for session_id, item in shaped.items():
             try:
-                if session_id in carded:
-                    continue
-                gone_at = self._card_gone_at.get(session_id)
-                if gone_at is not None and self._native[session_id][1] < gone_at:
-                    continue  # read before the card was seen gone: it may be the box that the card's answer closed
                 if self._over(item["id"]):
                     continue  # its session was seen halted since: the box is gone, whatever the file shows
                 stored = get_item(self.ctx.db, item["id"])
@@ -641,8 +518,7 @@ class NativeAsks:
                 if (item["stream"] is None or item["state"] != "open"
                         or item["asker"]["session_id"] not in standing):
                     continue
-                if item["id"].startswith("qna:") or (
-                        item["id"].startswith("page:") and not is_native(item)
+                if (item["id"].startswith("page:") and not is_native(item)
                         and item["native"].get("kind") == "question"):
                     self._close(item, "resolved_elsewhere", "superseded", snap.now, None)
             except Exception as error:
@@ -654,8 +530,7 @@ class NativeAsks:
         or the page was such a box's at an earlier pass and the passes have listed it ever since
         (`_pages_listed`), as a pass begun before the call was answered still does. While a session is stopped
         inside its call it shows that one box, so the page is the scanner's reading of it: it is folded into no
-        chat and makes no `page:` item (`Engine._register_pages`), whether the call's item or a card is the row,
-        and whether or not John has marked it read."""
+        chat and makes no `page:` item (`Engine._register_pages`), whether or not John has marked the call's item read."""
         if self._pending(session_id) is not None:
             self._boxes_paged.setdefault(session_id, set()).add(key)
             return True
@@ -669,74 +544,18 @@ class NativeAsks:
                 for session_id, keys in self._boxes_paged.items()}
         self._boxes_paged = {session_id: keys for session_id, keys in kept.items() if keys}
 
-    def _row_before(self, card: dict) -> bool:
-        """Whether a call's own item of `card`'s session stands, in the stream or with John's answer on its way,
-        this tick's reading of the session shows that same call pending, and the item is the row of the box
-        before `card`, a router card as it is shaped (`_card_is_row`): such a card is stored closed at its
-        registration, `superseded`, and is never in the stream (`Engine._register_card`). While the reader proves
-        nothing of the session, and in the tick where an answered call's item is not yet withdrawn, the stored
-        item alone refuses no card: it is registered as any card is."""
-        session_id = card["asker"]["session_id"]
-        pending = self._pending(session_id)
-        return pending is not None and any(
-            is_native(item) and item["id"] == pending[0] and item["asker"]["session_id"] == session_id
-            and ((item["stream"] is not None and item["state"] == "open") or item["state"] in _ON_ITS_WAY)
-            and not _card_is_row(item, [card]) for item in open_items(self.ctx.db))
-
-    def _copy_of_call(self, card: dict, made: float) -> bool:
-        """Whether `card`, a new router card as it is shaped, whose row the router made at `made`, is the late
-        copy of a call's box whose own item the store holds: an item of the card's session stood when the row was
-        made, begun at or before `made` and either standing still, in the stream or with John's answer on its way
-        or kept, or closed at or after `made`; it shows as many options as the card and the same question's index;
-        and it, not the card, is the row of the box (`_card_is_row`). Such a card is stored closed at its
-        registration, `superseded`, and is never in the stream (`Engine._register_card`), whether the call is
-        pending still or was answered since.
-
-        That last is what `_row_before` and `_call_claims` cannot say, since each asks for a reading that shows
-        the call pending now: a card that waited out its bound for a transcript join that no copy gives, as every
-        Claude menu's does with none approved, came to be judged after John had answered the call, was claimed by
-        nothing, and was shown: an answered question back to be answered again (John's J90; the coordinator's
-        ruling of 2026-12-02). The stored item stays after its call is answered, and says whose box the row was.
-
-        A card that differs from the call's item in any of these is a new question and is shown as before: a row
-        made after the item closed, another count of options, another question's index, or a box whose row the
-        card is. A card that no join has placed in a form names the index 0, so of a form's steps only the one
-        that the item shows at that index is taken for its copy."""
-        session_id = card["asker"]["session_id"]
-        if session_id is None:
-            return False
-        rows = self.ctx.db.execute("SELECT data FROM items WHERE session_id = ? AND id >= 'page:' AND id < 'page;'",
-                                   (session_id,)).fetchall()
-        for row in rows:
-            call = json.loads(row["data"])
-            if not is_native(call) or parse_ts(call["since"]) > made or not _stood_at(call, made):
-                continue
-            # A broker owns the session's sole dialog throughout this interval. Its choices are the signed
-            # spec's, which its item carries as options too where one tap answers it (CC-222): no count is asked.
-            if broker_owned(call):
-                return True
-            if len(call["options"] or ()) != len(card["options"] or ()):
-                continue
-            if (call["native"].get("question_index") or 0) != (card["native"].get("question_index") or 0):
-                continue
-            if not _card_is_row(call, [card]):
-                log_event("piasks.card_is_copy", card=card["id"], call=call["id"], state=call["state"])
-                return True
-        return False
-
     def _native_evidence(self, snap: Snapshot) -> None:
         """Rule 13: each call's item that is `open` in the stream, or whose answer is kept for another try or
         was not delivered (`delivering`, `undelivered`; C8.21), closed `Answered at the terminal`, with the pane as
         its winner, once this tick's reading of its session shows its call pending no more, or `Session moved on`, with
         none, for what is answered by a message of the user's where the record shows that nobody answered; closed
-        `superseded` while its call is pending and a router card is the row of its session's box (`_card_is_row`), or
+        `superseded` while its call is pending and
         another box of the session's own stands before the request that it is (`Reading.standing`); and closed
         `Session ended`, whatever
         the reading, once its session was seen halted (`_note_halted`). A reading of `unknown`, and none, say
         nothing else. Each item is judged in a guard of its own."""
         from agent_inbox.withdrawal import pane_winner  # the engine's other mixin's module, which imports this one
         items = open_items(self.ctx.db)
-        cards = _cards(items)
         for item in items:
             try:
                 if not is_native(item) or not ((item["state"] == "open" and item["stream"] is not None)
@@ -765,8 +584,6 @@ class NativeAsks:
                     self._close(item, "resolved_elsewhere", "answered_in_pane", snap.now,
                                 pane_winner(snap.now))
                 elif self._suggestion(session_id, reading) == INERT:  # a question that the agent declared stands
-                    self._close(item, "resolved_elsewhere", "superseded", snap.now, None)
-                elif _card_is_row(item, cards.get(session_id, [])):
                     self._close(item, "resolved_elsewhere", "superseded", snap.now, None)
             except Exception as error:
                 log_event("withdraw.failed", item=item["id"], error=type(error).__name__.lower())

@@ -517,7 +517,7 @@ def test_an_answer_with_no_hold_as_a_notifications_is_refused_by_the_bridges_che
     given = {"choice": "1", "condition": None, "display_digest": item["display_digest"], "path": "notification",
              "outbox": False}
     with pytest.raises(GatewayError) as refused:
-        writes._check_item(ctx, get_item(ctx.db, item["id"]), given, None, None, ctx.clock.now())
+        writes._check_item(ctx, get_item(ctx.db, item["id"]), given, None, ctx.clock.now())
     assert refused.value.code == "needs_pane" and pane.calls == []
 
 

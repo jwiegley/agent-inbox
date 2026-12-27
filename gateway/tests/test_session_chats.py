@@ -24,7 +24,7 @@ from agent_inbox.readers.discussions import Discussion, Turn
 from agent_inbox.readers.run import RunResult
 from agent_inbox.lifecycle import close, reopen
 from agent_inbox.server import startup
-from agent_inbox.shape.escapes import card_escapes
+from agent_inbox.shape.escapes import _off, session_chat_escape
 from agent_inbox.store import get_item, prune, put_item, put_message, txn
 from tests.fakes import FIXTURES, FakeSources
 from tests.helpers import (STOOD, client_for, discussion_store_of, enrol, fake_runner, make_ctx, make_discussion_db, run,
@@ -500,7 +500,7 @@ def held_turn_sources(ctx, d, now, *, status="waiting"):
                 result=None, wait=None, wait_at=None, sent_at=None, hold="not-sent", request=None)
     sessions = dict(ctx.catalog.sessions())
     sessions[BOUND] = dataclasses.replace(sessions[BOUND], status=status)
-    return FakeSources(now=now, router_rows=[], discussions=([discussion], [held]), stewards={}, sessions=sessions,
+    return FakeSources(now=now, discussions=([discussion], [held]), stewards={}, sessions=sessions,
                        hosts=ctx.catalog.hosts())
 
 
@@ -633,21 +633,16 @@ def test_a_restart_settles_send_again_left_sending_with_no_send(tmp_path):
 
 # Chat on an item without a hold (C3.3; CC-46).
 
-PROSE_YESNO_ID = "qna:0000000000a1"
-MENU_WITH_R6 = "qna:0000000000a2"
-PERMISSION_WITHOUT_R8 = "qna:0000000000a3"
-UNLISTED_PROSE = "qna:0000000000a4"
-CAPS = Capabilities(True, True, True, False)
+NOTICE, PERMISSION, UNLISTED = ("page:" + digit * 32 for digit in "123")
 
 
-def card(ctx, item_id, kind, source, snapshot, *, session=WORKER):
-    """A router card of `source` from `session`, its escapes as the shaper gives them with CAPS, its row pending."""
+def page(ctx, item_id, kind="notice", source="page", *, session=WORKER):
+    """An item of the scanner's of `session`: a notice, whose Chat is its session's, or another, whose Chat no route
+    carries."""
     item = blank_item(item_id, kind, source)
     item.update(since=ts(NOW), stream="rest")
     item["asker"].update(session_id=session, title="ares-pipeline", tool="claude")
-    listed = ctx.catalog.session(session) is not None
-    item["escapes"] = card_escapes(source, snapshot, joined=True, multi_select=False, listed=listed,
-                                   bound=False, caps=CAPS, row_pending=True)
+    item["escapes"]["chat"] = session_chat_escape(True, False) if kind == "notice" else _off()
     with txn(ctx.db):
         put_item(ctx.db, item, float(NOW), ctx.tag_key)
     return item
@@ -655,40 +650,34 @@ def card(ctx, item_id, kind, source, snapshot, *, session=WORKER):
 
 def test_chat_on_an_item_opens_its_sessions_chat_unheld(tmp_path):
     ctx, d = setup(tmp_path)
-    card(ctx, PROSE_YESNO_ID, "yesno", "prose-yesno", {"options": {}})
-    card(ctx, MENU_WITH_R6, "poll", "menu", {"options": {"1": "Yes", "2": "Type something.", "3": "Chat about this"},
-                                             "escapes": {"text": "2", "chat": "3"}})
-    card(ctx, PERMISSION_WITHOUT_R8, "yesno", "permission", {"options": {"1": "Yes", "2": "No"},
-                                                             "one_time": {"yes": "1", "no": "2"}})
-    assert get_item(ctx.db, MENU_WITH_R6)["escapes"]["chat"]["via"] == "router-chat"
-    prose, menu, permission, again, own = calls(
-        ctx, d, (f"/v1/items/{PROSE_YESNO_ID}/chat", {}), (f"/v1/items/{MENU_WITH_R6}/chat", {}),
-        (f"/v1/items/{PERMISSION_WITHOUT_R8}/chat", {}), (f"/v1/items/{PROSE_YESNO_ID}/chat", {}),
+    page(ctx, NOTICE)
+    page(ctx, PERMISSION, "yesno", "permission")
+    notice, permission, again, own = calls(
+        ctx, d, (f"/v1/items/{NOTICE}/chat", {}),
+        (f"/v1/items/{PERMISSION}/chat", {}), (f"/v1/items/{NOTICE}/chat", {}),
         (f"/v1/items/chat:{WORKER}/chat", {}))
-    assert prose == (200, {"chat_id": f"chat:{WORKER}", "created": True})
-    assert (menu[0], menu[1]["error"]["code"]) == (409, "item_changed")
+    assert notice == (200, {"chat_id": f"chat:{WORKER}", "created": True})
     assert (permission[0], permission[1]["error"]["code"]) == (422, "chat_unavailable")
     assert again == (200, {"chat_id": f"chat:{WORKER}", "created": False})
     assert own == (200, {"chat_id": f"chat:{WORKER}", "created": False})  # a chat opens itself
     chat = get_item(ctx.db, f"chat:{WORKER}")
     assert (chat["chat"]["route"], empty_fields(chat)) == ("conductor", ("done_for_now", None, None, "john", ts(NOW)))
     assert [(r["verdict"], r.get("code"), r["target"]) for r in records(ctx, "chat")] == [
-        ("accepted", None, PROSE_YESNO_ID), ("refused", "item_changed", MENU_WITH_R6),
-        ("refused", "chat_unavailable", PERMISSION_WITHOUT_R8), ("accepted", None, PROSE_YESNO_ID),
+        ("accepted", None, NOTICE), ("refused", "chat_unavailable", PERMISSION), ("accepted", None, NOTICE),
         ("accepted", None, f"chat:{WORKER}")]
     assert ctx.calls == [] and holds(ctx) == 0  # it types nothing and holds nothing
 
 
 def test_chat_on_an_item_of_an_unlisted_session_or_with_a_body_is_refused(tmp_path):
     ctx, d = setup(tmp_path)
-    card(ctx, UNLISTED_PROSE, "yesno", "prose-yesno", {"options": {}})
+    page(ctx, UNLISTED)
     with txn(ctx.db):  # its escape as shaped while the session was listed; the catalog lists it no more
-        stored = get_item(ctx.db, UNLISTED_PROSE)
+        stored = get_item(ctx.db, UNLISTED)
         stored["asker"]["session_id"] = "ffffffff-1794000000"
         put_item(ctx.db, stored, float(NOW), ctx.tag_key)
-    card(ctx, PROSE_YESNO_ID, "yesno", "prose-yesno", {"options": {}})
-    unlisted, held_body = calls(ctx, d, (f"/v1/items/{UNLISTED_PROSE}/chat", {}),
-                                (f"/v1/items/{PROSE_YESNO_ID}/chat", {"message_id": MID, "text": None}))
+    page(ctx, NOTICE)
+    unlisted, held_body = calls(ctx, d, (f"/v1/items/{UNLISTED}/chat", {}),
+                                (f"/v1/items/{NOTICE}/chat", {"message_id": MID, "text": None}))
     assert (unlisted[0], unlisted[1]["error"]["code"]) == (422, "chat_unavailable")
     assert (held_body[0], held_body[1]["error"]["code"]) == (400, "malformed")  # the held body, without its digest
     assert get_item(ctx.db, f"chat:{WORKER}") is None and get_item(ctx.db, "chat:ffffffff-1794000000") is None
@@ -731,7 +720,7 @@ def tick(ctx, engine, at, *, state=None, sessions=None, hosts=BOTH_LISTED):
     """One tick of `engine` at `at`, its catalog listing `sessions`, the context's own when not given, with `hosts`
     as their listings stand; over the pass `state` when one is given, read as changed, else over none."""
     listed = ctx.catalog.sessions() if sessions is None else sessions
-    engine.sources = FakeSources(now=at, router_rows=[], sessions=listed, hosts=hosts, state=state or engine.state,
+    engine.sources = FakeSources(now=at, sessions=listed, hosts=hosts, state=state or engine.state,
                                  state_changed=state is not None)
     engine.state = engine.sources.state
     run(engine.tick())

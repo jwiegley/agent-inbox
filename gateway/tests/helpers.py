@@ -6,7 +6,6 @@ import base64
 import contextlib
 import copy
 import dataclasses
-import functools
 import hashlib
 import io
 import json
@@ -62,7 +61,6 @@ from agent_inbox.notify.webpush import Vapid, unb64u
 from agent_inbox.pairing import begin_pairing, confirm_pairing, issue_pair_code
 from agent_inbox.pairing import roster as roster_of
 from agent_inbox.readers.catalog import Catalog, HostState
-from agent_inbox.readers.routerstore import read_row
 from agent_inbox.readers.run import RunResult, TextResult, run_json
 from agent_inbox.readers.scanstate import StateView
 from agent_inbox.readers.transcripts import LAUNCHER_FAILED, Transcripts
@@ -213,8 +211,6 @@ MENU = """Private transcript must not be posted
   4. Chat about this
 Enter to select · ↑/↓ to navigate · Esc to cancel
 """
-# MENU from its tab header down: the block alone, with nothing of the agent's above it (the whole-branch review's F9).
-MENU_BLOCK = MENU.split("\n", 1)[1]
 
 # What discord_qna.parse() gives for MENU (director/test_discord_qna.py:20-33) asked "Which policy should be used for
 # this evaluation?", worked by hand from discord_qna.py:401-436: the body is the menu from its boxed question down to
@@ -237,8 +233,7 @@ def router_row(*, id: str = "2b3b5c56de32", location: str = "local/ares-pipeline
                snapshot: dict | None = None, fingerprint: str | None = None, status: str = "pending",
                created: float = 1794089290.0, reply: str | None = None, result: str | None = None,
                choice: int | None = None) -> dict:
-    """A router row as a dict of exactly RouterRow's ten fields and no other key (ruling F-15), for
-    `RouterRow(**router_row(...))` and `make_router_db`. A field not named is a pending card for MENU at
+    """A router row as a dict of its columns, for `make_router_db`. A field not named is a pending card for MENU at
     local/ares-pipeline; `identity` and `snapshot` are fresh copies at each call, and `fingerprint` is the
     snapshot's unless named."""
     identity = copy.deepcopy(_ROUTER_IDENTITY if identity is None else identity)
@@ -459,24 +454,17 @@ def _close_left_open() -> None:
 atexit.register(_close_left_open)
 
 
-def router_store_of(cfg: Config, tmp_path: Path) -> Path:
-    """The router store that `make_ctx`'s `read_row` reads for a context whose state directory is `tmp_path`: the one
-    `launch.data_dir` names while that lies under `tmp_path` (the fixture fleet's, which `with_fixture_fleet` makes
-    the conductor, or a development context's), else the place the fixture fleet's would be, which holds none. A
-    production context without the fleet keeps the default `conductor_dir`, the live conductor's on hera, whose store
-    no test may read."""
-    return _test_director(cfg, tmp_path) / STORES["router"]
-
-
 def discussion_store_of(cfg: Config, tmp_path: Path) -> Path:
-    """The discussion store that a test's sources read: beside `router_store_of`'s router store, by
-    the same rule, so that no test reads the live conductor's either."""
+    """The discussion store that a test's sources read (`_test_director`)."""
     return _test_director(cfg, tmp_path) / STORES["discussion"]
 
 
 def _test_director(cfg: Config, tmp_path: Path) -> Path:
-    """The director directory whose stores a context under `tmp_path` reads: `launch.data_dir` while that lies under
-    `tmp_path`, else `tmp_path / "conductor" / "director"` (`router_store_of`)."""
+    """The director directory whose store a context under `tmp_path` reads: `launch.data_dir` while that lies under
+    `tmp_path` (the fixture fleet's, which `with_fixture_fleet` makes the conductor, or a development context's), else
+    `tmp_path / "conductor" / "director"`, the place the fixture fleet's would be, which holds none. A production
+    context without the fleet keeps the default `conductor_dir`, the live conductor's on hera, whose store no test may
+    read."""
     director = data_dir(cfg)
     return director if director.is_relative_to(tmp_path) else tmp_path / "conductor" / "director"
 
@@ -486,10 +474,7 @@ def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = Fa
     of the web mode's keys (`web_toml`), production's origin in production and development's own loopback origin in
     development, a FakeClock at CTX_NOW, the test tag key, and the holds, which no engine is
     attached to: a test that runs one attaches it (`Holds.attach`). It holds the approved router copy, recorded in
-    the store (`approve_copy`) and guarded by `ApprovedCopy`, and `read_row`, which reads a router store under
-    `tmp_path`, never the live conductor's (`router_store_of`): the fixture fleet's under `with_fixture_fleet`, else one
-    that is not there, so that a read fails closed (`missing`) on every host, and a test that leads the executor to
-    read a row gives `ctx.read_row` its own rows, or makes that store. The store is closed when the context is
+    the store (`approve_copy`) and guarded by `ApprovedCopy`. The store is closed when the context is
     collected, at the latest when the interpreter exits, and always in the thread that opened it (`_close_store`), so a
     test that drops the context leaves no connection for the garbage collector to warn about under `-W error`, as the
     `store` fixture leaves none; a test keeps the context, not only its `db`, for as long as it uses the store.
@@ -526,7 +511,6 @@ def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = Fa
     ctx.fleet = FleetCollector(ctx)
     approve_copy(ctx)
     ctx.copy = ApprovedCopy()
-    ctx.read_row = functools.partial(read_row, router_store_of(cfg, tmp_path))
     if with_fixture_fleet:
         ctx.catalog = fixture_catalog(cfg, ctx.clock)
         ctx.sources = fixture_sources(ctx)
@@ -1280,7 +1264,7 @@ def feed(ctx: Context, state: StateView | None = None) -> None:
     """Feed `ctx.fleet` as a tick of the engine would: a Snapshot at the clock's time whose stewards' files are
     `ctx.sources.stewards()` read now, whose scanner state is `state`, and whose sessions and hosts are the
     catalog's; the director's stores read and holding nothing."""
-    ctx.fleet.feed(Snapshot(ctx.clock.now(), [], "ok", ([], []), state, False, run(ctx.sources.stewards()),
+    ctx.fleet.feed(Snapshot(ctx.clock.now(), ([], []), state, False, run(ctx.sources.stewards()),
                             ctx.catalog.sessions(), ctx.catalog.hosts()))
 
 

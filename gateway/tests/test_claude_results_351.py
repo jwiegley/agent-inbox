@@ -67,7 +67,10 @@ def ended(case: dict) -> list[dict]:
 
 def questions(case: dict) -> tuple:
     """The call's questions as the reader reads them of the virtual call's line."""
-    return claudenative.asks_of(lines(*ended(case)))[case["call_id"]][0].questions
+    calls = [json.loads(line) for line in lines(*ended(case))]
+    return next(asked for entry in calls if entry.get("type") == "assistant"
+                for call_id, asked in claudenative._asked(entry, entry["message"]["content"]).items()
+                if call_id == case["call_id"]).questions
 
 
 def test_the_captures_are_of_2_1_351_and_hold_the_four_ways_a_dialog_ended():

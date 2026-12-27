@@ -16,7 +16,7 @@ from agent_inbox.asksrule import noted_box
 from agent_inbox.clock import ts
 from agent_inbox.currency import asks_by
 from agent_inbox.health import Health
-from agent_inbox.piasks import CARD_WHY
+from agent_inbox.piasks import BOX_WHY
 from agent_inbox.readers.pinative import NONE, unknown
 from agent_inbox.shape.pages import box_noted
 from agent_inbox.store import get_item, put_item
@@ -298,7 +298,7 @@ def test_the_log_says_once_for_each_box_what_the_reader_read_of_the_session_by_c
     text = "\n".join(record.getMessage() for record in caplog.records)
     for word in ("fixture", "buffered", "lane", "Options", "answer in the session"):   # no word of a page
         assert word not in text
-    assert "not_read" in CARD_WHY
+    assert "not_read" in BOX_WHY
 
 
 def test_the_lines_code_is_the_readers_reading_of_that_session_at_the_time(tmp_path, caplog):

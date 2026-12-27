@@ -19,9 +19,8 @@ from agent_inbox.engine import Engine
 from agent_inbox.ids import new_uuid
 from agent_inbox.lifecycle import close
 from agent_inbox.pairing import revoke_device
-from agent_inbox.readers.routerstore import RouterRow
 from tests.fakes import FakeSources
-from tests.helpers import router_row
+from tests.helpers import session_item
 
 T0 = 1794090010.0
 
@@ -300,19 +299,16 @@ def test_drop_for_target_drops_only_the_pending_holds_on_that_target(tmp_path, m
 
 def test_attach_drops_the_hold_of_an_item_the_engine_closes_at_the_clocks_time(tmp_path):
     ctx = make_ctx(tmp_path)
-    engine = Engine(ctx, FakeSources(now=T0, router_rows=[RouterRow(**router_row())]))
+    engine = Engine(ctx, FakeSources(now=T0 + 1))
     ctx.holds.attach(engine)
-    run(engine.tick())
-    item = get_item(ctx.db, ITEM)
-    put_item(ctx.db, {**item, "state": "held", "stream": None}, T0, ctx.tag_key)
+    session_item(ctx, ITEM, "poll", "menu", "0a1b2c3d-1794000000", ts(T0), state="held")  # a card of an older gateway's
     hold = ctx.holds.place(DEVICE, "answer", ITEM, 3000, T0)
     ctx.clock.advance(1)
-    engine.sources = FakeSources(now=T0 + 1, router_rows=[RouterRow(**router_row(
-        status="recorded", reply="1435990000000000000", choice=2))])
     run(engine.tick())
     assert hold_events(ctx)[-1] == {**hold, "state": "dropped", "reason": {
-        "code": "resolved", "text": "Not sent: already answered on Discord: 2", "at": ts(T0 + 1)}}
-    assert get_item(ctx.db, ITEM)["state"] == "answered_on_discord"
+        "code": "resolved", "text": "Not sent", "at": ts(T0 + 1)}}
+    item = get_item(ctx.db, ITEM)
+    assert (item["state"], item["reason"]["code"], item["stream"]) == ("resolved_elsewhere", "superseded", None)
 
 # The restart.
 
@@ -712,9 +708,9 @@ def test_the_engine_settling_the_apps_own_answer_leaves_its_hold(tmp_path):
     # A winner that is the answer which this hold carries is no answer that won over it: its hold is left, and another
     # device's on the item is dropped.
     ctx = make_ctx(tmp_path)
-    engine = Engine(ctx, FakeSources(now=T0, router_rows=[RouterRow(**router_row())]))
+    engine = Engine(ctx, FakeSources(now=T0))
     ctx.holds.attach(engine)
-    run(engine.tick())
+    session_item(ctx, ITEM, "poll", "menu", "0a1b2c3d-1794000000", ts(T0), stream="blocking")
     own = ctx.holds.place(DEVICE, "answer", ITEM, 3000, T0, answer_id=ANSWER_ID)
     other = ctx.holds.place("aaaaaaaaaaaa", "read", ITEM, 3000, T0)  # another device's, on the same item
     answer = {"answer_id": ANSWER_ID, "by": "app", "device_id": DEVICE, "via": None, "path": "screen", "choice": "1",
@@ -722,12 +718,9 @@ def test_the_engine_settling_the_apps_own_answer_leaves_its_hold(tmp_path):
               "receipt": {"state": "held", "code": None, "text": "Answered 1 · ares-pipeline · Undo", "at": ts(T0)},
               "decision": None}
     put_item(ctx.db, {**get_item(ctx.db, ITEM), "state": "held", "stream": None, "answer": answer}, T0, ctx.tag_key)
-    reply = f"app:{DEVICE}:screen:{ANSWER_ID}"
-    engine.sources = FakeSources(now=T0 + 1, router_rows=[RouterRow(**router_row(
-        status="resolved_elsewhere", reply=reply, choice=1))])
-    run(engine.tick())
-    item = get_item(ctx.db, ITEM)
-    assert item["state"] == "resolved_elsewhere"
+    engine._close(get_item(ctx.db, ITEM), "answered", "answered", T0 + 1,
+                  {"by": "app", "device_id": DEVICE, "via": None, "choice": "1", "at": ts(T0), "answer_id": ANSWER_ID},
+                  key="1", secs=1)
     assert holds_of(ctx) == {own["hold_id"]: "held", other["hold_id"]: "dropped"}
 
 def test_the_loops_failed_look_is_logged_and_the_next_look_tries_again(tmp_path, monkeypatch, caplog):

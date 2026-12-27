@@ -424,7 +424,7 @@ def test_the_engine_takes_the_message_over_by_its_turn_and_makes_no_second_copy(
             await message(c, d)
             await ctx.holds.tick(NOW + 4)
     run(go())
-    fake = FakeSources(now=float(NOW + 6), router_rows=[], stewards={}, sessions={SID: remote_session()},
+    fake = FakeSources(now=float(NOW + 6), stewards={}, sessions={SID: remote_session()},
                        discussions=([discussion()], [turn(d, "waiting", sent_at=NOW + 5.0)]))
     engine = Engine(ctx, fake)
     run(engine.tick())

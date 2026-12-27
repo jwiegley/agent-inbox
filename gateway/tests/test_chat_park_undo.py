@@ -128,7 +128,7 @@ def test_the_chat_that_his_undo_brought_back_stays_through_the_ticks_as_one_he_n
 @pytest.mark.parametrize("typed", [True, False])
 def test_a_bound_chat_that_his_undo_brought_back_stays_through_the_ticks_as_one_he_never_wrote_in(tmp_path, typed):
     ctx, d = bound.setup(tmp_path)
-    fake = FakeSources(now=float(NOW), router_rows=[], stewards={}, sessions={bound.SID: bound.remote_session()},
+    fake = FakeSources(now=float(NOW), stewards={}, sessions={bound.SID: bound.remote_session()},
                        discussions=([bound.discussion()], []), hosts=listed_at(float(NOW)))
     engine = Engine(ctx, fake)
     run(engine.tick())

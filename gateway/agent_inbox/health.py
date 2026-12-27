@@ -222,7 +222,7 @@ class Notices:
 
 
 def _in_range(db: sqlite3.Connection, query: str, prefix: str, *params: object) -> list[sqlite3.Row]:
-    """`query`'s rows for the items whose id has `prefix`, `qna:` say, its `{ids}` the id's range, which reads the
+    """`query`'s rows for the items whose id has `prefix`, `menu:` say, its `{ids}` the id's range, which reads the
     primary key's index rather than every item."""
     return db.execute(query.format(ids=f"id >= '{prefix}' AND id < '{prefix[:-1]};'"), params).fetchall()
 
@@ -360,7 +360,7 @@ class Health:
         if not self._commit_read:
             self._commit, self._commit_read = await asyncio.to_thread(gateway_commit), True
         self._state, self._hosts = snapshot.state, dict(snapshot.hosts)
-        self._sources = {"router_store": snapshot.router_source, "discussion_store": snapshot.discussion_source,
+        self._sources = {"discussion_store": snapshot.discussion_source,
                          "state_json": snapshot.state_source, "stewards": _stewards_source(snapshot.stewards)}
         for name, check in (("snapshot", self._read_for_snapshot), ("scanner-silent", self._scanner_silent),
                             ("host", self._unreachable_hosts), ("pi-unread", self._pi_unread),
@@ -412,8 +412,7 @@ class Health:
             "gateway": {"env": self.ctx.cfg.env, "commit": self._commit, "started_at": ts(self._started)},
             "scanner": _scanner(self._state, now, missed),
             "hosts": _hosts(self._hosts if catalog is None else catalog.hosts(), counts),
-            "sources": {"router_store": read.get("router_store", _NOT_READ),
-                        "discussion_store": read.get("discussion_store", _NOT_READ),
+            "sources": {"discussion_store": read.get("discussion_store", _NOT_READ),
                         "state_json": read.get("state_json", _NOT_READ),
                         "catalog": _NOT_READ if catalog is None else catalog.status_of_source(),
                         "stewards": read.get("stewards", _NOT_READ),

@@ -480,14 +480,11 @@ def test_a_missed_menu_marked_read_then_back_has_its_escapes_present_and_disable
     back = reopen(read, returned=returned)
     assert back["escapes"] == menu["escapes"] and back["state"] == "open"
 
-@pytest.mark.parametrize("source,reply", [("menu", OFF), ("review", OFF), ("goal-draft", OFF), ("permission", None),
-                                          ("prose-yesno", None)])
-def test_a_card_back_in_its_run_has_its_forms_escapes_with_no_route_until_it_is_shaped_again(source, reply):
+def test_a_card_back_in_its_run_has_escapes_with_no_route():
     card = card_with_router_escapes()
-    card["source"] = source
     closed = close(card, "marked_read", "marked_read", NOW, TZ, reach={"listed": True, "bound": True})
     assert closed["escapes"]["chat"]["via"] == "discussion"
-    assert reopen(closed)["escapes"] == {"reply": reply, "chat": OFF, "more": None, "drop": None}
+    assert reopen(closed)["escapes"] == {"reply": OFF, "chat": OFF, "more": None, "drop": None}
 
 def test_a_steward_question_back_in_its_run_has_reply_and_chat_disabled_and_keeps_more_and_drop():
     on = {"enabled": True, "via": "conductor", "reason": None}

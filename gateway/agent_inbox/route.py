@@ -11,7 +11,6 @@ has one route that carries its answer, by its id:
   (C8.15); open always;
 - a steward's question, `stq:`, and a declared poll, `ask:`: `own`, the gateway types the steward's grammar, or the
   chosen option's label, into the session itself (C8.17, C8.12); open always;
-- a router card, `qna:`: `terminal`, closed always: nothing of the inbox answers one (CC-271);
 
 and over every route the same four stops that the answer call would refuse it by: the kill switch, the breaker, a
 pause of answers to its session, and a host whose last listing failed.
@@ -22,7 +21,7 @@ always ends by naming the terminal to answer at, `Answer at the terminal: <sessi
 an item with that line and no option buttons, and the answer call refuses it before a hold is placed, by the
 stop's own refusal while it stands and else `needs_pane`.
 When the route opens again the same function gives the item back as its source shaped it. An item that its own
-shaper already says is the terminal's (a call of several choices, a card whose labels differ, a steward that has not
+shaper already says is the terminal's (a call of several choices, a steward that has not
 read the app's label) is left as it says: that is a fact of the question, not of the route.
 
 The engine applies it to every item it stores (`Engine._store`) and, once a tick, to every question in the stream
@@ -47,7 +46,6 @@ TAIL = ANSWER_AT  # `Answer at the terminal: `, what every line of this module e
 STEWARD_TYPED = ("more", "drop")  # a steward question's escapes whose lines the gateway types as it types its answer
 # C1.9's lines, by the cause that closes the route; `{where}` is the session and its host (`_where`)
 LINES = {
-    "no_route": TAIL + "{where}",
     "writes_disabled": "Answers are switched off on hera. " + TAIL + "{where}",
     "breaker_tripped": "Answers are paused on hera for now. " + TAIL + "{where}",
     "target_paused": "Answers to this session are paused for ten minutes. " + TAIL + "{where}",
@@ -80,8 +78,6 @@ def via(item: dict) -> str | None:
     """The route that carries an answer to `item`, by its id (the module's table); None for an item that no route of
     the inbox answers, a scanner's page or a missed menu, which its own shaper marks as the terminal's."""
     family = item["id"].partition(":")[0]
-    if family == "qna":
-        return "terminal"
     if family in ("stq", "ask"):
         return "own"
     if family == "page" and (item.get("native") or {}).get("tool_use_id"):
@@ -99,16 +95,14 @@ def _where(item: dict) -> str:
     return where_of(item["asker"], item["positron"])
 
 
-def _cause(routes: Routes, ctx: "Context", item: dict, way: str, now: float) -> str | None:
-    """Why nothing can be delivered to `item` by `way` now, None where it can: in the answer call's own order (the
-    design's 12.7, check 3), the kill switch, the breaker, the route itself, the session's pause, its host's reach."""
+def _cause(routes: Routes, ctx: "Context", item: dict, now: float) -> str | None:
+    """Why nothing can be delivered to `item` now, None where it can: in the answer call's own order (the
+    design's 12.7, check 3), the kill switch, the breaker, the session's pause, its host's reach."""
     asker = item["asker"]
     if routes.off:
         return "writes_disabled"
     if routes.tripped:
         return "breaker_tripped"
-    if way == "terminal":
-        return "no_route"
     if asker.get("session_id") is not None and ctx.switches.target_paused(asker["session_id"], now):
         return "target_paused"
     if asker.get("host") in routes.unreachable:
@@ -126,25 +120,24 @@ def closed(routes: Routes, ctx: "Context", item: dict, now: float) -> tuple[str,
     as the terminal's already, by a mark that is no line of this form (`_cause`)."""
     if item["kind"] not in QUESTIONS or item["stream"] is None:
         return None
-    way = via(item)
     mark = item["marks"]["needs_pane"]
-    if way is None or (mark is not None and not is_line(mark)):
+    if via(item) is None or (mark is not None and not is_line(mark)):
         return None
-    cause = _cause(routes, ctx, item, way, now)
+    cause = _cause(routes, ctx, item, now)
     return None if cause is None else (cause, _line(cause, item))
 
 
-def _escape(escape: object, line: str | None, bare_is_ours: bool) -> None:
+def _escape(escape: object, line: str | None) -> None:
     """One escape of an item, in place, by the line that closes its route, None where the route is open: an enabled
     one is disabled under the line, and one that this module disabled is given the line as it now reads, or
     enabled again. An escape that no route carries, its `via` null, is its shaper's for good. So is one disabled
-    with the bare line, TAIL and the session, where `bare_is_ours` is false: a route that is never closed for good
-    writes only lines that begin with their cause, so the bare one there is the shaper's own
+    with the bare line, TAIL and the session: this module
+    writes only lines that begin with their cause, so the bare one is the shaper's own
     (`shape.common.needs_pane_escape`), and enabling it would offer what the shaper withheld."""
     if not isinstance(escape, dict) or escape.get("via") is None:
         return
     reason = escape.get("reason")
-    ours = is_line(reason) and (bare_is_ours or not reason.startswith(TAIL))
+    ours = is_line(reason) and not reason.startswith(TAIL)
     if line is not None and (escape.get("enabled") or ours):
         escape.update(enabled=False, reason=line)
     elif line is None and ours:
@@ -176,9 +169,9 @@ def routed(routes: Routes, ctx: "Context", item: dict, now: float) -> dict:
         out["marks"]["needs_pane"] = None
     way, escapes = via(item), out.get("escapes") or {}
     # a typed answer goes by the options' route; one that its shaper disabled stays its own
-    _escape(escapes.get("reply"), line, way == "terminal")
+    _escape(escapes.get("reply"), line)
     if way == "own":
         for name in STEWARD_TYPED:
             if (escapes.get(name) or {}).get("via") == "conductor":
-                _escape(escapes[name], line, False)
+                _escape(escapes[name], line)
     return item if out == item else out

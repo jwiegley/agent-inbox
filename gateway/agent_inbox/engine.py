@@ -5,19 +5,10 @@ that appended any event tells the bus when it is done, which wakes the event str
 
 Registration is slice 1's rows of §4.3, as this module decides them; withdrawal and the timers are the rules of
 `agent_inbox.withdrawal`, which the engine mixes in and the tick applies once registration is done.
-- A router row that is `pending` or `publishing` is `qna:<id>`. A Claude menu or review is joined with its session's
-  transcript (§4.9), read once for each fingerprint of the row, and shaped from the snapshot first seen under that
-  fingerprint, so that what the router counts as noise in the body changes nothing. Pi and Codex rows rest on the
-  router's parse. The rows of one Claude call are one form, `qna:<first tab's id>`, at the step of its newest row
-  (§4.3 row 12). A row older than its form's current step, whose join names the form's call, is a step the form has
-  passed, and shapes nothing while the router holds it pending; one whose read joins nothing cannot be placed, and is
-  an item of its own. A row the standing policy answered goes straight to the history; a permission dialog waits
-  until a pass has completed after it registered, so that the policy has had its turn before John is asked (rows 6
-  to 8).
 - A Questions row with rung `john`, and a Q line paged from a steward's own conductor session, are that steward's
   question (row 11, §12.4 B).
-- Each page of a new pass that no steward holds, nor a router row or an open discussion that this tick's snapshot
-  has (CC-276), is a `page:` item (§8.2), shaped with its
+- Each page of a new pass that no steward holds, nor an open discussion that this tick's snapshot has (CC-276), is a
+  `page:` item (§8.2), shaped with its
   owner's session, the one whose location the page's `where` is or lies under; a stale steward STATUS page, and an
   error at a steward's conductor, with that steward's own conductor session. But a prose question whose session the
   catalog or the scanner's record names is a message of that session's chat, once for each asking of its page key,
@@ -45,30 +36,23 @@ Registration is slice 1's rows of §4.3, as this module decides them; withdrawal
   (`executors.declared.settle_cut_off`; C8.12), `Not sent` or `Uncertain`, so that none waits for the next start.
 - The gateway's health checks (`health.Health.evaluate`, §8.1, §12.10), when the context has them, run last, over the
   tick's snapshot, once the tick's items are registered.
-- A declared question (C8.12) is judged once the cards are registered (`declared.Declared`): each record of the
-  spool that the sources read is bound to its session and waits for that session's next ask. A menu's card that
-  answers it, read from the store, is decorated by it, and no item is made; else it is accepted only when the
-  session's next completed response holds its ask word for word, with options as an `ask:` item, and with none on
-  its session's chat, which takes the response as its message. A card or a chat that a declaration stands on is
+- A declared question (C8.12) is judged before anything is registered (`declared.Declared`): each record of the
+  spool that the sources read is bound to its session and waits for that session's next completed response. It is
+  accepted only when that holds its ask word for word, with options as an `ask:` item, and with none on
+  its session's chat, which takes the response as its message. A chat that a declaration stands on is
   written, at every write of the engine's, as that declaration decorates it (`_store`), so no shaper learns of
   declarations. A judging that fails is logged as `engine.declarations_failed`, and the tick goes on.
 - One wait makes one row (C8.12): while a session has an `ask:` item whose declaration stands, open or marked read,
   or a declaration stands on its chat, the scanner's page of that question, known by its letters and its window,
-  is the question's own and makes nothing (`Declared._takes_page`), and a prose
-  yes/no card of the session from a router row created since the question was asked is stored closed,
-  `superseded`, and never enters the stream (`_register_card`). The page of a declared question that has ended
+  is the question's own and makes nothing (`Declared._takes_page`). The page of a declared question that has ended
   makes nothing either while the pass that pages it began before that end (CC-215; `declared._seen_while_asked`):
   a pass is the scanner's sight of the panes at its own time, read again whenever `state.json` is written.
 - The decision-89 signal (`stewardlines.observe`, C8.11) reads each tick's snapshot once the pages are registered: the
   stewards' lines and the pass's pages of them, counted in the store for `agent-inbox report` and nowhere else. It
   makes no item, and what it passed over is kept in memory, by ids and hashes alone.
-Registration notes for withdrawal what only it sees: each card registered as an item of its own, each chat that took
+Registration notes for withdrawal what only it sees: each chat that took
 an agent's new message, and a steward's q-id asked again in a new topic, whose old question it closes first. The notes
 are kept until withdrawal's rule 5 has used them, so a tick that fails before then leaves them to the next.
-The first start imports only what is open at its sources, as unread, and none of it is ever notified (§12.11). It
-lasts until each of the three stores has been read once, or a minute from its first tick, and records what it read of
-the router's rows, so that no policy answer it read closed is imported later; one that never read them records its
-end, before which no policy answer is imported.
 
 Each source's unit is shaped alone: one whose shaping raises, whatever it raises, is logged as `shape.failed` and passed
 over, and the tick goes on. The shapers read no stored state and sanitize what they take (§12.2 item 2); `merge` keeps
@@ -90,7 +74,7 @@ from agent_inbox.executors import goalresume, idlewait, ownsubmit
 from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
 from agent_inbox.currency import Currency, _letters, folded_question, his_newest
-from agent_inbox.declared import Declared, asked_since, standing
+from agent_inbox.declared import Declared, standing
 from agent_inbox.executors.conductor import (REPLY_KEY, _turn_of, _with_reply, asking, conductor_name_of, empty,
                                              following, made_chat, match_replies, readings_of, sent_again,
                                              session_of_conductor)
@@ -99,17 +83,15 @@ from agent_inbox.executors.discussion import back_undelivered
 from agent_inbox.executors.native import settle_cut_off as settle_native_cut_off
 from agent_inbox.executors.steward import answer_in_call, answer_typed, sent_answer, settle, settle_cut_off
 from agent_inbox.ids import STEWARD
-from agent_inbox.lifecycle import ESCAPES_KEPT, close, reopen, stream_of
+from agent_inbox.lifecycle import ESCAPES_KEPT, reopen, stream_of
 from agent_inbox.logrule import log_event
 from agent_inbox.piasks import NativeAsks, is_native
 from agent_inbox.readers.catalog import REMOTE_TIMEOUT_S, Session
 from agent_inbox.readers.discussions import ACTIVE, Discussion, Turn
-from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.scanstate import Page, PassResult, StateView, host_of, location_clean
 from agent_inbox.readers.stewards import QLine, QuestionRow, StewardFiles, parse_q_line
 from agent_inbox.receipts import record_receipt, writer_of
 from agent_inbox.sanitize import sanitize, strip_ansi
-from agent_inbox.shape.cards import JoinResult, classify, join_claude, shape_card
 from agent_inbox.shape.chats import (RETENTION_S, around_ask, prose_parts, quick_replies, row_messages,
                                      shape_discussion_chat, shape_session_chat)
 from agent_inbox.shape.declared import overlay
@@ -119,12 +101,12 @@ from agent_inbox.shape.piask import asks_its_call
 from agent_inbox.shape.risk import assess
 from agent_inbox.shape.steward import shape_steward_question, steward_line_and_detail
 from agent_inbox.sources import Snapshot, Sources
-from agent_inbox.store import (get_item, head_seq, holds_message, items_by_ids, meta_get, meta_set, newest_message,
+from agent_inbox.store import (get_item, head_seq, holds_message, meta_get, meta_set, newest_message,
                                open_items, put_item, put_message, txn)
-from agent_inbox.withdrawal import (_BROUGHT_BACK, EXPIRED, OPEN_ROWS, Withdrawal, _as_served, _session_of, asked_again,
-                                    asked_sessions, is_open, send_in_flight)
+from agent_inbox.withdrawal import (_BROUGHT_BACK, Withdrawal, _as_served, asked_again, asked_sessions, is_open,
+                                    send_in_flight)
 
-TICK_S = 5.0  # the stores' cadence (§12.2): the router's, the discussions' and state.json's
+TICK_S = 5.0  # the stores' cadence (§12.2): the discussions' and state.json's
 # A reader that reads a question wakes the engine (`Engine.wake`; CC-155), whose next tick then comes at once
 # instead of TICK_S after the one before, but no sooner than this after that one began: many wakes together
 # cost one tick, and a question read while a tick runs waits for that tick and this at the most.
@@ -132,30 +114,19 @@ WAKE_GAP_S = 1.0
 # How long after a steward's question closed on its delivered answer the steward's own word is still read for it,
 # its `applied` line or the line of DECISIONS.md that recorded it (`Engine._delivered_questions`).
 RECORDED_WITHIN_S = 86400.0
-FIRST_START = "first_start_done"  # meta's key, "1" once the first start has imported what was open (§12.11)
-FIRST_START_ROWS = "first_start_rows"  # meta's key: what the first start read of the router's rows (`_rows_read`)
 # meta's key: for each location, when the newest pass began that read it cleanly and found no question there
 # (`_clean_passes`), which ends the window in which a page is the reply that the direct route has just matched
 # (`_asks_again`; N1 of Task 6's second re-review)
 CLEAN_PASSES = "prose_clean_passes"
-HELD_READ_RETRY_S = 60.0  # a transcript read that came back held, which joins nothing, is made again this long after
-FIRST_START_WAIT_S = 60.0  # the first start ends this long after its first tick, its stores read or not (Task 25c)
 # A prose question whose session only the scanner's record names waits this long from the engine's first tick for the
 # first listing of its host, a remote's round and the tick that reads it, before it is folded with no text path
 # (`_fold_prose`).
 HOST_WAIT_S = REMOTE_TIMEOUT_S + TICK_S
-_READS = ("pending", "completed")  # `thread_transcript.py`'s outcomes of a `question` read that read the transcript
-_JOINED = ("menu", "review")  # the card sources joined with their transcript (§4.9), but for Pi's and Codex's
-_UNJOINED_TOOLS = ("pi", "codex")  # whose cards rest on the router's parse, as `shape_card` reads them (§4.9)
-_LEAVING = ("held", "sending")  # the states that a form's later tab takes an item out of, which the listeners hear
 _MENU_SUBSTATE = "interactive-menu"  # agent-deck's substate of a session whose pane shows a menu (§4.3 row 19)
 _REDETECTED = "resolved_elsewhere"  # the state of a missed menu that closed; a new one in its session reopens it
 _STEWARD_PANE = re.compile(rf"local/conductor-({STEWARD.pattern})")  # a steward's own conductor session (UX-7, SEC-5)
 # An answer on its way, kept for another try among them, or not delivered (C8.21): the item keeps its escapes (C1.2)
 _IN_FLIGHT = ("held", "sending", "awaiting_confirmation", "delivering", "undelivered")
-# The statuses of a row under the policy's reply that the history takes no approval from (C8.1): `expired`, no Enter
-# sent, and `submitting`, the router still at its walk, which may yet end `expired`
-_UNAPPROVED = (EXPIRED, "submitting")
 # The source keys of a chat's messages that the director's rows make, a later message's and a shown message's (C8.3)
 _ROW_KEYS = ("later:", "shown:")
 
@@ -181,10 +152,8 @@ def merge(stored: dict | None, shaped: dict, *, keep: tuple[str, ...] = ()) -> d
     `marks.needs_pane` and `marks.still_open`. The stored item keeps its `since`, its state and reason, its answer,
     `notified` and its other marks, which are the lifecycle's, never a shaper's, and a chat's `chat.parked` too, which
     only the lifecycle sets and clears (Tasks 24 and 26), so a parked chat stays parked and a held or uncertain one
-    keeps its state. Two things are the shaper's all the same. A chat's `since` is its newest agent message (C1.1,
-    §7.3). And the needs-pane mark is the shaper's (§4.9), but while the stored answer's receipt is R1's
-    `label_mismatch` refusal and the item still shows the router row and fingerprint it refused, the item keeps its
-    own, since another answer would be refused the same (C8.2). The stored item keeps its escapes while an answer is
+    keeps its state. Two things are the shaper's all the same: a chat's `since`, its newest agent message (C1.1,
+    §7.3), and the needs-pane mark (§4.9). The stored item keeps its escapes while an answer is
     on its way, `held`, `sending` or `awaiting_confirmation`, and once it has left its run, answered or closed, but for
     a chat's, whose route the shaper says: the escapes its close gave it are read at the close and never again (C1.2).
     Either way the stream is the one the item's state puts it in (`lifecycle.stream_of`)."""
@@ -207,34 +176,10 @@ def merge(stored: dict | None, shaped: dict, *, keep: tuple[str, ...] = ()) -> d
             out["chat"]["parked"] = stored["chat"]["parked"]
         marks = shaped["marks"]
         out["marks"] = {**stored["marks"], "needs_pane": marks["needs_pane"], "still_open": marks["still_open"]}
-        if _label_refusal_stands(stored, shaped):
-            out["marks"]["needs_pane"] = stored["marks"]["needs_pane"]
         if stored["state"] in _IN_FLIGHT or (stored["state"] not in ESCAPES_KEPT and stored["chat"] is None):
             out["escapes"] = copy.deepcopy(stored["escapes"])
     out["stream"] = stream_of(out)
     return out
-
-
-def _label_refusal_stands(stored: dict, shaped: dict) -> bool:
-    """Whether the stored answer was refused `label_mismatch` and the shaped item is still what was refused: the same
-    router row at the same fingerprint (C8.2)."""
-    receipt = (stored.get("answer") or {}).get("receipt") or {}
-    return ((receipt.get("state"), receipt.get("code")) == ("refused", "label_mismatch")
-            and shaped.get("fingerprint") == stored.get("fingerprint")
-            and (shaped.get("native") or {}).get("router_id") == (stored.get("native") or {}).get("router_id"))
-
-
-@dataclass
-class _Card:
-    """What the engine keeps of a router row while it is open: the fingerprint it last had, its snapshot as first seen
-    under that fingerprint, its transcript's `question` read, with the time of the read, and its session's pane, as
-    captured once under that fingerprint, from which a Claude card's context is cut (the whole-branch review's F9)."""
-    fingerprint: str | None
-    snapshot: dict
-    transcript: dict | None = None
-    read_at: float = 0.0
-    pane: str | None = None
-    pane_read: bool = False
 
 
 class Engine(Withdrawal, Declared, Currency, NativeAsks):
@@ -242,7 +187,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
     sessions' pending `ask_user` calls (`NativeAsks`), and then
     withdrawal (`Withdrawal`) and the rules of currency (`Currency`), a tick at a time. What it keeps between ticks is
     in memory and costs nothing to lose:
-    each card's snapshot and transcript read, each steward's last response, each chat's inputs, when each session was
+    each steward's last response, each chat's inputs, when each session was
     first seen in a menu, the timers' starts that withdrawal keeps, and each declaring session's last response and
     the time of its last read."""
 
@@ -256,7 +201,6 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         # Each is called with an item's id and C3.1's winner, or None, when an item leaves `open`, `held` or `sending`
         # on outside evidence; Task 29's hold manager is one.
         self.listeners: list[Callable[[str, dict | None], None]] = []
-        self._cards: dict[str, _Card] = {}  # by router row id
         self._responses: dict[str, tuple[tuple, str | None]] = {}  # by steward session id: (its stamps, the response)
         self._chats: dict[str, tuple] = {}  # by session id: what the chat was last shaped from
         # By a chat's session id, while the catalog lacks it: by host, the time of the latest clean listing that lacked
@@ -270,12 +214,6 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         # The decision-89 signal's lines met with no row made, each as (steward, q-id, the line's SHA-256): no text,
         # and a restart forgets them (`stewardlines.observe`, C8.11).
         self._lines_passed: set[tuple[str, str, str]] = set()
-        # The first start: when its first tick was, the stores it has read since, what it last read of the router's
-        # rows, and when it last said that it waits.
-        self._first_tick_at: float | None = None
-        self._first_read: set[str] = set()
-        self._first_rows: dict | None = None
-        self._first_waiting_at: float | None = None
         self._report: Counter = Counter()
         self._routes: route.Routes | None = None  # the routes of an answer, read once a tick (C1.9); None before one
         self._began_at: float | None = None  # the engine's first tick
@@ -359,14 +297,13 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
     async def _tick(self) -> TickReport:
         """One pass: the router copy's check of the stores, and its capabilities read again while their last read
         failed (`_read_capabilities`); then one snapshot, the stored chats made to follow its
-        catalog (`_follow_chats`), and the snapshot registered source by source, the declared questions that wait
-        judged once the cards are registered, whether or not the router's store was read
-        (`Declared._judge_declarations`, C8.12), the pages of a pass whenever
+        catalog (`_follow_chats`), and the snapshot registered source by source: the declared questions that wait
+        judged first (`Declared._judge_declarations`, C8.12), the pages of a pass whenever
         `state.json` changed and again while one of them waits for its host's first listing (`_pages_wait`), then the
         Pi sessions' pending `ask_user` calls as their reader last read them (`NativeAsks._register_native`, C8.13),
         the sessions that now have a question standing noted for the chats (`Currency._note_questions`),
-        and after them the decision-89 signal's reading of the stewards' lines (`_observe_steward_lines`); while the
-        first start lasts, then its count of the stores read (`_first_start`); then the conductor route's replies
+        and after them the decision-89 signal's reading of the stewards' lines (`_observe_steward_lines`); then the
+        conductor route's replies
         (`_match_replies`), and the steward answers that they and the stewards' files, read again after them, settle
         (`_settle_steward_answers`); then the declared polls' answers whose executor was cut off
         (`_settle_declared_answers`), and those to the Pi sessions' own questions (`_settle_native_answers`, C8.15);
@@ -381,20 +318,13 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         self._report = Counter()
         await self._check_stores(self.ctx.clock.now())
         await self._read_capabilities()
-        snap = await self.sources.snapshot(self.ctx.clock.now(), self._named_rows())
+        snap = await self.sources.snapshot(self.ctx.clock.now())
         self._routes = route.read(self.ctx)
         self._read_reach(snap)
         if self._began_at is None:
             self._began_at = snap.now
         self._follow_chats(snap)
-        seen = _first_start_read(self.ctx.db)
         self._read_native()
-        try:
-            self._tell_menus(snap)
-        except Exception as error:  # the reader's hint of where to look: its failure stops nothing of the tick
-            log_event("engine.menus_failed", error=type(error).__name__.lower())
-        if snap.router_rows is not None:
-            await self._register_cards(snap, seen)
         try:
             await self._judge_declarations(snap)
         except Exception as error:  # a declaration decorates what the sources hold: its failure stops none of it
@@ -416,8 +346,6 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         if snap.discussions is not None:
             await self._register_chats(snap)
         await self._register_missed_menus(snap)
-        if seen is None:
-            self._first_start(snap)
         await self._match_replies(snap.now)
         await self._settle_steward_answers(snap.now)
         self._settle_declared_answers(snap.now)
@@ -492,33 +420,6 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         except Exception as error:
             log_event("engine.fleet_failed", error=type(error).__name__.lower())
 
-    def _first_start(self, snap: Snapshot) -> None:
-        """The first start's end (§12.11; the coordinator's ruling on Task 25): once each of the router's store, the
-        discussion store and `state.json` has been read, at whichever tick, or a minute after the first tick, whichever
-        comes first, so that a store that is not there yet holds it for no longer. The tick that ends it records what
-        it last read of the router's rows with `first_start_done`, in one transaction; a first start that never read
-        them records its end as the cutoff instead, so that the policy answers the router held from before it are not
-        imported later as new (the coordinator's ruling on Task 25c). Until then it says, once a minute, which stores it
-        waits on, and why each was not read."""
-        if self._first_tick_at is None:
-            self._first_tick_at = snap.now
-        if snap.router_rows is not None:
-            self._first_rows = _rows_read(snap.router_rows)
-        sources = {"router_store": (snap.router_rows, snap.router_source),
-                   "discussion_store": (snap.discussions, snap.discussion_source),
-                   "state_json": (snap.state, snap.state_source)}
-        self._first_read |= {name for name, (read, _) in sources.items() if read is not None}
-        unread = {name: cause for name, (_, cause) in sources.items() if name not in self._first_read}
-        if unread and snap.now - self._first_tick_at < FIRST_START_WAIT_S:
-            if self._first_waiting_at is None or snap.now - self._first_waiting_at >= FIRST_START_WAIT_S:
-                log_event("engine.first_start_waiting", **unread)
-                self._first_waiting_at = snap.now
-            return
-        read = self._first_rows if self._first_rows is not None else {**_rows_read([]), "cutoff": snap.now}
-        with txn(self.ctx.db):
-            meta_set(self.ctx.db, FIRST_START, "1")
-            meta_set(self.ctx.db, FIRST_START_ROWS, json.dumps(read))
-
     async def _check_stores(self, now: float) -> None:
         """The router copy's check of the live stores against its schema, once a tick, so that a refresh approved at the
         terminal resumes the paused paths without a restart (the coordinator's ruling on Task 18). The guard keeps the
@@ -557,20 +458,11 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         except Exception as error:
             log_event("engine.replies_failed", error=type(error).__name__.lower())
 
-    def _named_rows(self) -> list[str]:
-        """The router rows that open `qna:` items name, read whatever their age: each item's own and its current step's
-        (§4.8)."""
-        named = []
-        for item in open_items(self.ctx.db):
-            if item["id"].startswith("qna:"):
-                named += [item["id"].removeprefix("qna:"), item["native"]["router_id"]]
-        return list(dict.fromkeys(row_id for row_id in named if row_id))
-
     def _store(self, item: dict, stored: dict | None, now: float) -> dict:
         """Write `item` and count it: created when the store held none, updated when the write changed what it held.
-        A chat and a router card are written as the declaration that stands on them decorates them
-        (`shape.declared.overlay`, `declared.standing`; C8.12), a card only while its current router row is the one
-        that the declaration matched, so that every shaping of them that the engine stores carries what was
+        A chat is written as the declaration that stands on it decorates it
+        (`shape.declared.overlay`, `declared.standing`; C8.12), so that every shaping of it that the engine stores
+        carries what was
         declared, and no shaper learns of declarations. And every question is written as its route offers it now
         (`route.routed`; C1.9): its options live only where the gateway can deliver an answer.
 
@@ -578,7 +470,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         submit by itself (`executors.ownsubmit`; John's word of 2026-12-03), writes it `sending` with its own
         answer, and hands that answer on, so that no tick leaves such a review in its run: one that a gateway
         before this rule stored, one that comes back, and one whose route opens again."""
-        if item["id"].startswith(("chat:", "qna:")):
+        if item["id"].startswith("chat:"):
             item = overlay(item, standing(self.ctx.db, item["id"]))
         if self._routes is not None:  # offered only where its answer can be delivered now (J99; `route`)
             item = route.routed(self._routes, self.ctx, item, now)
@@ -625,176 +517,6 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
                 listener(item_id, winner)
             except Exception as error:  # one listener's failure is no other's
                 log_event("engine.listener_failed", item=item_id, error=type(error).__name__.lower())
-
-    # Router cards (§4.3 rows 1 to 8, 12 and 13).
-
-    async def _register_cards(self, snap: Snapshot, seen: dict | None) -> None:
-        """Each router row that holds a question open, as its card or a step of its form, once the policy has had its
-        turn; and each row the standing policy answered, into the history once. The first start imports nothing
-        closed, so a policy answer waits for its end (`seen`, what it read of the router's rows, None while it lasts),
-        and one that it read closed is never imported (§12.11). Nor is a row that the policy claimed and that then
-        `expired`, its dialog's timer having ended it with no Enter sent (C8.1): nothing was approved. A row that the
-        policy has claimed and that is still `submitting` may yet end so, and is imported only once it has left
-        `submitting`."""
-        rows = snap.router_rows
-        open_rows = {row.id for row in rows if row.status in OPEN_ROWS}
-        for gone in self._cards.keys() - open_rows:
-            del self._cards[gone]
-        for key in [key for key in self._waiting_since if key[:5] in ("card:", "join:") and key[5:] not in open_rows]:
-            del self._waiting_since[key]  # a card that was never shown, its row open no more (J91)
-        for row in rows:
-            try:
-                if row.reply is not None and row.reply.startswith("policy:"):
-                    if (seen is not None and row.status not in _UNAPPROVED and not _read_closed(row, seen)
-                            and get_item(self.ctx.db, f"qna:{row.id}") is None):
-                        self._register_policy(row, snap)
-                elif row.status in OPEN_ROWS and not _awaits_policy(row, snap.state):
-                    await self._register_card(row, snap)
-            except Exception as error:  # a row in a form no shaper reads (RouterRow promises only JSON objects)
-                log_event("shape.failed", row=row.id, error=type(error).__name__.lower())
-
-    def _register_policy(self, row: RouterRow, snap: Snapshot) -> None:
-        """A card that the standing policy answered, straight into the history, never into the stream (§4.3 row 6)."""
-        item = shape_card(row, join=None, session=_session_of(row, snap), positron_hosts=self.ctx.cfg.positron_hosts,
-                          caps=copycaps.NONE, bound=self._bound(row.identity.get("session")))
-        self._store(close(item, "policy", "policy", snap.now, self.ctx.cfg.tz, reach=self._reach(item)), None,
-                    snap.now)
-
-    async def _register_card(self, row: RouterRow, snap: Snapshot) -> None:
-        """Shape `row` as its own item, as the current step of its form, or as a later tab of its form, which returns
-        the form to `open` at that step (§4.3 row 12). A Claude call's rows are one form when their joins name its
-        `tool_use_id`. A row with an item of its own keeps it, and an item that shows a row as its current step keeps
-        that row, whatever the row's join now says, and keeps its place in the form, its `form`, `question_index` and
-        `tool_use_id`, while a read of the row joins nothing: a form's later step, and its first tab, whose item is its
-        own (Task 25's re-review, N1; Task 25c's review, I3). A row older than its form's current step, whose join
-        names the form's call, is a step the form has passed, its first tab included, and shapes nothing while the
-        router holds it pending; a passed row whose read joins nothing cannot be placed, and is its own item. A newer
-        row is a later tab only when its question's index passes the form's step, the review's last; one at or before
-        that step asks a question again, as its own item, for withdrawal's rules 1 and 2 (§4.8; `_place`). A card
-        registered as an item of its own is noted for rule 2 (`_new_cards`). But a new prose yes/no card of a
-        session with a declared question standing, from a row created at or after that question's `since`
-        (`declared.asked_since`), is the router's sight of the declared question: it is stored closed,
-        `resolved_elsewhere`, `superseded`, straight into the history, and noted for nothing (C8.12, "One wait, one
-        row"). And so is a new card of a session whose own call's item stands and is the row of the box
-        (`NativeAsks._row_before`; C8.13, "One row, not two"): it never enters the stream. Nor does one whose row
-        the router made while such an item stood, though its call was answered before the card came to be judged
-        (`NativeAsks._copy_of_call`; C8.13, "An answered question does not come back")."""
-        card = self._card(row)
-        row = dataclasses.replace(row, snapshot=card.snapshot)
-        source, _ = classify(row.snapshot)
-        session = _session_of(row, snap)
-        join = pane = None
-        if source in _JOINED and row.snapshot.get("tool") not in _UNJOINED_TOOLS:
-            join = join_claude(row.snapshot, await self._transcript(row, card, session, snap.now),
-                               review=source == "review")
-            pane = await self._pane(card, session)
-        stored = get_item(self.ctx.db, f"qna:{row.id}")
-        first = None  # the form's item, for its current step or a later tab
-        if stored is not None:
-            if stored["native"]["router_id"] != row.id:
-                return
-        else:
-            place, form = self._place(row, join, snap.router_rows)
-            if place == "passed":
-                return
-            stored = first = form
-        own = stored is None  # the row is an item of its own, new in this tick
-        # Settled before it is shown (J91; `NativeAsks._awaits_reading`): a new card of a session whose own record
-        # the gateway reads is not stored until a reading newer than the row says whether the box is a call's, and a
-        # new card of a Claude menu not before its transcript's join was read, each within its host's bound.
-        if own:
-            unjoined = source in _JOINED and row.snapshot.get("tool") not in _UNJOINED_TOOLS \
-                and (join is None or not join.ok)
-            if self._awaits_reading("card:" + row.id, row.created, session, snap.now) or (
-                    unjoined and self._awaits_reading("join:" + row.id, snap.now + 1.0, session, snap.now)):
-                return
-            self._waiting_since.pop("join:" + row.id, None)
-        item = shape_card(row, join=join, session=session, positron_hosts=self.ctx.cfg.positron_hosts,
-                          first_id=None if first is None else first["id"].removeprefix("qna:"),
-                          first_created=None if first is None else parse_ts(first["since"]), capture=pane,
-                          caps=copycaps.NONE, bound=self._bound(row.identity.get("session")))
-        if (stored is not None and stored["form"] is not None and stored["native"]["router_id"] == row.id
-                and (join is None or not join.ok)):
-            # A form's current step re-read to no join, a later step's (`stored` is then `first`) or the first tab's,
-            # whose item is its own: nothing says it has left its place (N1; Task 25c's review, I3).
-            item["form"] = copy.deepcopy(stored["form"])
-            item["native"].update(question_index=stored["native"]["question_index"],
-                                  tool_use_id=stored["native"]["tool_use_id"])
-        if own and ((source == "prose-yesno" and _asked_before(self.ctx.db, row)) or self._row_before(item)
-                    or self._call_claims(item, session, row.created, snap)
-                    or self._copy_of_call(item, row.created)):
-            self._store(close(item, "resolved_elsewhere", "superseded", snap.now, self.ctx.cfg.tz,
-                              reach=self._reach(item)), None, snap.now)
-            return
-        if own:
-            # A card that comes into the stream says in the log why no call's own item claims its box
-            log_event("card.unclaimed", item=item["id"], why=self._unclaimed(session, row.created, snap))
-            # A card asked again at its location keeps the place of the one before it (rule 2, UX-15): known here
-            # already where that card has closed, so that this card's first version is the one it keeps (J91).
-            item = self._continued(row, item, snap) or item
-        merged = merge(stored, item)
-        later = first is not None and first["native"]["router_id"] != row.id
-        if later:  # back in its run at a new step, with that step's escapes
-            merged = {**reopen(merged), "escapes": copy.deepcopy(item["escapes"])}
-        written = self._store(merged, stored, snap.now)
-        if later and first["state"] in _LEAVING:
-            self._tell(written["id"], None)
-        if own:
-            self._new_cards.append((row, written["id"]))
-
-    def _card(self, row: RouterRow) -> _Card:
-        """What is kept of `row`, begun again whenever its fingerprint moves."""
-        card = self._cards.get(row.id)
-        if card is None or card.fingerprint != row.fingerprint:
-            card = self._cards[row.id] = _Card(row.fingerprint, row.snapshot)
-        return card
-
-    async def _transcript(self, row: RouterRow, card: _Card, session: Session | None, now: float) -> dict:
-        """The `question` read of the card's session, made once for each fingerprint of its row (§4.9). A read that did
-        not read the transcript, held by the reader or failed by the launcher, is made again a minute on."""
-        if card.transcript is None or (card.transcript.get("outcome") not in _READS
-                                       and now - card.read_at >= HELD_READ_RETRY_S):
-            card.transcript = await self.sources.question(row.identity, None if session is None else session.tool)
-            card.read_at = now
-        return card.transcript
-
-    async def _pane(self, card: _Card, session: Session | None) -> str | None:
-        """The pane of a Claude card's session, captured once for each fingerprint of its row, as its transcript is
-        read, so that the context cut from it and the item's rev stay as they are from tick to tick (the whole-branch
-        review's F9); None while the catalog lacks the session, which is captured once the catalog lists it, and for a
-        capture that failed, after which the card keeps the router's body."""
-        if not card.pane_read and session is not None:
-            card.pane = await self.sources.pane(session)
-            card.pane_read = True
-        return card.pane
-
-    def _place(self, row: RouterRow, join: JoinResult | None, rows: list[RouterRow]) -> tuple[str, dict | None]:
-        """Where `row`, which has no item of its own, stands among the items of the rows before it at its location, in
-        the read's order: `("step", item)` when an item shows `row` as its current step, whatever `row`'s join now
-        says, since a read held after its fingerprint moved joins nothing; else, for a row whose join names a Claude
-        form's call, by the form that call began, the newest form item that names the call's `tool_use_id` and `row`'s
-        session: `("passed", form)` when `row` is older than the form's current step, a step the form has passed while
-        the router holds its row pending; `("later", form)` when `row`'s question passes the form's step; and
-        `("own", None)` for a row with an item of its own to come: a newer question at the location, and a row whose
-        join names no call, which cannot be placed."""
-        earlier = [f"qna:{other.id}" for other in rows
-                   if other.location == row.location and (other.created, other.id) < (row.created, row.id)]
-        items = items_by_ids(self.ctx.db, earlier)
-        shown = next((item for item in items if item["native"]["router_id"] == row.id), None)
-        if shown is not None:
-            return "step", shown
-        if join is None or join.tool_use_id is None or join.steps is None:
-            return "own", None
-        forms = [item for item in items
-                 if item["form"] is not None and item["native"]["tool_use_id"] == join.tool_use_id
-                 and item["asker"]["session_id"] == row.identity.get("session")]
-        if not forms:
-            return "own", None
-        form = forms[-1]
-        step = next((other for other in rows if other.id == form["native"]["router_id"]), None)
-        if step is not None and (row.created, row.id) < (step.created, step.id):
-            return "passed", form
-        return ("later", form) if join.question_index > form["native"]["question_index"] else ("own", None)
 
     # Steward questions (§4.3 row 11, §12.4 B).
 
@@ -1034,7 +756,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
 
     def _register_pages(self, snap: Snapshot) -> None:
         """Each page of the pass just read that is no one else's: a steward's Q line is that steward's question, and a
-        page that names a router card or a discussion is that row's while this tick's snapshot holds it, and a page
+        page that names a discussion is its session's chat's while this tick's snapshot holds that open, and a page
         like any other where it does not (CC-276). A page is
         shaped with the catalog's row of its owner, the session whose location its `where` is or lies under
         (`Page.owner`), so that an error at a session's `/restart`, `/attach` or `direct-` step, which the scanner keys
@@ -1075,8 +797,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         key and no word of the session's. A chat that an earlier gateway left standing on such a page leaves by
         rule 11, as asking nothing (`currency.asks`)."""
         p = snap.state.pass_result
-        held_rows = {row.id for row in snap.router_rows or ()} | {
-            discussion.id for discussion in (snap.discussions or ((), ()))[0] if discussion.state in ACTIVE}
+        opened = {discussion.id for discussion in (snap.discussions or ((), ()))[0] if discussion.state in ACTIVE}
         clean = _clean_passes(self.ctx.db)
         self._pages_wait = False
         listed: set[tuple[str, str]] = set()  # the pass's pages of a named session, as session and key
@@ -1090,7 +811,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
                     if page.key not in self._local_only:
                         log_event("page.local_only", item=page.item_id)
                     continue
-                if _steward_question_page(page) is not None or {page.question_id, page.discussion_id} & held_rows:
+                if _steward_question_page(page) is not None or page.discussion_id in opened:
                     continue
                 stored = get_item(self.ctx.db, page.item_id)
                 steward = steward_of(page)
@@ -1113,7 +834,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
                         continue
                     if self._pending(session.id) is not None:
                         self._boxes_paged.setdefault(session.id, set()).add(page.key)
-                        continue  # the call's box as the scanner read it: the call's item, or its card, is the row
+                        continue  # the call's box as the scanner read it: the call's item is the row
                 if held or (named is not None and form_of(page, session, kept) == "prose"):
                     if self._takes_page(page, named, snap) or self._calls_page(named, page.key):
                         if stored is not None and (stored["reason"] or {}).get("code") != "superseded":
@@ -1742,54 +1463,6 @@ def _menu_due(stored: dict | None) -> bool:
     """Whether a missed menu's item is to be written: there is none yet, or the one there closed and is detected
     again."""
     return stored is None or stored["state"] == _REDETECTED
-
-
-def _awaits_policy(row: RouterRow, state: StateView | None) -> bool:
-    """Whether `row` is a permission dialog that no pass has completed since it registered: the scanner's standing
-    policy answers the dialogs it may in the pass that finds them, so John is asked only once a later pass has
-    completed with the row still open (§4.3 rows 6 to 8)."""
-    if not row.snapshot.get("command_permission"):
-        return False
-    result = None if state is None else state.pass_result
-    return result is None or result.completed_at <= row.created
-
-
-def _first_start_read(db: sqlite3.Connection) -> dict | None:
-    """What the first start read of the router's rows (`_rows_read`), with its `cutoff` when it read none of them
-    (`Engine._first_start`), or None while the first start lasts: until meta holds both `first_start_done` and that
-    record, which the tick that ends the first start writes together. A store that holds the one without the other
-    makes its first start again: one tick more takes no policy answer, and then records what it read."""
-    if meta_get(db, FIRST_START) is None or (value := meta_get(db, FIRST_START_ROWS)) is None:
-        return None
-    return json.loads(value)
-
-
-def _rows_read(rows: list[RouterRow]) -> dict:
-    """The record of a read of the router's rows: the newest, in the read's own order of `created` and then id, or
-    None when it read none; and the ids of the rows it read open (§12.11)."""
-    return {"newest": max(((row.created, row.id) for row in rows), default=None),
-            "open": [row.id for row in rows if row.status in OPEN_ROWS]}
-
-
-def _read_closed(row: RouterRow, seen: dict) -> bool:
-    """Whether the first start read `row` closed: a row no newer than the newest it read, in the read's order, was in
-    its read, and closed there unless the record lists it open. A permission dialog that it read open, waiting for its
-    pass, was answered after it, and a row newer than any it read is one it never read: the history takes both
-    (§12.11). A first start that read none of the router's rows counts every row created by its end, its `cutoff`,
-    as read closed; one that read the rows and found none counts none."""
-    newest = seen["newest"]
-    if newest is None:
-        return seen.get("cutoff") is not None and row.created <= seen["cutoff"]
-    return (row.created, row.id) <= tuple(newest) and row.id not in seen["open"]
-
-
-def _asked_before(db: sqlite3.Connection, row: RouterRow) -> bool:
-    """Whether a declared question stands for the session that `row` is bound to (C8.1's identity), asked at or
-    before the row was created (`declared.asked_since`): a prose yes/no card from such a row is the router's own
-    sight of that question (C8.12, "One wait, one row"). A row from before the question is another question's."""
-    session_id = row.identity.get("session")
-    since = asked_since(db, session_id) if isinstance(session_id, str) else None
-    return since is not None and row.created >= since
 
 
 def _steward_files(session: Session | None, stewards: dict[str, StewardFiles]) -> StewardFiles | None:

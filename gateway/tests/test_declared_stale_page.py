@@ -20,7 +20,7 @@ from tests.helpers import CTX_NOW, open_ids
 from tests.test_declared_accept import (ARES, ARGV, ASK, BODY, SESSIONS, TRON, accepted_ask, declare, message_count,
                                         page_pass, said, scene, tick_at, verdict_of)
 from tests.test_declared_accept import no_judging_failed  # noqa: F401  (autouse here too: no judging of this file fails)
-from tests.test_declared_cards import at_its_prompt
+from tests.test_declared_pages import at_its_prompt
 from tests.test_declared_chat import CANARY, CHAT, SAID, accepted_chat
 
 WHERE = "local/ares-pipeline"                                    # ARES's location, as the scanner names it

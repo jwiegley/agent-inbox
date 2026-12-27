@@ -27,7 +27,7 @@ from agent_inbox.readers import claudenative
 from agent_inbox.readers.pinative import Reading
 from agent_inbox.store import get_item
 from agent_inbox.vocab import REVIEW_ASK
-from tests import (claudechecks, test_choice_answer, test_claude_answer, test_claude_menu_screen, test_claudebox_346,
+from tests import (claudechecks, test_choice_answer, test_claude_answer, test_claudebox_346,
                    test_code_mode, test_form_typed, test_typed_answer)
 from tests.claudeboxes import dialog_346, review_346, screen, tabbed_346
 from tests.claudechecks import MANY, ONE
@@ -85,10 +85,6 @@ class Drawn:
 
 class Plain(Drawn, test_claude_answer.Dialog):
     """The pane of one question that takes one choice, drawn as 2.1.346 draws it."""
-
-
-class Late(Drawn, test_claude_menu_screen.Late):
-    """The same for a session whose transcript gains the line of its call late (CC-178)."""
 
 
 class Scripted(Drawn, test_code_mode.Scripted):
@@ -616,41 +612,12 @@ def test_a_last_step_whose_row_is_the_earlier_dialogs_submit_gets_no_key(tmp_pat
 
 # A question read from the screen, where the transcript has no line of the call to read it from (C8.20).
 
-def test_a_later_dialog_whose_transcript_line_is_late_is_read_from_the_screen_and_answered_there(tmp_path):
-    ctx, pane = test_claude_menu_screen.made(tmp_path, kind=Late)
-    assert pane.shown()[4] == "  Ask \u00b7 Store"
-    item = get_item(ctx.db, test_claude_menu_screen.ID)             # the dialog seen twice, under the menu's card
-    assert (item["state"], item["stream"], item["ask"]) == ("open", "blocking", QUESTION["question"])
-    assert [(one["label"], one["description"]) for one in item["options"]] == [
-        ("SQLite", "One file."), ("Postgres", None), ("Neither", "Keep the flat files.")]
-    assert pane.keys == []
-    assert answer(ctx, item, "2")[0] == 202
-    assert pane.keys == ["Down", "Enter"] and not pane.open and receipt(ctx)["state"] == "recorded"
-    assert pane.entries[-1]["toolUseResult"]["answers"] == {QUESTION["question"]: "Postgres"}
-    assert get_item(ctx.db, test_claude_menu_screen.ID)["state"] == "answered"
-
-
-def test_a_later_dialog_of_boxes_or_of_several_under_a_menus_card_stays_the_terminals(tmp_path):
-    for name, drawn in (("boxes", choicepanes.Dialog([MANY], 200, panes.LAYOUT_346).lines()),
-                        ("tabs", tabbed_346([(COLOUR["question"], "Colour", [("Red", None), ("Green", None)]),
-                                             (PLAIN_SIZE["question"], "Size", [("Small", None), ("Large", None)])],
-                                            [False, False], 0))):
-        ctx, pane = test_claude_menu_screen.made(tmp_path / name, kind=Late, looks=0)
-        pane.drawn = drawn
-        assert test_claude_menu_screen.read(ctx) == Reading("unknown", None, "screen-unfit"), name
-        assert test_claude_menu_screen.read(ctx) == Reading("unknown", None, "screen-unfit") and pane.keys == []
-
-
 def test_a_label_that_may_go_on_under_its_row_is_no_question_read_from_the_screen_alone(tmp_path, monkeypatch):
     # With no call to say where the label ends, a row whose line is full to the wrap's edge is not known: the
-    # dialog stays the terminal's, under the scanner's card, and no item shows half a label as the whole.
+    # dialog stays the terminal's, and no item shows half a label as the whole.
     long = test_claudebox_346.PARAGRAPHS
     drawn = dialog_346(long.question, long.header, list(long.options), width=NARROW)
-    ctx, pane = test_claude_menu_screen.made(tmp_path / "card", kind=Late, looks=0)
-    pane.drawn = drawn
-    for _ in range(3):
-        assert test_claude_menu_screen.read(ctx) == Reading("unknown", None, "screen-unfit")
-    assert pane.keys == [] and claudebox.fits(claudebox.read_box(drawn), long) is None   # the call's own, all the same
+    assert claudebox.fits(claudebox.read_box(drawn), long) is None   # the call's own, all the same
     # a Code Mode session's, whose script asks it: no item is made of it, at any look
     question = {**LONG, "question": long.question.replace("\n\n", " ")}
     code = ("const r = await tools.AskUserQuestion({questions: [{question: '" + question["question"] + "', "

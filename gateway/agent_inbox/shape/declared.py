@@ -1,9 +1,8 @@
 """Declared questions as the gateway shapes them (design §4.4, §12.4 E; contracts C8.12): what an acceptance is judged
-by, C8.12's word for word and how a declared option answers to a card's (`answers_to`); the `ask:` item that a
-declaration with options makes of the response that asked it (`shape_ask`); what a declaration that a native menu
-answers adds to that menu's card (`decorate_card`); and what a declaration with no options adds to its session's
-chat (`decorate_chat`), each put on again at every write of the engine's (`overlay`), a chat's taken off when it
-ends (`undecorate`).
+by, C8.12's word for word (`holds_ask`); the `ask:` item that a
+declaration with options makes of the response that asked it (`shape_ask`); and what a declaration with no options
+adds to its session's chat (`decorate_chat`), put on again at every write of the engine's (`overlay`) and taken off
+when it ends (`undecorate`).
 
 **Word for word.** A declaration is held to its session by its ask, which must stand, character for character, in
 what the session then says. Both texts pass the sanitizer (C0.4), and each is then read as the director's own binding
@@ -15,16 +14,9 @@ space becomes one space. Nothing else is folded: not case, not punctuation, not 
 and the labels, which the record's validation held to the sanitizer already, and the consequences, sanitized here;
 its context is the response whole, sanitized here, as every text that a session wrote is (C0.4).
 
-**A decorated card** is the menu's own `qna:` item with C8.12's bullets over it ("Beside a native menu"): `shape`
-`declared`, the time-sensitivity, the deadline and the default that the declaration states, its recommendation where
-the menu marks none, and a risk raised to the declared floor. Its id, its source, its ask, its options' keys, labels
-and descriptions, its escapes, its blocking, its router row and so its display digest stay the card's own. It lasts
-while the item's current router row is the one that the declaration matched, and nothing of it is kept from before:
-each shaping of the card gives the card's own again, and `overlay` puts the decoration over that.
-
 **A declared chat** is its `chat:` item with C8.12's bullets over it: `shape` `declared`, the blocking, the
 time-sensitivity and the deadline that the declaration states, and never the chat's own, and a risk raised to the
-declared floor. No shaper learns of declarations: the engine passes each card and each chat it stores through
+declared floor. No shaper learns of declarations: the engine passes each chat it stores through
 `overlay` with the declaration that stands on it, so that every later shaping of it carries the decoration. What a
 chat's decoration sets whatever the chat's own was (`PRIOR`) is kept from before it, in the declaration's row, and
 `undecorate` puts it back. The risk is none of those, and no row keeps one (the coordinator's ruling on Task 7b): a
@@ -44,7 +36,7 @@ from agent_inbox.readers.declarations import Declaration, from_json
 from agent_inbox.sanitize import sanitize
 from agent_inbox.shape.common import asker_block, names_terminal
 from agent_inbox.shape.escapes import session_chat_escape
-from agent_inbox.shape.risk import LEVELS, assess, norm_label
+from agent_inbox.shape.risk import LEVELS, assess
 
 _LINK = re.compile(r"\[([^\]\n]+)\]\([^\s)]+\)")  # an inline link: its text holds no `]` and no line break
 _MARKS = re.compile(r"\*\*|__|`")
@@ -70,38 +62,6 @@ def holds_ask(ask: str, other: str) -> bool:
     An ask that leaves nothing appears nowhere."""
     found = prose_text(sanitize(ask))
     return bool(found) and found in prose_text(sanitize(other))
-
-
-def norm_declared(label: str) -> str:
-    """A declared option's label, or a card's, as the two are compared (C8.12, "How an option answers to the
-    card's"): C8.2's normalization, `shape.risk.norm_label`, each run of white space one space, the ends trimmed, one
-    trailing `(Recommended)` removed and the ends trimmed again; without C8.2's prefix clause, which is for a label that
-    the pane wrapped."""
-    return norm_label(label)
-
-
-def _answer(label: str, options: list[dict]) -> dict | None:
-    """The one of `options`, a card's, that a declared option labelled `label` answers to (C8.12): the one whose
-    label is equal to it by `norm_declared`; None when none is, and when more than one is, which names no one."""
-    wanted = norm_declared(label)
-    found = [option for option in options if norm_declared(option["label"]) == wanted]
-    return found[0] if len(found) == 1 else None
-
-
-def answers_to(d: Declaration, options: list[dict]) -> dict[str, dict] | None:
-    """For each declared option of `d`, by its letter, the one of `options`, a card's, that it answers to (`_answer`;
-    C8.12, "How an option answers to the card's"); None unless every declared option answers to exactly one and no
-    two to the same. A declaration with no options is answered by any card, with nothing: `{}`."""
-    found = {letter: _answer(label, options) for letter, label, _ in d.options}
-    keys = [None if option is None else option["key"] for option in found.values()]
-    return None if None in keys or len(set(keys)) != len(keys) else found
-
-
-def _marks_one(options: list[dict]) -> bool:
-    """Whether a card marks an option of its own as recommended: one is `recommended`, or one's label still ends
-    with `(Recommended)`, as a menu's does whose join failed and whose labels are the pane's (`shape.cards`)."""
-    return any(option["recommended"] or norm_declared(option["label"]) != " ".join(option["label"].split())
-               for option in options)
 
 
 def _floor(d: Declaration) -> tuple[str, str | None]:
@@ -155,34 +115,6 @@ def _raise_risk(risk: dict, d: Declaration) -> None:
     floor, floor_rule = _floor(d)
     if floor != "routine" and LEVELS.index(floor) >= LEVELS.index(risk["level"]):
         risk.update(level=floor, rule=floor_rule)
-
-
-def decorate_card(item: dict, d: Declaration, *, capped: bool) -> dict:
-    """`item`, a menu's `qna:` card, as the declaration `d` that it answers decorates it (C8.12, "Beside a native
-    menu"), as a copy: `shape` `declared`; time-sensitive by declaration when `d` states it and `capped`, C8.12's
-    cap, does not take it, else as the card is; its deadline the record's; its default the label of the card's
-    option that the declared default answers to (`_answer`), or the card's own where none is declared; the card's
-    option that the declared recommendation answers to marked, only when the card marks none of its own
-    (`_marks_one`), so that a menu's own `(Recommended)` stands; and its risk raised to the declared floor
-    (`_raise_risk`). Its blocking is the card's own, a menu blocking by itself, and so is everything else of it.
-
-    The declared letters are read against the card as it now reads: one that answers to no option of it, as after
-    the menu's labels moved under the same row, adds nothing. Applied to a card that it decorated already, it
-    changes nothing."""
-    out = copy.deepcopy(item)
-    labels = {letter: label for letter, label, _ in d.options}
-    out["shape"] = "declared"
-    if d.time_sensitive and not capped:
-        out["time_sensitive"] = {"value": True, "how": "declared"}
-    out["deadline"] = None if d.deadline is None else ts(d.deadline)
-    default = None if d.default is None else _answer(labels[d.default], out["options"])
-    if default is not None:
-        out["default"] = {"text": default["label"], "by_text": None}
-    recommended = None if d.recommended is None else _answer(labels[d.recommended], out["options"])
-    if recommended is not None and not _marks_one(out["options"]):
-        recommended["recommended"] = True
-    _raise_risk(out["risk"], d)
-    return out
 
 
 def decorate_chat(chat: dict, d: Declaration, *, capped: bool) -> dict:
@@ -243,13 +175,7 @@ def _in_its_run(item: dict) -> dict:
 def overlay(item: dict, row: sqlite3.Row | None) -> dict:
     """`item` as the declaration that stands on it decorates it, `row` being that declaration's row of the store
     (`agent_inbox.declared.standing`), by the record and the cap that the row keeps: a `chat:` item as a declared
-    chat (`decorate_chat`), and a `qna:` item as a decorated card (`decorate_card`), but only while the item's
-    current router row is the one that the declaration matched, the row's `router_id` (C8.12). `item` itself for no
-    row, for a card at another router row, and for an item that nothing here decorates."""
-    if row is None:
+    chat (`decorate_chat`). `item` itself for no row, and for an item that nothing here decorates."""
+    if row is None or not item["id"].startswith("chat:"):
         return item
-    if item["id"].startswith("chat:"):
-        return decorate_chat(item, from_json(json.loads(row["record"])), capped=bool(row["capped"]))
-    if item["id"].startswith("qna:") and item["native"]["router_id"] == row["router_id"]:
-        return decorate_card(item, from_json(json.loads(row["record"])), capped=bool(row["capped"]))
-    return item
+    return decorate_chat(item, from_json(json.loads(row["record"])), capped=bool(row["capped"]))

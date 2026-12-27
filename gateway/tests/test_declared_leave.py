@@ -33,7 +33,6 @@ from tests.test_declared_accept import (ARES, ARGV, BODY, SESSIONS, accepted_ask
                                         moved, page_pass, question_calls, said, scene, tick_at, verdict_of, waits)
 from tests.test_declared_accept import no_judging_failed  # noqa: F401  (autouse here too: no judging of this file fails)
 from tests.test_declared_chat import AT_PROMPT, CANARY, CHAT, PLAIN, SAID, accepted_chat
-from tests.test_transcript_watch import answer_call, answer_receipt
 
 GONE = dict(outcome="pending")                         # a `question` read that shows the session at work on something new
 IDENTITY = {"session": ARES, "tool": "claude"}         # the launcher's identity of ARES, as a send's baseline keeps it
@@ -52,6 +51,24 @@ def no_evidence_failed(request, caplog):
     caplog.set_level(logging.INFO, logger="agent_inbox")
     yield
     assert failures(caplog) == getattr(request.module, "FAILED", {}).get(request.node.name, [])
+
+def answer_call(ctx, item_id, choice, *, hold_ms=0, device=None, answer_id=None):
+    """C3.3's answer posted to the signed API, as tests/test_answer.py's `post_to` posts one, by `device` or a device
+    enrolled now: `(status, body)`. The context is one made with the fixture fleet."""
+    device = device or enrol(ctx)
+    body = {"answer_id": answer_id or str(uuid.uuid4()), "choice": choice, "condition": None,
+            "display_digest": get_item(ctx.db, item_id)["display_digest"], "given_at": ts(ctx.clock.now()),
+            "hold_ms": hold_ms, "outbox": False, "path": "screen"}
+
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await signed(c, "POST", f"/v1/items/{item_id}/answer", body=json.dumps(body).encode(),
+                             keyid=device + ".sig", scalar=1, created=int(ctx.clock.now()))
+            return r.status, await r.json()
+    return run(go())
+
+def answer_receipt(ctx, answer_id):
+    return json.loads(ctx.db.execute("SELECT receipt FROM answers WHERE answer_id = ?", (answer_id,)).fetchone()["receipt"])
 
 def ask_item(ctx, made):
     return get_item(ctx.db, "ask:" + made["id"])

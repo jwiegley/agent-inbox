@@ -1,10 +1,10 @@
-"""What the engine reads (design §12.2 item 1, §4.8; contracts C8.1, C8.3, C8.12, C10.1): one snapshot of its sources a
+"""What the engine reads (design §12.2 item 1, §4.8; contracts C8.3, C8.12, C10.1): one snapshot of its sources a
 tick, and the reads it makes of one session when it needs them; the stewards' files, which the fleet (CC-22) reads
 through the engine's sources (`Context.sources`), so that the two share one reader and its last good reads (C8.5; the
 coordinator's ruling on Task 28); and the spool of declared questions that these sources read (C8.12), which the
 engine takes from them and never names itself.
 
-`LiveSources` reads the router's store, the discussion store and `state.json` from `launch.data_dir(cfg)`, and the
+`LiveSources` reads the discussion store and `state.json` from `launch.data_dir(cfg)`, and the
 stewards' files, each in a thread, off the event loop: a store's read waits out a writer's lock for up to 1.4 s
 (`routerstore.read_ro`), and a tick must not hold the loop meanwhile. A store that cannot be read is `None` in the
 snapshot, with its cause in C10.1's terms, never an empty store, so that nothing reads its rows as gone (§4.8). The
@@ -12,9 +12,8 @@ sessions and the hosts are the catalog's, which keeps itself fresh (Task 13). Ev
 wrote it; the shapers sanitize it (§12.2 item 2).
 """
 import asyncio
-import math
 import re
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -24,16 +23,14 @@ from agent_inbox.launch import data_dir, development_env
 from agent_inbox.readers.catalog import LIST_TIMEOUT_S, REMOTE_TIMEOUT_S, Catalog, HostState, Session, parse_time
 from agent_inbox.readers.declarations import Spool, spool_dir
 from agent_inbox.readers.discussions import Discussion, Turn, read_discussions
-from agent_inbox.readers.routerstore import RouterRow, RouterUnavailable, read_rows
+from agent_inbox.readers.routerstore import RouterUnavailable
 from agent_inbox.readers.run import RunResult, run_json
 from agent_inbox.readers.scanstate import StateReader, StateView
 from agent_inbox.readers.stewards import StewardFiles, StewardReader
 from agent_inbox.readers.transcripts import Transcripts
 
-ROUTER_STORE = "discord-qna.sqlite3"
 DISCUSSION_STORE = "direct-threads.sqlite3"
 STATE_FILE = "state.json"
-ROUTER_WINDOW_S = 7 * 86400  # the router rows read by age; an older row is read only when an open item names it
 # A `content_version` as agent-deck gives one (`v1-<path hash>-<size>-<mtime ns>`): one word of these characters,
 # which begins with none that a flag begins with. It goes back to agent-deck on a command line, so no other is kept.
 VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:+/=-]{0,127}")
@@ -42,8 +39,6 @@ VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:+/=-]{0,127}")
 @dataclass(frozen=True)
 class Snapshot:
     now: float
-    router_rows: list[RouterRow] | None  # None when the store could not be read
-    router_source: str  # C10.1's `sources.router_store`: ok, locked or unreadable
     discussions: tuple[list[Discussion], list[Turn]] | None  # None when the store could not be read
     state: StateView | None  # the latest good view of state.json; None before any read of it worked
     state_changed: bool  # this snapshot read a new state.json
@@ -55,8 +50,8 @@ class Snapshot:
 
 
 class Sources(Protocol):
-    async def snapshot(self, now: float, router_ids: Iterable[str] = ()) -> Snapshot:
-        """The sources as they stand at `now`; `router_ids` are the router rows that open items name (§4.8)."""
+    async def snapshot(self, now: float) -> Snapshot:
+        """The sources as they stand at `now`."""
 
     async def question(self, identity: dict, tool: str | None) -> dict:
         """`thread_transcript.py`'s `question` for the session that `identity` binds (Task 17)."""
@@ -73,10 +68,6 @@ class Sources(Protocol):
     async def discussions(self) -> tuple[list[Discussion], list[Turn]] | None:
         """The discussions and their turns as they stand, read together, as a snapshot reads them; None for a store
         that could not be read."""
-
-    async def rows_again(self, ids: list[str]) -> list[RouterRow] | None:
-        """The router rows that `ids` name, as they stand now, at any age, and no other row; None for a store that
-        could not be read."""
 
     async def output(self, session: Session, known: str | None) -> Output:
         """The session's last response as `session output --json` gives it now (`read_output`), asked after by
@@ -116,20 +107,13 @@ class LiveSources:
         # the home, unless one is given, as every test's is.
         self._spool = Spool(spool_dir(cfg) if spool is None else spool)
         director = data_dir(cfg)
-        self._router_path = director / ROUTER_STORE
         self._discussion_path = director / DISCUSSION_STORE
         self._state = StateReader(director / STATE_FILE, cfg.tz)
         self._stewards = StewardReader(stewards_dir(cfg))
         self._responses: dict[str, tuple[str, str]] = {}  # each session's last response, by its content_version
 
-    async def snapshot(self, now: float, router_ids: Iterable[str] = ()) -> Snapshot:
-        """Read every source once: the router rows created in the last 7 days and every row `router_ids` names, the
-        discussions and their turns, `state.json` when its stamp has moved, and the stewards' files."""
-        try:
-            rows = await asyncio.to_thread(read_rows, self._router_path, now - ROUTER_WINDOW_S, list(router_ids))
-            router_source = "ok"
-        except RouterUnavailable as error:
-            rows, router_source = None, _cause(error)
+    async def snapshot(self, now: float) -> Snapshot:
+        """Read every source once: the discussions and their turns, `state.json` when its stamp has moved, and the stewards' files."""
         try:
             discussions = await asyncio.to_thread(read_discussions, self._discussion_path)
             discussion_source = "ok"
@@ -137,7 +121,7 @@ class LiveSources:
             discussions, discussion_source = None, _cause(error)
         view = await asyncio.to_thread(self._state.read)
         stewards = await self.stewards()
-        return Snapshot(now, rows, router_source, discussions, self._state.last_good, view is not None, stewards,
+        return Snapshot(now, discussions, self._state.last_good, view is not None, stewards,
                         self._catalog.sessions(), self._catalog.hosts(), discussion_source, self._state.status)
 
     async def question(self, identity: dict, tool: str | None) -> dict:
@@ -172,15 +156,6 @@ class LiveSources:
         empty one (§4.8)."""
         try:
             return await asyncio.to_thread(read_discussions, self._discussion_path)
-        except RouterUnavailable:
-            return None
-
-    async def rows_again(self, ids: list[str]) -> list[RouterRow] | None:
-        """The router's rows that `ids` name, read now in a thread, off the event loop, for withdrawal's rule 7 to
-        read a card's row again once its `question` read is back (C1.8): `read_rows` with a cutoff past every row, so
-        that only the rows named are read. None for a store that could not be read, never an empty one (§4.8)."""
-        try:
-            return await asyncio.to_thread(read_rows, self._router_path, math.inf, list(ids))
         except RouterUnavailable:
             return None
 

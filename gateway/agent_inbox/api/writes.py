@@ -12,8 +12,8 @@ answer id, with its binding tuple's hash and its receipt, which a replay returns
 `held` with the answer; and the `answer` record. Every refusal of the call is recorded under the same op, with its
 code and, once the body is read in its form, the hash of the binding tuple it refused (`api.app._refusal_recorded`),
 and the first record that names an id binds it: under an id that `answers` holds no row for, a request goes on only
-as what that first record refused (`held_to_its_first_record`). What the checks read of the item's owner, a card's
-router row or a steward's files, is read off the event loop once the body is read, and nothing awaits from the first
+as what that first record refused (`held_to_its_first_record`). What the checks read of the item's owner, a
+steward's files, is read off the event loop once the body is read, and nothing awaits from the first
 check that reads the store to the write, so that those checks and the write see one state of the store.
 
 The answer's applier (`HOLD_APPLIERS["answer"]`) takes effect when the hold falls due: the item set `sending`, with
@@ -144,7 +144,6 @@ from agent_inbox.logrule import log_event
 from agent_inbox.formsteps import QUESTIONS_MOST
 from agent_inbox.model import SELECT_MANY, answer_key, broker_owned, form_digest
 from agent_inbox.readers.catalog import Session
-from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.stewards import StewardFiles, ready
 from agent_inbox.receipts import HA_DEVICE, holds_answer, line_receipt, new_receipt, record_receipt
 from agent_inbox.sanitize import outbound
@@ -153,9 +152,8 @@ from agent_inbox.shape.steward import GATE_LINE
 from agent_inbox.shape.suggestedask import is_suggested
 from agent_inbox.store import (accepted_under, first_record_naming, get_item, items_by_ids, put_item, return_at,
                                session_flags, set_return_at, txn)
-from agent_inbox.vocab import (ANSWER_IN_PANE, EDITOR_HOLDS, EDITOR_OPEN, FORM_LINES, HELD_UNTITLED, REASONS,
-                               RECEIPTS, GatewayError, line, not_answerable)
-from agent_inbox.withdrawal import OPEN_ROWS, read_router_row, row_winner, steward_outcome
+from agent_inbox.vocab import (ANSWER_IN_PANE, EDITOR_HOLDS, EDITOR_OPEN, FORM_LINES, HELD_UNTITLED, RECEIPTS, GatewayError, line, not_answerable)
+from agent_inbox.withdrawal import steward_outcome
 
 ANSWER_PATHS = ("screen", "swipe", "keyboard")  # C3.3: where on the device the answer was given
 FORM_PATHS = ("screen", "keyboard")  # C8.30: and the answer of a whole form, which no swipe gives
@@ -172,17 +170,13 @@ _IN_FLIGHT = ("held", "sending")  # an item, a chat too, whose hold or send is i
 _HOLDING_WRITES = ("read", "read-batch", "done")
 # C1.4's states in which an answer the item holds is under way, or has decided it: that answer is the winner.
 _OWN_ANSWER = ("held", "sending", "answered", "awaiting_confirmation", "uncertain", "delivering", "undelivered")
-# C1.4's states of an item that another than its own answer decided, whom its source names: a card's router row, or a
-# steward's DECISIONS.md.
+# C1.4's states of an item that another than its own answer decided.
 _DECIDED_ELSEWHERE = ("not_applied", "resolved_elsewhere", "answered_on_discord", "defaulted", "policy")
-# The line of a needs-pane mark, or an option's reason, where the labels differ (§4.9; C8.2's label_mismatch), and the
-# refusal of a choice of an option that its own reason disables (C11.1), whatever mark the item has: so that a Pi or
-# Codex option whose label the sanitizer changed, which marks no item, is refused as its labels differing. An option of
+# The refusal of a choice of an option that its own reason disables (C11.1), whatever mark the item has. An option of
 # a Pi question whose box stands at its editor of a typed answer is refused by that reason's own code and line, which
 # say what he can do (C8.15; CC-168): at the empty editor only an option whose label the gateway does not type carries
 # one, every other being enabled and typed as its label (CC-196). Any other reason refuses it as needing the pane.
-_LABELS_DIFFER = RECEIPTS[("refused", "label_mismatch")]
-_DISABLED = {_LABELS_DIFFER: "labels_differ", ANSWER_IN_PANE: "needs_pane", GATE_LINE: "steward_not_ready",
+_DISABLED = {ANSWER_IN_PANE: "needs_pane", GATE_LINE: "steward_not_ready",
              EDITOR_OPEN: "editor_open", EDITOR_HOLDS: "editor_holds"}
 _LEVELS = ("routine", "risky", "protected")  # C1.2's levels of a Risk, the least first
 
@@ -427,7 +421,7 @@ async def _answer(ctx: Context, request: web.Request, device_id: str, item_id: s
     binding = binding_sha256(item_id, whole if whole is not None else given["choice"] if given["choices"] is None
                              else given["choices"], given["condition"], given["display_digest"], given["path"])
     noted["binding_sha256"] = binding
-    row, files = await _evidence(ctx, item_id)
+    files = await _evidence(ctx, item_id)
     now = ctx.clock.now()
     item = get_item(ctx.db, item_id)
     _check_switches(ctx, item_id, item, now)
@@ -437,9 +431,9 @@ async def _answer(ctx: Context, request: web.Request, device_id: str, item_id: s
         return _replay(ctx, request, bound, binding, given, now)
     held_to_its_first_record(ctx.db, device_id, given["answer_id"], "answer", binding)
     if whole is not None:  # the answer of a whole form (C8.30): each answer as it will be entered, and its level
-        condition, (whole, level) = None, _check_form(ctx, item, given, row, files, now)
+        condition, (whole, level) = None, _check_form(ctx, item, given, files, now)
     else:
-        condition, level = _check_item(ctx, item, given, row, files, now), item["risk"]["level"]
+        condition, level = _check_item(ctx, item, given, files, now), item["risk"]["level"]
     ctx.switches.take_typed(device_id, level == "risky", now)  # a protected answer counts only once
     return _accept(ctx, request, device_id, item, {**given, "condition": condition, "form": whole}, binding, now)
 
@@ -511,21 +505,14 @@ def _form_given(form: object) -> dict:
                         for one in answers]}
 
 
-async def _evidence(ctx: Context, item_id: str) -> tuple[RouterRow | None, StewardFiles | None]:
+async def _evidence(ctx: Context, item_id: str) -> StewardFiles | None:
     """What the item checks read of the item's owner, off the event loop: a steward question's steward's files, by the
     engine's reader (`Context.sources`), whose state says whether the steward takes the app's answers (C8.5) and whose
-    DECISIONS.md names who decided a question; and the router row of a card that is marked read or that another answer
-    decided, which says whether a card marked read is still open and who decided one. Each is None where it is not
-    read, and where it cannot be: a store that cannot be read, a context with no sources."""
+    DECISIONS.md names who decided a question. None for any other item, and in a context with no sources."""
     item = get_item(ctx.db, item_id)
-    if item is None:
-        return None, None
-    if item_id.startswith("stq:"):
-        stewards = {} if ctx.sources is None else await ctx.sources.stewards()
-        return None, stewards.get(item["native"]["steward"])
-    if item_id.startswith("qna:") and (item["state"] == "marked_read" or item["state"] in _DECIDED_ELSEWHERE):
-        return await read_router_row(ctx, item["native"]["router_id"]), None
-    return None, None
+    if item is None or not item_id.startswith("stq:") or ctx.sources is None:
+        return None
+    return (await ctx.sources.stewards()).get(item["native"]["steward"])
 
 
 def _check_switches(ctx: Context, item_id: str, item: dict | None, now: float) -> None:
@@ -623,17 +610,16 @@ def held_to_its_first_record(db: sqlite3.Connection, device_id: str, write_id: s
         raise GatewayError("idempotency_mismatch")
 
 
-def _check_item(ctx: Context, item: dict | None, given: dict, row: RouterRow | None, files: StewardFiles | None,
+def _check_item(ctx: Context, item: dict | None, given: dict, files: StewardFiles | None,
                 now: float) -> str | None:
     """§12.7 checks 5 to 8 of `given` on `item`, and the condition as it will be typed, sanitized (§7.4), or None.
 
-    The item (5): `not_found`; held, being sent or decided, a card marked read whose router row has left `pending`, a
+    The item (5): `not_found`; held, being sent or decided, a
     steward question marked read whose steward's files close it and a declared question's `ask:` item marked read,
     or refused with its question gone, whose declaration has ended included (`_taken`), `already_answered` with the
     winner (`_already_answered`); a kind
-    but poll and yes/no, `not_answerable`; a needs-pane mark, `labels_differ`
-    when it is the labels' line, else `needs_pane`, but `invalid_choice` for a choice that is none of the item's
-    options, so that a permission dialog's always-allow key, which the card never serves, is refused as no option
+    but poll and yes/no, `not_answerable`; a needs-pane mark, `needs_pane`, but `invalid_choice` for a choice that is none of the item's
+    options, so that a key that the item never serves is refused as no option
     (C1.2); a steward question whose steward has not read S2 and S3, or whose files were not read,
     `steward_not_ready`. The binding (6): a display digest other than the item's, `item_changed`,
     which counts toward the breaker (§13.9). The choice (7): one of the item's options, else `invalid_choice`, and an
@@ -652,7 +638,7 @@ def _check_item(ctx: Context, item: dict | None, given: dict, row: RouterRow | N
     A question of Pi's question bridge (`direct`) is answered here where one tap answers it, by one of its options
     (CC-222; John's J245), after the bridge's own checks (`_check_bridge`) and then every check above; any other is a
     form that is answered whole (`_check_form`; CC-245), and an option for it is `page_outdated`."""
-    _check_open(ctx, item, row, files, now)
+    _check_open(ctx, item, files, now)
     if item.get("direct"):
         from agent_inbox import questionbridge
         if not questionbridge.one_tap(item["direct"]["spec"]):
@@ -663,9 +649,9 @@ def _check_item(ctx: Context, item: dict | None, given: dict, row: RouterRow | N
     served = {option["key"]: option for option in item["options"] or ()}
     picked = [served.get(key) for key in ([given["choice"]] if choices is None else choices)]
     if mark is not None:
-        if None in picked:  # a key the item never served, a permission dialog's always-allow row's among them (C1.2)
+        if None in picked:  # a key the item never served (C1.2)
             raise GatewayError("invalid_choice")
-        raise GatewayError("labels_differ" if mark == _LABELS_DIFFER else "needs_pane")
+        raise GatewayError("needs_pane")
     if choices is not None and item.get("select") != SELECT_MANY:
         raise GatewayError("malformed")  # several options named for a question that takes one
     if choices is None and item.get("select") == SELECT_MANY:
@@ -699,16 +685,15 @@ def _check_item(ctx: Context, item: dict | None, given: dict, row: RouterRow | N
     return condition
 
 
-def _check_open(ctx: Context, item: dict | None, row: RouterRow | None, files: StewardFiles | None,
+def _check_open(ctx: Context, item: dict | None, files: StewardFiles | None,
                 now: float) -> None:
     """Check 5's first part, which every answer to an item meets alike (`_check_item`, `_check_form`):
     `not_found`; `already_answered` with the winner, for an item that is held, being sent or decided (`_taken`);
     `not_answerable` for a kind but poll and yes/no."""
     if item is None:
         raise GatewayError("not_found")
-    row = _row_of(item, row)
-    if _taken(item, row, files, now, db=ctx.db):
-        raise _already_answered(ctx.db, item, row, files, now)
+    if _taken(item, files, now, db=ctx.db):
+        raise _already_answered(ctx.db, item, files, now)
     if item["kind"] not in _ANSWERABLE:
         raise not_answerable(item)
 
@@ -735,13 +720,13 @@ def _check_bridge(ctx: Context, item: dict, given: dict) -> None:
         raise GatewayError("needs_pane")
 
 
-def _check_form(ctx: Context, item: dict | None, given: dict, row: RouterRow | None, files: StewardFiles | None,
+def _check_form(ctx: Context, item: dict | None, given: dict, files: StewardFiles | None,
                 now: float) -> tuple[dict, str]:
     """The checks of `given`, the answer of a whole form (C8.30), on `item`, in the place of `_check_item`'s and in
     its order where the two share a check; and what they make: the `form` as it will be entered, each typed answer
     the one line that will be typed, and the answer's level of risk.
 
-    The item (5), as for any answer (`_check_open`); then a mark of its shaper's, `labels_differ` or `needs_pane`;
+    The item (5), as for any answer (`_check_open`); then a mark of its shaper's, `needs_pane`;
     then `malformed` for an item that is no form, a form that says no questions and one at its review, since such
     an item takes one answer a step. The binding (6): a display digest other than the item's, `item_changed`, which
     counts toward the breaker as for any answer; then `from` other than the form's step, and a `digest` other than
@@ -751,10 +736,10 @@ def _check_form(ctx: Context, item: dict | None, given: dict, row: RouterRow | N
     has, with `question`, the question's number from 1. The path (8) refuses nothing here: by a swipe and from
     the outbox such an answer is `malformed` already (`_given`), whatever its questions' risk. Its level, which
     its rate is counted by, is the highest of the questions that it answers."""
-    _check_open(ctx, item, row, files, now)
+    _check_open(ctx, item, files, now)
     mark = item["marks"]["needs_pane"]
     if mark is not None:
-        raise GatewayError("labels_differ" if mark == _LABELS_DIFFER else "needs_pane")
+        raise GatewayError("needs_pane")
     whole, form = given["form"], item["form"] or {}
     if "opening" in whole or item.get("direct"):
         from agent_inbox import questionbridge
@@ -830,18 +815,11 @@ def _fitting(ctx: Context, item: dict, question: dict, answer: dict, number: int
         raise
 
 
-def _row_of(item: dict, row: RouterRow | None) -> RouterRow | None:
-    """`row`, the router row `_evidence` read, while it is still the item's current row; None for one read for
-    another step, of a form that has moved on since."""
-    return row if row is None or row.id == item["native"]["router_id"] else None
-
-
-def _taken(item: dict, row: RouterRow | None, files: StewardFiles | None, now: float, *,
+def _taken(item: dict, files: StewardFiles | None, now: float, *,
            db: sqlite3.Connection | None = None) -> bool:
     """Whether an answer other than this one has the item (§4.9: one answer wins): one that the item holds under way or
     that decided it, another that decided it, or, for an item marked read, which stays answerable from the history
-    while its question is open (§4.7), one that its source says closed it: a card's router row no longer `pending` or
-    `publishing`, a steward's files that close the question (`steward_outcome`), or,
+    while its question is open (§4.7), one that its source says closed it: a steward's files that close the question (`steward_outcome`), or,
     for a declared question's `ask:` item, read in the store `db`, a declaration that stands on it no longer
     (`declared.standing`), its session having moved on, ended or asked again (C8.12). A source that was not read, the
     store not given among them, says nothing, and the owner's own check decides after the hold (§12.7 check 9).
@@ -858,36 +836,29 @@ def _taken(item: dict, row: RouterRow | None, files: StewardFiles | None, now: f
         return True
     if state != "marked_read":
         return False
-    if row is not None:
-        return row.status not in OPEN_ROWS
     if db is not None and item["id"].startswith("ask:"):
         return standing(db, item["id"]) is None
     return files is not None and steward_outcome(item, files, now) is not None
 
 
-def _already_answered(db: sqlite3.Connection, item: dict, row: RouterRow | None, files: StewardFiles | None,
-                      now: float) -> GatewayError:
+def _already_answered(db: sqlite3.Connection, item: dict, files: StewardFiles | None, now: float) -> GatewayError:
     """C3.1's 409: `already_answered` with the winner beside it (`_winner`), and as args its choice, the item's default
     and its Positron flag, from which C11.1's line is composed (`vocab.already_answered_line`; C11.0). The one 409 of
     every write that another holds or that is decided, the chats' (`api.chats._chat_taken`) among them."""
-    winner = _winner(db, item, row, files, now)
+    winner = _winner(db, item, files, now)
     default = None if item["default"] is None else item["default"]["text"]
     return GatewayError("already_answered", {"winner": winner}, key=winner["choice"], default=default,
                         positron=item["positron"])
 
 
-def _winner(db: sqlite3.Connection, item: dict, row: RouterRow | None, files: StewardFiles | None, now: float) -> dict:
+def _winner(db: sqlite3.Connection, item: dict, files: StewardFiles | None, now: float) -> dict:
     """C3.1's winner of a taken item, its five keys present and `at` never null (the ruling F3): a write of John's that
     is no answer and holds the item, a Mark read, a batch read or a Done for now, by its hold's device
     (`_write_holding`); the answer the item holds while it is held or being sent,
-    or once it has decided the item, at its tap; else whom the item's source names, its router row by its reply and the
-    option the router keyed, at the time of the item's reason, or the DECISIONS.md line that names its q-id, by its
+    or once it has decided the item, at its tap; else the DECISIONS.md line that names a steward's q-id, by its
     label and its letter, at its stamp, as the engine names it (F-7), so that a default's line prints the default's own
-    time; but for a card that left as answered in its pane with no option named, as withdrawal's rule 7 closes one
-    (`_closed_in_pane`), the pane, with no choice, at the time of that reason, judged before its row is read, so that
-    the item keeps its winner whatever its row has become since (C1.8, "The row after it"); a Reply and a Chat on a
-    menu winning with no choice, the row they chose being no option of the card (`_winning_choice`); and an unknown
-    winner, with no choice, where neither is read or names one, at the time of the item's reason. A declared
+    time; a typed answer winning with no choice, the row it chose being no option of the item; and an unknown
+    winner, with no choice, where none is named, at the time of the item's reason. A declared
     question's `ask:` item that a message of John's closed, in his own words, has the winner that its declaration
     kept (`declared.winner_of`; C8.12): his device, or a notification with its via, no choice, at the send, and never
     an answer that the item still holds, which that close dropped; one that left by its session's own evidence has
@@ -902,43 +873,12 @@ def _winner(db: sqlite3.Connection, item: dict, row: RouterRow | None, files: St
         named, at = answer, answer["given_at"]
     else:
         named, at = None, ts(now) if item["reason"] is None else item["reason"]["at"]
-        if _closed_in_pane(item):  # rule 7's close stands, whatever its row has become since (C1.8)
-            named = {"by": "pane"}
-        elif row is not None:
-            named = row_winner(row.reply, row.choice, now)
-        elif files is not None and (outcome := steward_outcome(item, files, now)) is not None and outcome[2]:
+        if files is not None and (outcome := steward_outcome(item, files, now)) is not None and outcome[2]:
             named = outcome[2]
             at = named["at"]
     named = named or {"by": "unknown"}
     return {"by": named["by"], "device_id": named.get("device_id"), "via": named.get("via"),
-            "choice": _winning_choice(named, row), "at": at}
-
-
-def _closed_in_pane(item: dict) -> bool:
-    """Whether a card left as answered in its pane with no option named: `resolved_elsewhere` under the reason
-    `answered_in_pane` in its first text (C1.5), as the transcript watch closes one (C1.8's rule 7)."""
-    reason = item["reason"] or {}
-    return (item["id"].startswith("qna:") and item["state"] == "resolved_elsewhere"
-            and (reason.get("code"), reason.get("text")) == ("answered_in_pane", REASONS["answered_in_pane"][0]))
-
-
-def _winning_choice(named: dict, row: RouterRow | None) -> str | None:
-    """The option that a winner's line names (C3.1, C11.0): the winner's `choice`, but none for a Reply, whose row is
-    the menu's "Type something.", nor for a Chat on a menu, whose row is its "Chat about this": neither is an option
-    that the card ever showed, as the history's reason names neither (C8.8). A No, then chat keeps its key, the
-    dialog's own No. A Reply is told by its path, `text`; a Chat on a menu by its path, `chat`, with no text where the
-    item's own answer is the winner, and, where only the router's `row` names the winner, by the row's snapshot
-    marking the keyed row as `escapes.chat` (C8.1)."""
-    choice, path = named.get("choice"), named.get("path")
-    if path == "text":
-        return None
-    if path == "chat":
-        if "text" in named:
-            return choice if named["text"] is not None else None
-        marks = None if row is None else row.snapshot.get("escapes")
-        if isinstance(marks, dict) and marks.get("chat") == choice:
-            return None
-    return choice
+            "choice": None if named.get("path") == "text" else named.get("choice"), "at": at}
 
 
 def _write_holding(db: sqlite3.Connection, item: dict) -> dict | None:
@@ -1245,14 +1185,14 @@ def _markable(db: sqlite3.Connection, item: dict | None, read: bool, now: float)
     if item["id"].startswith("chat:"):
         raise GatewayError("use_done")
     if item["state"] in _IN_FLIGHT:
-        raise _already_answered(db, item, None, None, now)
+        raise _already_answered(db, item, None, now)
     if not read:
         if item["state"] != "marked_read":
             raise GatewayError("item_changed")
         if item["id"].startswith("ask:") and standing(db, item["id"]) is None:
             raise GatewayError("item_changed")
     elif item["stream"] is None and item["state"] != "marked_read":
-        raise _already_answered(db, item, None, None, now)
+        raise _already_answered(db, item, None, now)
 
 
 def _held_by_write(item: dict) -> dict:
@@ -1443,7 +1383,7 @@ async def _more(ctx: Context, request: web.Request, device_id: str, item_id: str
     Accepted, the hold that types `<q-id> more` once it falls due (`place_typed`). C3.1's 202 body."""
     sig = signed_write(ctx, request, body.get("write_id"))
     hold_ms = _hold_ms(body)
-    _, files = await _evidence(ctx, item_id)
+    files = await _evidence(ctx, item_id)
     now = ctx.clock.now()
     ctx.switches.check_writes(now)
     _steward_question(ctx, item_id, files, now)
@@ -1467,7 +1407,7 @@ async def _drop(ctx: Context, request: web.Request, device_id: str, item_id: str
     if not isinstance(digest, str):
         raise GatewayError("malformed")
     hold_ms = _hold_ms(body)
-    _, files = await _evidence(ctx, item_id)
+    files = await _evidence(ctx, item_id)
     now = ctx.clock.now()
     ctx.switches.check_writes(now)
     item = _steward_question(ctx, item_id, files, now)
@@ -1494,8 +1434,8 @@ def _steward_question(ctx: Context, item_id: str, files: StewardFiles | None, no
         raise GatewayError("not_found")
     if not item_id.startswith("stq:"):
         raise not_answerable(item)
-    if _taken(item, None, files, now):
-        raise _already_answered(ctx.db, item, None, files, now)
+    if _taken(item, files, now):
+        raise _already_answered(ctx.db, item, files, now)
     return item
 
 

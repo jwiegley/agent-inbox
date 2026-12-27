@@ -42,7 +42,7 @@ from aiohttp import web
 from agent_inbox import ids, redelivery
 from agent_inbox.api.app import request_sig
 from agent_inbox.api.writes import (_DIGEST, _again, _already_answered, _check_switches, _evidence, _fixture_cause,
-                                    _hold_body, _hold_ms, _row_of, _sending, _taken, bind_write,
+                                    _hold_body, _hold_ms, _sending, _taken, bind_write,
                                     binding_sha256, held_to_its_first_record, replay_bound)
 from agent_inbox.appliers import HOLD_APPLIERS, NOT_SENT, Applier, NotSent
 from agent_inbox.audit import append_audit, audit_body
@@ -72,7 +72,7 @@ async def accept_reply(ctx: Context, request: web.Request, device_id: str, item_
     (`writes.held_to_its_first_record`; C3.1)."""
     message_id, text, digest, hold_ms = _reply_given(body)
     binding = noted["binding_sha256"] = binding_sha256(item_id, text, digest)
-    row, files = await _evidence(ctx, item_id)
+    files = await _evidence(ctx, item_id)
     now = ctx.clock.now()
     item = get_item(ctx.db, item_id)
     _check_switches(ctx, item_id, item, now)
@@ -83,9 +83,8 @@ async def accept_reply(ctx: Context, request: web.Request, device_id: str, item_
     held_to_its_first_record(ctx.db, device_id, message_id, "reply", binding)
     if item is None:
         raise GatewayError("not_found")
-    row = _row_of(item, row)
-    if _taken(item, row, files, now):
-        raise _already_answered(ctx.db, item, row, files, now)
+    if _taken(item, files, now):
+        raise _already_answered(ctx.db, item, files, now)
     escape = item["escapes"]["reply"] or {}
     if not escape.get("enabled"):
         raise not_answerable(item)

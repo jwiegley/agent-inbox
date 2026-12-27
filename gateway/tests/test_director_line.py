@@ -319,7 +319,7 @@ HELD = app_event(1).split(":")[2]  # the message id of the turn that the fixture
 def read(ctx, engine, store, now):
     """One tick of `engine` at `now`, the context's clock there, over the discussion store as it then stands."""
     ctx.clock.t = now
-    engine.sources = FakeSources(now=now, router_rows=[], discussions=read_discussions(store), stewards={},
+    engine.sources = FakeSources(now=now, discussions=read_discussions(store), stewards={},
                                  sessions=ctx.catalog.sessions(), hosts=ctx.catalog.hosts())
     run(engine.tick())
 

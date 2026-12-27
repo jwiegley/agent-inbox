@@ -477,7 +477,7 @@ def paged(ctx, engine, store, now, number, *questions):
     sessions = ctx.catalog.sessions()
     sessions = {**sessions, SESSION: dataclasses.replace(sessions[SESSION], substate="idle-at-empty-prompt")}
     ctx.clock.t = now
-    engine.sources = FakeSources(now=now, router_rows=[], discussions=read_discussions(store), stewards={},
+    engine.sources = FakeSources(now=now, discussions=read_discussions(store), stewards={},
                                  sessions=sessions, hosts=ctx.catalog.hosts(), state_changed=True,
                                  state=StateView(number, parse_pass(raw, "America/Los_Angeles"), {}))
     run(engine.tick())
@@ -708,7 +708,7 @@ def test_a_discussion_whose_rows_cannot_be_read_counts_by_none_of_them_and_the_t
     row = Row("later", W.DISCUSSION.id, None, "native:r9", "One more thing.", W.T0 - 100, True)   # no digest at all
     old = dataclasses.replace(W.DISCUSSION, created=W.T0 - 40 * 86400, rows=(row,))
     sound = dataclasses.replace(W.DISCUSSION, id="0f" * 12, identity={"session": other})
-    run(Engine(ctx, FakeSources(now=W.T0, router_rows=[], stewards={}, discussions=([old, sound], []))).tick())
+    run(Engine(ctx, FakeSources(now=W.T0, stewards={}, discussions=([old, sound], []))).tick())
     assert get_item(ctx.db, W.CHAT) is None and get_item(ctx.db, f"chat:{other}")["state"] == "open"
     events = [json.loads(r.getMessage()) for r in caplog.records if r.name == "agent_inbox"]
     assert [(e["item"], e["error"]) for e in events if e["event"] == "shape.failed"] == [(W.CHAT, "typeerror")]
@@ -732,7 +732,7 @@ def test_rule_5_counts_the_request_of_every_row_while_the_copy_carries_the_marke
 
     def sources(now, seen=None):
         read = {"outcome": "completed", "state": {"observed_request_id": seen}, "pending_questions": []}  # at rest
-        return FakeSources(now=now, router_rows=[], stewards={}, discussions=([discussion], turns),
+        return FakeSources(now=now, stewards={}, discussions=([discussion], turns),
                            question=None if seen is None else read)
     engine = Engine(ctx, sources(W.T0))
     run(engine.tick())                                  # the chat's first sight: no read yet

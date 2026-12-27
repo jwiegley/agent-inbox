@@ -94,7 +94,6 @@ from agent_inbox.health import Health, Notices
 from agent_inbox.holds import Holds
 from agent_inbox.indicator import Indicator
 from agent_inbox.redelivery import Redelivery
-from agent_inbox.launch import data_dir
 from agent_inbox.limits import AddressLimiter, Switches
 from agent_inbox.logrule import Sha256, log_event, setup_logging
 from agent_inbox.notify import policy, push
@@ -106,11 +105,10 @@ from agent_inbox.readers.codexnative import CodexRecords
 from agent_inbox.readers.catalog import Catalog
 from agent_inbox.readers.piheld import HeldRecords
 from agent_inbox.readers.pinative import PiNative, remember_in, remembered, roots_of
-from agent_inbox.readers.routerstore import read_row
 from agent_inbox.readers.run import log_counts
 from agent_inbox.readers.transcripts import Transcripts
 from agent_inbox.receipts import writer_sql
-from agent_inbox.routercopy import STORES, CopyGuard, current
+from agent_inbox.routercopy import CopyGuard, current
 from agent_inbox.sources import LiveSources
 from agent_inbox.store import compact, get_item, open_store, prune, txn
 from agent_inbox.vocab import RECEIPTS
@@ -204,8 +202,6 @@ def build_context(cfg: Config, clock: Clock | None = None) -> Context:
     ctx = Context(cfg=cfg, db=db, clock=clock, tag_key=tag_key, switches=switches, addresses=AddressLimiter.of(cfg))
     ctx.copy = CopyGuard(db, cfg, switches)
     ctx.catalog = Catalog(cfg, clock)
-    director = data_dir(cfg)
-    ctx.read_row = functools.partial(read_row, director / STORES["router"])
     ctx.sources = LiveSources(cfg, ctx.catalog, Transcripts(cfg, functools.partial(_approved_copy_dir, ctx)))
     ctx.fleet = FleetCollector(ctx)
     ctx.engine = Engine(ctx, ctx.sources)

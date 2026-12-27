@@ -1,17 +1,15 @@
 """A flag over the turns of a session's life (the second review of CC-261, its sequences): the record's lines as the
 reader reads them each `reader` s, the listing each `listing` s, the engine each 5 s. While no look sees the session at
 rest between two turns, the record says when a new turn began (`Reading.begun_at`): a prompt of the user's, a
-question's result, Pi's goal continuation; output after it clears the flag. A question read from the screen whose line
-the transcript does not hold yet counts as output; and in the listing's stead a background agent is no work."""
+question's result, Pi's goal continuation; output after it clears the flag. And in the listing's stead a background agent is no work."""
 import dataclasses, json
 import pytest
-from agent_inbox import flags
 from agent_inbox.clock import ts
 from agent_inbox.readers import claudenative, goalstate, pinative
 from agent_inbox.readers.pinative import unknown
 from agent_inbox.store import get_item, session_flags
 from tests import test_claudenative as C, test_pinative as P
-from tests.helpers import ARES, CTX_NOW as T, ha_ctx, poll, run
+from tests.helpers import ARES, CTX_NOW as T, ha_ctx, poll
 from tests.test_flagged import cleared_by, flag, judged
 
 def at(e, t): return {**e, "timestamp": ts(t)}
@@ -83,18 +81,6 @@ def test_a_failed_read_with_a_background_agent_clears_nothing(tmp_path):
     ctx.pinative = R(); flag(ctx); ctx.clock.t += 5; judged(ctx, {ARES: row})
     got["r"] = unknown("remote-failed"); ctx.clock.t += 5; judged(ctx, {ARES: row})
     assert ARES in session_flags(ctx.db) and cleared_by(ctx) == []
-
-
-def test_a_question_read_from_the_screen_before_the_transcript_holds_its_line_clears_the_flag(tmp_path):
-    # CC-178: read from the screen under the scanner's card; the record's newest message is the one before the press
-    import tests.test_claude_menu_screen as M
-    ctx, pane = M.made(tmp_path, looks=0)
-    pane.entries = [at(e, T - 600) for e in pane.entries]; pane.save()
-    ctx.fleet = None; old = M.read(ctx).agent_at; assert old == T - 600
-    flags.flag(ctx, M.SID, at=T - 60, by=None, host="hera", now=T - 60)
-    for _ in range(6):
-        ctx.clock.t += 10; M.read(ctx); run(ctx.engine.tick())
-    assert M.SID not in session_flags(ctx.db) and cleared_by(ctx) == ["output"]
 
 
 def test_a_broken_off_turn_with_a_background_agent_is_rest(tmp_path):

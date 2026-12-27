@@ -219,7 +219,7 @@ def test_a_command_is_parked_as_any_message_and_typed_as_it_is(tmp_path):
 def test_a_parked_message_of_a_discussions_chat_keeps_it_out_until_its_turns_reply(tmp_path):
     # A turn of the discussion's, as the store may keep one from before CC-271, whose reply the engine's ticks read.
     ctx, d = bound.setup(tmp_path)
-    fake = FakeSources(now=float(NOW), router_rows=[], stewards={}, sessions={bound.SID: bound.remote_session()},
+    fake = FakeSources(now=float(NOW), stewards={}, sessions={bound.SID: bound.remote_session()},
                        discussions=([bound.discussion()], []))
     engine = Engine(ctx, fake)
     run(engine.tick())  # the chat's opening question: the chat is a row
@@ -498,7 +498,7 @@ def bound_engine(tmp_path, *, remote=True):
     session on andoria-08 when `remote`, else on hera."""
     ctx, d = bound.setup(tmp_path)
     session, host = (bound.remote_session(), "andoria-08") if remote else (ctx.catalog.session(bound.SID), "local")
-    fake = FakeSources(now=float(NOW), router_rows=[], stewards={}, sessions={bound.SID: session},
+    fake = FakeSources(now=float(NOW), stewards={}, sessions={bound.SID: session},
                        discussions=([bound.discussion(host)], []))
     engine = Engine(ctx, fake)
     run(engine.tick())

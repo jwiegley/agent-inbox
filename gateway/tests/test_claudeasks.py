@@ -15,13 +15,13 @@ from agent_inbox.readers.pinative import NONE, Reading, call_key, unknown
 from agent_inbox.shape.claudeask import MULTIPLE, answerable, shape_claude_ask
 from agent_inbox.shape.piask import OPTIONS_MOST, native_id
 from agent_inbox.store import get_item, open_items, put_item
-from agent_inbox.vocab import (ANSWER_IN_PANE, NEEDS_PANE_FOR_NOW, NO_TERMINAL, SEVERAL_CHOICES, SEVERAL_QUESTIONS,
+from agent_inbox.vocab import (ANSWER_IN_PANE, NO_TERMINAL, SEVERAL_CHOICES, SEVERAL_QUESTIONS,
                                TYPED_ANSWER)
 from agent_inbox.withdrawal import asks as holds_place
 from tests.helpers import make_ctx, run
 from tests.test_piasks import ASKED as PI_ASKED
-from tests.test_piasks import (PI, AFTER, BASE, CHAT, DISCUSSION, SID, T0, Readings, card, chat_events, close_card, listing,
-                               rowed, state_of, tick)
+from tests.test_piasks import (PI, AFTER, BASE, CHAT, DISCUSSION, SID, T0, Readings, chat_events, listing,
+                               state_of, tick)
 
 CLAUDE = dataclasses.replace(BASE, id=SID, tool="claude", title="claude-work", group="Personal", status="waiting")
 STOPPED = {SID: dataclasses.replace(CLAUDE, status="stopped")}
@@ -194,7 +194,7 @@ def step(ctx, engine, at, reading=None, **more):
 def talk(ctx, engine, at, reading=None):
     """One tick with the session's discussion bound."""
     discussion = dataclasses.replace(DISCUSSION, location="local/claude-work")
-    step(ctx, engine, at, reading, discussions=([discussion], []), router_rows=[])
+    step(ctx, engine, at, reading, discussions=([discussion], []))
 
 
 def test_an_open_call_becomes_one_item_in_the_blocking_run_and_one_of_the_questions(tmp_path):
@@ -258,49 +258,6 @@ def test_a_call_whose_session_was_seen_stopped_is_over_though_its_transcript_sti
         assert state_of(ctx, ID)[2] == "session_ended" and open_items(ctx.db) == [], dt
     step(ctx, engine, T0 + 3 * AFTER, pending(Asked("toolu_r", None, (DAYS,))), sessions=RESUMED)
     assert state_of(ctx, native_id(SID, "toolu_r")) == ("open", "blocking", None)
-
-
-def test_while_a_card_whose_answer_is_unsettled_stands_the_call_has_no_item_and_takes_one_when_the_card_goes(tmp_path):
-    ctx, engine = engine_of(tmp_path)
-    rowed(ctx)
-    step(ctx, engine, T0, kept())
-    step(ctx, engine, T0 + 5, kept())
-    assert state_of(ctx, ID) is None and [item["id"] for item in open_items(ctx.db)] == ["qna:00000000aaaa"]
-    close_card(ctx, T0 + 7)
-    step(ctx, engine, T0 + 10, kept(), read_at=T0 + 6)               # read before the card was seen gone
-    assert state_of(ctx, ID) is None
-    step(ctx, engine, T0 + 20, kept(), read_at=T0 + 12)
-    assert state_of(ctx, ID) == ("open", "blocking", None)
-
-
-def test_a_card_that_cannot_be_answered_gives_way_to_the_calls_item_which_says_the_whole_question(tmp_path):
-    # As on the live fleet of 2026-11-30: the director's router is not approved, so its card of a Claude session's
-    # dialog can be answered no more than the call's own item, which says the whole question and says why.
-    ctx, engine = engine_of(tmp_path)
-    made = card(ctx)
-    put_item(ctx.db, {**made, "marks": {**made["marks"], "needs_pane": NEEDS_PANE_FOR_NOW}}, T0, ctx.tag_key)
-    step(ctx, engine, T0, pending())
-    assert state_of(ctx, ID) == ("open", "blocking", None)
-    assert state_of(ctx, "qna:00000000aaaa") == ("resolved_elsewhere", None, "superseded")
-    assert [item["id"] for item in open_items(ctx.db)] == [ID]
-    step(ctx, engine, T0 + 5, pending())
-    assert state_of(ctx, ID) == ("open", "blocking", None) and state_of(ctx, "qna:00000000aaaa")[2] == "superseded"
-
-
-def test_a_card_that_arrives_after_the_calls_item_takes_its_place_and_gives_it_back_when_it_goes(tmp_path):
-    ctx, engine = engine_of(tmp_path)
-    step(ctx, engine, T0, kept())
-    assert state_of(ctx, ID) == ("open", "blocking", None)
-    rowed(ctx)
-    step(ctx, engine, T0 + 5, kept())
-    assert state_of(ctx, ID) == ("resolved_elsewhere", None, "superseded")
-    assert [item["id"] for item in open_items(ctx.db)] == ["qna:00000000aaaa"]
-    close_card(ctx, T0 + 12)
-    step(ctx, engine, T0 + 15, kept(), read_at=T0 + 11)
-    assert state_of(ctx, ID)[2] == "superseded"
-    step(ctx, engine, T0 + 20, kept())
-    assert state_of(ctx, ID) == ("open", "blocking", None)
-    assert get_item(ctx.db, ID)["context"] == "Days\n\n" + MULTIPLE
 
 
 def test_the_sessions_discussion_chat_is_out_of_the_stream_while_the_question_stands(tmp_path):

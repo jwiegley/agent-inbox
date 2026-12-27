@@ -2488,20 +2488,6 @@ def test_dev_fleet_declare_writes_the_tools_own_record_and_the_response_that_ask
     assert last["message"]["content"] == [{"type": "text", "text": out["content"]}]
     assert transcript.stat().st_mode & 0o777 == 0o600
 
-def test_dev_fleet_declare_menu_writes_the_record_alone(tmp_path, capsys, monkeypatch):
-    cfg = up_files(tmp_path, monkeypatch)
-    before = output(capsys, MENU_ID)
-    code, record_id, _ = declared(cfg, capsys, "dev-menu", "--menu", "--ask", panes.MENU_QUESTION, "--deadline", "2h")
-    assert code == 0 and (cfg.state_dir / "declarations" / f"{record_id}.json").exists()
-    assert output(capsys, MENU_ID) == before                      # the session's output as it was: its menu asks, later
-    # beyond the brief's: `--menu` is the fleet's own flag before the title too, and nowhere else on the line, where
-    # the rest is the tool's as it stands, which knows no such flag
-    code, second, _ = declared(cfg, capsys, "--menu", "dev-menu", "--ask", panes.MENU_QUESTION)
-    assert code == 0 and spooled(cfg) == sorted(f"{name}.json" for name in (record_id, second))
-    code, out, err = declared(cfg, capsys, "dev-menu", "--ask", panes.MENU_QUESTION, "--menu")
-    assert (code, out) == (1, "") and "no flag of inbox-declare" in err and len(spooled(cfg)) == 2
-    assert output(capsys, MENU_ID) == before and talkback.read_live(cfg.state_dir, MENU_ID) == {}
-
 def test_dev_fleet_declare_passes_the_tools_refusals_on_and_is_refused_in_production(tmp_path, capsys, monkeypatch):
     cfg = up_files(tmp_path / "dev", monkeypatch)
     code, out, err = declared(cfg, capsys, PROSE_TITLE, "--option", "A|Ship", "--option", "B|Hold")       # no `--ask`

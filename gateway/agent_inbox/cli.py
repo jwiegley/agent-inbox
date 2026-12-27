@@ -28,16 +28,14 @@ from agent_inbox.drain import marker_identity
 from agent_inbox.factor import factor_for, install_helper
 from agent_inbox.gitrepo import GitFailed, empty_tree, git_text, resolve_commit
 from agent_inbox.health import measurements
-from agent_inbox.launch import data_dir
 from agent_inbox.limits import Switches, make_kill_switch
 from agent_inbox.logrule import log_event, setup_logging
 from agent_inbox.pairing import (PairTicket, awaiting_terminal, code_used_by, confirm_pairing, issue_pair_code,
                                  phone_id, revoke_device, roster)
-from agent_inbox.readers.routerstore import RouterUnavailable, connect_ro
-from agent_inbox.routercopy import DEV_REPO, STORES, _hashes, approve, repo_of, router_status
+from agent_inbox.readers.routerstore import connect_ro
+from agent_inbox.routercopy import DEV_REPO, _hashes, approve, repo_of, router_status
 from agent_inbox.sanitize import WEB_NAME_MOST, pairing_name, sanitize
 from agent_inbox.server import AlreadyServing, serve, serving
-from agent_inbox.shape.risk import risk_report
 from agent_inbox.store import WrongEnvironment, open_ro, open_store, txn
 from agent_inbox.vocab import (PHONE_REVOKED, REFUSALS, REPORT_LINES, GatewayError, error_body,
                                pair_confirm_prompt)
@@ -814,32 +812,6 @@ def serve_command(args: argparse.Namespace, cfg: Config) -> int:
     return 0
 
 
-@command("risk-report", "measure what share of the router's cards the risk rules mark protected, read-only",
-         (("--limit",), {"type": _count, "metavar": "N", "help": "only the N most recent rows (default: every row)"}),
-         (("--json",), {"action": "store_true", "help": "print the report as one line of JSON"}))
-def risk_report_command(args: argparse.Namespace, cfg: Config) -> int:
-    """Measure the risk rules (design §4.6) over the router's store, `discord-qna.sqlite3` in `launch.data_dir(cfg)`,
-    which is only read. Print the report as one line of JSON with --json, otherwise a line for each rule that fired,
-    the most frequent first, then a line for the protected share and, when rows out of form were left out, a last
-    line that counts them, and return 0. When the store cannot be read, say why on stderr and return 1. A negative
-    --limit is a usage error, exit 2."""
-    path = data_dir(cfg) / STORES["router"]
-    try:
-        report = risk_report(path, args.limit)
-    except RouterUnavailable as err:
-        print(f"cannot read {path}: {err.cause}", file=sys.stderr)
-        return 1
-    if args.json:
-        print(json.dumps(report))
-    else:
-        for rule, count in report["by_rule"].items():
-            print(f"{count:>5} {rule}")
-        print(f"{report['share_protected']} protected: {report['protected']} of {report['cards']} cards")
-        if report["skipped"] > 0:
-            print(f"{report['skipped']} rows skipped")
-    return 0
-
-
 def _timestamp(text: str) -> float:
     """argparse's type for a time: C0.3's timestamp, in Unix seconds, else a usage error, before anything is read."""
     if not is_timestamp(text):
@@ -1306,9 +1278,8 @@ def dev_fleet_later(args: argparse.Namespace, cfg: Config) -> int:
     completed response with no prompt of John's before it, and post it through the router copy as a later message
     of the session's main-channel discussion (`devfleet.fleet.later`; C4.6); with `--unposted`, the session says it
     and nothing more is done. `--unposted` is taken before the title, where argparse reads it, or as the first word
-    after it, which argparse leaves with the rest, as `dev-fleet declare` takes `--menu`; anywhere later it is a word
-    of the text. Print the launcher's `dev-later` object as one line of JSON, `{"discussion_id", "digest"}`, both
-    null with `--unposted`, and return 0, or say why not on stderr and return 1."""
+    after it, which argparse leaves with the rest; anywhere later it is a word of the text. Print the launcher's
+    `dev-later` object as one line of JSON, `{"discussion_id", "digest"}`, both null with `--unposted`, and return 0, or say why not on stderr and return 1."""
     words = list(args.words)
     unposted = args.unposted or words[:1] == ["--unposted"]
     if words[:1] == ["--unposted"]:
@@ -1334,9 +1305,6 @@ def dev_fleet_reset(args: argparse.Namespace, cfg: Config) -> int:
 @command("dev-fleet declare", "declare a question for a fixture session, as tools/inbox-declare would from its pane, "
          "and have the session ask it",
          (("title",), {"help": "the fixture session, as dev-prose"}),
-         (("--menu",), {"action": "store_true",
-                        "help": "write the record alone, for the menu that dev-fleet menu then opens; before the "
-                                "title, or first after it"}),
          (("words",), {"nargs": argparse.REMAINDER, "metavar": "ARGUMENT",
                        "help": "inbox-declare's own arguments, as they stand: --ask TEXT, then --option "
                                "'LETTER|LABEL[|CONSEQUENCE]' (none, or 2 to 4), --recommended LETTER, --blocking, "
@@ -1344,18 +1312,11 @@ def dev_fleet_reset(args: argparse.Namespace, cfg: Config) -> int:
 def dev_fleet_declare(args: argparse.Namespace, cfg: Config) -> int:
     """Declare a question for the fixture session `title` (`devfleet.fleet.declare`; C4.6, C8.12): a record made by
     the tool's own functions from the rest of the line, written into the development gateway's spool, and then the
-    session's response that asks it; with `--menu`, the record alone. The rest of the line is the tool's, as it
-    stands. `--menu` is the fleet's own flag, taken before the title, where argparse reads it, or as the first word
-    after it, which argparse leaves with the rest; anywhere later it goes to the tool, which knows no such flag.
+    session's response that asks it. The rest of the line is the tool's, as it stands.
     Print the record's id and return 0, or say why not on stderr, the tool's own refusals among the reasons, and
     return 1."""
-    words = list(args.words)
-    menu = args.menu or words[:1] == ["--menu"]
-    if words[:1] == ["--menu"]:
-        words = words[1:]
-
     def declare() -> int:
-        print(fleet.declare(cfg, args.title, words, menu=menu))
+        print(fleet.declare(cfg, args.title, list(args.words)))
         return 0
     return _dev_fleet(declare)
 

@@ -25,14 +25,12 @@ from agent_inbox.readers import claudenative, pinative
 from agent_inbox.readers.claudenative import Question, joined
 from agent_inbox.readers.pinative import Reading
 from agent_inbox.route import Routes, routed
-from agent_inbox.shape.cards import join_claude, shape_card
 from agent_inbox.shape.claudeask import shape_claude_ask
 from agent_inbox.shape.piask import ALL_QUESTIONS, native_id, shape_pi_ask
 from agent_inbox.store import get_item, txn
 from agent_inbox.vocab import ANSWER_IN_PANE, NO_TERMINAL
 from tests.helpers import (BUNDLE_ID, client_for, contract_blocks, contract_section, enrol, make_ctx, run, signed,
                            stands)
-from tests.test_cards import R1R2, SESSION, TRANSCRIPT, row
 from tests.test_form_answer import ID as STEPPED_ID
 from tests.test_form_answer import made, tap
 from tests.test_native_forms import claude as stepped_claude
@@ -218,24 +216,6 @@ def test_a_call_that_is_no_form_has_no_form_to_say_questions():
     assert five["form"] is None and five["options"] == []
     several = pi(asked=dataclasses.replace(BATCH, batch_multiple=(False, True)))
     assert several["form"] is None and several["options"] == []
-
-
-def test_a_router_cards_form_says_no_questions_at_a_step_or_at_its_review():
-    two = copy.deepcopy(TRANSCRIPT)
-    two["pending_questions"][0]["questions"].append(
-        {"question": "Which crate?", "header": "Crate", "multiSelect": False,
-         "options": [{"label": "Oak", "description": ""}, {"label": "Pine", "description": ""}]})
-    step = shape_card(row(), join=join_claude(row().snapshot, two), session=SESSION, positron_hosts=(), caps=R1R2)
-    assert step["form"] == {"step": 1, "steps": 3, "review": False, "questions": None}
-    review = row(id="3c4d5e6f7a8b", snapshot={
-        "body": "", "question": "Ready to submit your answers?", "options": {"1": "Submit answers", "2": "Cancel"},
-        "selected": 1, "confirmation": True, "fingerprint": "d" * 64})
-    last = shape_card(review, join=join_claude(review.snapshot, two, review=True), session=SESSION,
-                      positron_hosts=(), caps=R1R2, first_id="2b3b5c56de32", first_created=1794089290.0)
-    assert last["form"] == {"step": 3, "steps": 3, "review": True, "questions": None}
-    for item in (step, last):
-        with pytest.raises(ValueError):
-            form_doc(item)
 
 
 # What does not answer it leaves its questions said.

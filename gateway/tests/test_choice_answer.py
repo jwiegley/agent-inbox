@@ -22,7 +22,6 @@ from agent_inbox.executors import claudebox, native, nativechecks, ownsubmit
 from agent_inbox.formsteps import Progress, read_forms
 from agent_inbox.readers import claudenative
 from agent_inbox.readers.claudenative import Asked, Question
-from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.redelivery import Redelivery
 from agent_inbox.model import blank_item, snapshot, withhold
 from agent_inbox.shape.claudeask import MULTIPLE, answerable, shape_claude_ask
@@ -32,7 +31,7 @@ from agent_inbox.vocab import (NATIVE_NOT_SENT, NOT_DELIVERED, NOT_DELIVERED_FIN
                                SEVERAL_CHOICES, SEVERAL_QUESTIONS)
 from tests.claudechecks import MANY, ONE, Boxes, result
 from tests.fakes import FakeSources
-from tests.helpers import (CTX_NOW, client_for, enrol, kept_as, make_ctx, router_row, run, settled, signed, stands,
+from tests.helpers import (CTX_NOW, client_for, enrol, kept_as, make_ctx, run, settled, signed, stands,
                            until)
 from tests.test_claude_answer import FAR_PATH, NAME, Reader, prompt
 from tests.test_claudenative import BASE, CLAUDE_ID, SID, ask, asst, lines, text
@@ -56,7 +55,7 @@ def no_waits(monkeypatch):
     monkeypatch.setattr(nativechecks, "STANDS_S", 0)
 
 
-def made(tmp_path, *, far=False, rows=(), **pane):
+def made(tmp_path, *, far=False, **pane):
     """A context whose engine has made the item of the session's open call, the session's pane and transcript
     scripted: `(ctx, pane, item)`. `ctx.device` is an enrolled device."""
     ctx = make_ctx(tmp_path / "state")
@@ -67,8 +66,7 @@ def made(tmp_path, *, far=False, rows=(), **pane):
                                   **({"host": "clio", "remote": "clio"} if far else {}))
     ctx.catalog, ctx.pinative = Catalog(session), Reader(tmp_path / "claude")
     ctx.run_text, ctx.run = scripted.local, scripted.remote
-    ctx.sources = FakeSources(now=CTX_NOW, sessions={SID: session}, hosts=ctx.catalog.hosts(), stewards={},
-                              router_rows=list(rows))
+    ctx.sources = FakeSources(now=CTX_NOW, sessions={SID: session}, hosts=ctx.catalog.hosts(), stewards={})
     ctx.engine = Engine(ctx, ctx.sources)
     ctx.holds.attach(ctx.engine)
     ctx.pinative.now = {SID: (claudenative.judge(lines(*scripted.entries), whole=True), CTX_NOW)}
@@ -154,20 +152,6 @@ def test_a_question_of_boxes_that_the_inbox_does_not_answer_stays_the_terminals_
     item = shape_claude_ask(session, asked, positron_hosts=(), first_seen=CTX_NOW)
     assert item["select"] == "many" and item["marks"]["needs_pane"] == SEVERAL_CHOICES
     assert not any(one["enabled"] for one in item["options"])
-
-
-def test_the_scanners_card_gives_way_to_the_item_of_boxes_as_to_any_own_call(tmp_path):
-    menu = {"body": "", "question": ASKS, "selected": 1, "fingerprint": "a" * 64,
-            "options": {"1": "Alpha notes", "2": "Beta ledger", "3": "Gamma index"}}
-    card = RouterRow(**router_row(id="0000000000aa", location="local/claude-work", created=CTX_NOW - 5,
-                                  snapshot=menu, identity={"session": SID, "tool": "claude"}))
-    ctx, pane, item = made(tmp_path, rows=[card])
-    copy = get_item(ctx.db, "qna:0000000000aa")
-    assert (item["state"], item["stream"]) == ("open", "blocking")
-    assert copy is None or (copy["stream"], copy["reason"]["code"]) == (None, "superseded")
-    run(ctx.engine.tick())
-    copy = get_item(ctx.db, "qna:0000000000aa")
-    assert copy is None or (copy["stream"], copy["reason"]["code"]) == (None, "superseded")
 
 
 # The whole path.

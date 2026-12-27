@@ -88,7 +88,7 @@ def as_write(answer: dict) -> dict:
 def holds_answer(item: dict, device_id: str | None, answer_id: str | None) -> bool:
     """Whether the item's answer is the one `device_id` gave under `answer_id`; never for an `answer_id` of None,
     which names no answer. An answer from Home Assistant has no device (C1.2), and is asked for by either spelling:
-    with no device, as a router row's winner names it, or with the pseudo device, as its write does (`writer_of`);
+    with no device, or with the pseudo device, as its write does (`writer_of`);
     and so is the gateway's own."""
     answer = item["answer"]
     return (answer_id is not None and answer is not None and answer.get("answer_id") == answer_id

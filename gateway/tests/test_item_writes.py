@@ -72,10 +72,8 @@ from agent_inbox.api import writes
 from agent_inbox.clock import ts
 from agent_inbox.engine import Engine
 from agent_inbox.lifecycle import close, counts, reopen
-from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.store import return_at, set_return_at
 from tests.fakes import FakeSources
-from tests.helpers import router_row
 
 TZ = "America/Los_Angeles"
 QNA = "qna:000000000001"
@@ -236,16 +234,15 @@ def test_an_item_that_resolves_during_its_mark_read_keeps_its_own_end(tmp_path):
     item = json.loads((FIX / "item_d1.json").read_text())
     item.update(seq=0, rev=0, display_digest="", tag="")
     put_item(ctx.db, item, float(NOW), ctx.tag_key)
-    discord = RouterRow(**router_row(status="recorded", reply="1435990000000000000", choice=2))
-    engine = Engine(ctx, FakeSources(now=NOW + 1, router_rows=[discord], stewards={}))
+    engine = Engine(ctx, FakeSources(now=NOW + 1, stewards={}))
     ctx.holds.attach(engine)
     async def go():
         async with client_for(build_app(ctx)) as c:
             await read(c, d, item["id"], reason="noise")
-            await engine.tick()  # answered on Discord inside the hold
+            await engine.tick()  # a card, which the engine closes inside the hold (CC-276)
             assert await ctx.holds.tick(NOW + 3) == []
     run(go())
-    assert get_item(ctx.db, item["id"])["state"] == "answered_on_discord"
+    assert get_item(ctx.db, item["id"])["state"] == "resolved_elsewhere"
     assert hold_states(ctx) == ["dropped"] and noise_rows(ctx) == []
 
 def test_a_held_or_sending_item_takes_no_read_and_one_that_left_the_stream_none_either(tmp_path):

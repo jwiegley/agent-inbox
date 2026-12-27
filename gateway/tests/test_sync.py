@@ -97,11 +97,10 @@ from agent_inbox.logrule import setup_logging
 from agent_inbox.model import blank_message
 from agent_inbox.pairing import issue_pair_code, roster
 from agent_inbox.readers.catalog import Catalog
-from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.store import compacted_through, events_after, get_item, head_seq, prune, put_message
 from agent_inbox.vocab import GatewayError
 from tests.fakes import FakeSources
-from tests.helpers import b64url, fake_runner, forwarded, point_of, router_row, sign_headers
+from tests.helpers import b64url, fake_runner, forwarded, point_of, sign_headers
 
 B = "b" * 64  # a build, its bundle's id, so that a refused sync can be seen to have kept nothing
 MALFORMED = {"code": "malformed", "reason": "Malformed request.", "args": {}, "retry_after_s": None}
@@ -636,7 +635,7 @@ def test_presence_keeps_each_devices_latest_report_alone_and_records_nothing(tmp
 
 def test_the_engine_wakes_the_streams_after_a_tick_that_wrote_and_only_then(tmp_path):
     ctx = make_ctx(tmp_path)
-    engine = Engine(ctx, FakeSources(now=NOW, router_rows=[RouterRow(**router_row())]))
+    engine = Engine(ctx, FakeSources(now=NOW))
     async def go():
         woken = asyncio.create_task(ctx.bus.wait(30))
         await asyncio.sleep(0)
@@ -657,7 +656,7 @@ def test_the_engine_wakes_the_streams_after_a_tick_that_wrote_and_only_then(tmp_
 
 def test_a_tick_that_fails_after_writing_still_wakes_the_streams(tmp_path):
     ctx = make_ctx(tmp_path)
-    engine = Engine(ctx, FakeSources(now=NOW, router_rows=[RouterRow(**router_row())]))
+    engine = Engine(ctx, FakeSources(now=NOW))
     async def withdraw(snap):
         raise RuntimeError("a rule failed")
     engine._withdraw = withdraw                                   # after registration has written

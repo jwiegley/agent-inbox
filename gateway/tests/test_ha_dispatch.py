@@ -28,7 +28,6 @@ from agent_inbox.model import blank_message, option
 from agent_inbox.notify import nonces
 from agent_inbox.notify.webhook import NotAccepted
 from agent_inbox.readers.catalog import HostState
-from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.stewards import StewardReader
 from agent_inbox.receipts import HA_DEVICE, as_write
 from agent_inbox.routercopy import COPY_KEY
@@ -37,7 +36,7 @@ from agent_inbox.vocab import ANSWER_IN_PANE, GatewayError
 from agent_inbox.withdrawal import _credited, steward_outcome
 from tests.fakes import FakeSources
 from tests.helpers import (ARES, ASKED, NIX, blocking_chat, client_for, ha_answer_row, ha_ctx, ha_due,
-                           ha_due_as_before, ha_reply_row, ha_step, poll, router_row, run, until,
+                           ha_due_as_before, ha_reply_row, ha_step, poll, run, until,
                            records)
 from tests.helpers import scripted_polls  # noqa: F401  (autouse: this file scripts what a poll answers)
 from tests.test_conductor_route import IDENTITY, answering
@@ -77,13 +76,6 @@ def answers_row(ctx, write_id):
     row = ctx.db.execute("SELECT state, receipt, payload FROM answers WHERE device_id = ? AND answer_id = ?",
                          (HA_DEVICE, write_id)).fetchone()
     return {"state": row["state"], "receipt": json.loads(row["receipt"]), "payload": json.loads(row["payload"])}
-
-
-def router_only(ctx, row):
-    """Sources that hold the router's `row` alone, read at the clock's time: no steward, no pass and no discussion,
-    so that a tick registers nothing beside the card."""
-    return FakeSources(now=ctx.clock.now(), router_rows=[RouterRow(**row)], stewards={},
-                       hosts={"hera": HostState(True, 0.0, ctx.clock.now())})
 
 
 def test_a_replys_line_whose_message_was_sent_before_its_attempt_says_nothing(tmp_path):
@@ -573,23 +565,22 @@ def test_a_tap_on_an_item_answered_meanwhile_names_the_winner(tmp_path):
     launched = launcher(ctx)
     item, body = card(ctx)
     now = ctx.clock.now()
-    # closed after its card, its nonces not yet voided (no step between); its router row names who decided it
-    rewritten(ctx, item, **close(get_item(ctx.db, item["id"]), "answered_on_discord", "answered_on_discord", now,
+    # closed after its card, its nonces not yet voided (no step between)
+    rewritten(ctx, item, **close(get_item(ctx.db, item["id"]), "resolved_elsewhere", "answered_in_pane", now,
                                  ctx.cfg.tz))
-    ctx.read_row = lambda qid: RouterRow(**router_row(status="recorded", reply=DISCORD, choice=2))
     async def go():
         async with client_for(build_app(ctx)) as c:
             reply = await tap(c, press(body, "1"))
             refused = await reply.json()
             assert (reply.status, refused["error"]["code"], refused["notified"]) == (409, "already_answered", True)
-            assert refused["winner"] == {"by": "discord", "device_id": None, "via": None, "choice": "2", "at": ts(now)}
+            assert refused["winner"] == {"by": "unknown", "device_id": None, "via": None, "choice": None, "at": ts(now)}
             await ctx.notifier.step()
     run(go())
     assert [(p["op"], p["tag"], p.get("body"), p.get("level"), p.get("buttons")) for p in posts[1:]] == [
-        ("notify", item["tag"], "Not sent: already answered on Discord: 2", "passive", []),
+        ("notify", item["tag"], "Not sent: already answered at the terminal", "passive", []),
         ("clear", item["tag"], None, None, None)]   # the withdrawal's clear, with no line of the close's own (J261)
     assert launched == [] and ctx.db.execute("SELECT COUNT(*) FROM answers").fetchone()[0] == 0
-    assert get_item(ctx.db, item["id"])["state"] == "answered_on_discord"
+    assert get_item(ctx.db, item["id"])["state"] == "resolved_elsewhere"
     assert nonce_states(ctx) == ["used", "void", "void"]
 
 
@@ -927,8 +918,6 @@ def test_the_look_refuses_each_whose_task_is_gone_and_leaves_a_live_ones_and_a_s
 def test_the_start_refuses_an_accepted_answer_that_a_stop_left_before_its_first_write(tmp_path, asking):
     ctx, posts, item = asking(tmp_path)
     answer_id = never_begun(ctx, item)
-    if asking is qna_asked:
-        ctx.read_row = lambda qid: RouterRow(**router_row(status="pending"))
     report = run(server.startup(ctx))
     left = get_item(ctx.db, item["id"])
     assert (left["state"], left["stream"], left["answer"]["receipt"]["text"]) == ("refused", "blocking", "Not sent")

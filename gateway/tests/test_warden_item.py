@@ -341,15 +341,15 @@ def test_a_box_of_the_sessions_own_takes_the_place_of_a_standing_hold_until_it_i
     assert state_of(ctx, ID) == ("open", "blocking", None)
 
 
-def test_a_card_of_a_turn_that_runs_is_shown_beside_the_request_that_stands(tmp_path):
+def test_a_page_of_a_turn_that_runs_is_shown_beside_the_request_that_stands(tmp_path):
     """No copy of the request, as one at the prompt is: the turn has opened a dialog of its own."""
-    from tests.test_piasks import card
+    from tests.test_piasks import PAGED, menu_page
     ctx, engine = engine_of(tmp_path)
     running = judge(record([*HELD, GOES_ON, calls(call("g1", command="make"))]), whole=True)
     tick(ctx, engine, T0, running)
-    card(ctx)
+    menu_page(ctx)
     tick(ctx, engine, T0 + 5, running)
-    assert state_of(ctx, "qna:00000000aaaa")[1] is not None and state_of(ctx, ID) == ("open", "blocking", None)
+    assert state_of(ctx, PAGED)[1] is not None and state_of(ctx, ID) == ("open", "blocking", None)
 
 
 def test_a_dialog_read_from_the_pane_takes_the_place_of_a_standing_request_until_it_is_answered(tmp_path):

@@ -1,11 +1,9 @@
 """Scanner pages, the gateway's own notices and the menus the scanner missed, as items (design §4.3 rows 8, 10, 13, 14,
 15 and 19, §4.6, §8; contracts C1.2, C1.3 and C11.8).
 
-A page is an entry of the scanner's pass result that neither the router nor the discussion store holds a row for
-(`readers.scanstate.Page`). `shape_page` makes it a `page:` item named by the first 32 hex of the scanner's key, which
+A page is an entry of the scanner's pass result (`readers.scanstate.Page`). `shape_page` makes it a `page:` item named by the first 32 hex of the scanner's key, which
 goes whole into `native.dedupe_key` beside the page's location and its kind, which withdrawal reads from `native.kind`
-(the coordinator's ruling on Task 26). A question is a permission dialog the router could not verify, a menu it could
-not drive, or prose; the rest of what the scanner pages (an error, a stale steward STATUS, a key it withheld)
+(the coordinator's ruling on Task 26). A question is a permission dialog, a menu, or prose; the rest of what the scanner pages (an error, a stale steward STATUS, a key it withheld)
 asks John nothing and is a notice. A stall's page is given to no shaper here: it is no item (J92; the engine's
 `_register_pages`). Nor is the page of the director's notice that it could not verify a Pi session's goal draft
 (`local_only_page`; J148). `shape_pipe` makes the gateway's own health notices, `pipe:<check>:<n>`, and
@@ -26,16 +24,15 @@ from agent_inbox.model import blank_item, blank_message
 from agent_inbox.readers.catalog import Session, is_positron, present
 from agent_inbox.readers.scanstate import Page, host_of, names_a_session
 from agent_inbox.sanitize import sanitize, strip_ansi
-# A permission page and a permission card are one kind of item, so the question that ends a dialog, the command above
-# it and the floor under its risk are the cards', imported and never copied.
-from agent_inbox.shape.cards import FLOORS, PERMISSION_ASK, permission_command
 from agent_inbox.shape.chats import around_ask, prose_parts, quick_replies
 from agent_inbox.shape.common import asker_block, chat_block, names_terminal, needs_pane_escape
 from agent_inbox.shape.escapes import session_chat_escape
 from agent_inbox.shape.risk import assess
 from agent_inbox.vocab import ANSWER_IN_PANE
 
-# What the scanner adds below the text of a permission dialog that the router did not register, when the dialog's
+PERMISSION_ASK = "Do you want to proceed?"  # the line below a permission dialog's command
+PERMISSION_FLOOR = ("risky", "permission-dialog")  # §4.6: the floor under such a dialog's risk, and its rule
+# What the scanner adds below the text of a permission dialog that it could not verify, when the dialog's
 # warning names a dangerous operation (`record_question_once` in monitor_sessions.py).
 UNVERIFIED = ("The complete command and live Yes/No controls could not be verified. "
               "Answer in the session locally.")
@@ -113,14 +110,24 @@ def steward_of(page: Page) -> str | None:
 
 def _pane_modal(item: dict) -> None:
     """Make `item` a native modal that only the pane can answer: it holds its session (§4.5), its Reply and Chat are
-    shown and disabled, as a router card's are, and it says so (§4.3 rows 7, 8, 13 and 19)."""
+    shown and disabled, and it says so (§4.3 rows 7, 8, 13 and 19)."""
     item["blocking"] = {"value": True, "how": "modal", "blocks": None}
     item["escapes"].update(reply=needs_pane_escape(None), chat=needs_pane_escape(None))
     item["marks"]["needs_pane"] = ANSWER_IN_PANE
 
 
+def permission_command(body: str) -> str:
+    """A permission dialog's command: its body above the last `Do you want to proceed?` line, verbatim but for the blank
+    lines at either end. A body without that line is all command, so that nothing of it is hidden."""
+    lines = body.split("\n")
+    asks = [index for index, line in enumerate(lines) if line.strip() == PERMISSION_ASK]
+    above = lines[:asks[-1]] if asks else lines
+    kept = [index for index, line in enumerate(above) if line.strip()]
+    return "\n".join(above[kept[0]:kept[-1] + 1]) if kept else ""
+
+
 def _dialog(text: str) -> tuple[str, bool] | None:
-    """`(dialog, clipped)` where `text`, sanitized, is the page of a permission dialog the router could not verify: it
+    """`(dialog, clipped)` where `text`, sanitized, is the page of a permission dialog: it
     ends with the dialog's own question, or with the scanner's note (`UNVERIFIED`), after which only white space may
     stand. `dialog` is the text without the note and `clipped` says the note was there; None for any other text."""
     body = text.rstrip()
@@ -187,7 +194,7 @@ def prose_message(page: Page, chat_id: str, at: float) -> tuple[str, dict]:
 @names_terminal
 def shape_page(page: Page, *, session: Session | None, positron_hosts: tuple[str, ...], first_seen: float,
                form: str | None = None, bound: bool = False) -> dict:
-    """The `page:` item of a page that has no `question_id` and no `discussion_id`: all of it but `seq`, `rev`,
+    """The `page:` item of a page: all of it but `seq`, `rev`,
     `display_digest` and `tag`, which the store fills. `session` is the catalog's row for the page's session, None when
     the catalog lacks it; `first_seen` is the item's `since` (C1.1). `form` is the form that the stored item took when
     it first registered (`page_form`), which it keeps, so that a page never moves between the rest run and the
@@ -196,13 +203,12 @@ def shape_page(page: Page, *, session: Session | None, positron_hosts: tuple[str
 
     A question is shaped by its text, then by its session (§4.3):
     - A text that ends with `Do you want to proceed?`, or with the scanner's note (`UNVERIFIED`), is a permission
-      dialog the router could not verify (rows 7 and 8): a `yesno` of source `permission`, with no options, since the
+      dialog (rows 7 and 8): a `yesno` of source `permission`, with no options, since the
       page names none. Its ask is the dialog's own question. Its command is the text above that question, as written
       but for the blank lines at either end (all of the text where the question has no line of its own), `clipped`
-      when the note is there. The whole text is its context, as the pane shows it. Its risk is `risky` by a permission
-      card's floor, and a word of the vocabulary in its command raises it to `protected`.
+      when the note is there. The whole text is its context, as the pane shows it. Its risk is `risky` by its floor (`PERMISSION_FLOOR`), and a word of the vocabulary in its command raises it to `protected`.
     - Otherwise a question of a session whose substate is `interactive-menu` is a `poll` of source `menu`, with no
-      options: a form the router could not drive (row 13). Its ask is the text, and its risk is `assess` over it.
+      options: a form for the terminal (row 13). Its ask is the text, and its risk is `assess` over it.
     - Any other question is prose (row 10): a `chat` of source `page` whose route is `pane`. Its ask is the last
       sentence of the text that ends in `?` (§6.3, `prose_ask`), or the whole text where none does, since the scanner
       found a question there; the text is its context, as the pane showed it, where it holds more than the ask. It is
@@ -258,7 +264,7 @@ def shape_page(page: Page, *, session: Session | None, positron_hosts: tuple[str
     if form == "permission":
         dialog_text, clipped = dialog
         command = permission_command(dialog_text)
-        floor, floor_rule = FLOORS["permission"]
+        floor, floor_rule = PERMISSION_FLOOR
         item.update(ask=PERMISSION_ASK, context=text, context_format="pane",
                     command={"text": command, "warning": None, "clipped": clipped},
                     risk=assess(ask=PERMISSION_ASK, options=[], command=command, context=text, floor=floor,

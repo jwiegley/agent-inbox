@@ -168,9 +168,6 @@ def _spoke(session, native: dict, since: float) -> bool:
     if reading is None or (reading.state == "unknown" and reading.agent_at is None):
         # in the listing's stead a background agent is no work: one failed read must not clear a flag
         return _at_work(session, native) and session.substate != "background-work"
-    asked = reading.asked if reading.state == "pending" else None
-    if getattr(asked, "screen", False) is True and (getattr(asked, "asked_at", None) or 0) > since:
-        return True  # a question read from the screen, whose line the transcript does not hold yet (CC-178)
     return reading.agent_at is not None and reading.agent_at > since
 
 
