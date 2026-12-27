@@ -403,6 +403,23 @@ describe("what raises a notification, and what takes it away (J224)", () => {
     expect(port.raised.map((card) => card.tag)).toEqual([came.tag, other(2).tag, other(3).tag]);
   });
 
+  it("aQuestionThatCameUnderAFlagRaisesOneAsTheFlagGoesAndARowFromBeforeItNone", async () => {
+    const was = other(1), came = other(2), under = (item: Item): Item => ({ ...item, asker: { ...item.asker, flagged: true } });
+    const { model, port } = drawn([sample(POLL), was]);
+    // The flag comes, and the session's row goes; then a question of it comes, which is no row.
+    model.seen(under(was));
+    model.listed([sample(POLL)], []);
+    model.seen(under(came));
+    model.listed([sample(POLL)], []);
+    await settle();
+    expect(port.raised).toEqual([]);
+    // The flag goes, and both are rows.
+    for (const item of [was, came]) model.seen(item);
+    model.listed([sample(POLL), was, came], []);
+    await settle();
+    expect(port.raised).toEqual([hereCard(came)]);
+  });
+
   it("aModelThatIsFirstToldItsRowsWhileHeraIsHeardRaisesNoneOfThem", async () => {
     const { model, port } = alone();
     model.heard(true);

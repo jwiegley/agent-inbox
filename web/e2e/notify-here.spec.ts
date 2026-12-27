@@ -588,19 +588,17 @@ const ALWAYS_SAYS = "hera sends them through this browser's push service (Mozill
   + "encrypted to this browser, even with no Inbox tab open. An Inbox tab that is open stays connected to hera in the background, to keep its count current.";
 
 // John's J272 of 2026-12-23 (CC-249): "If any further notifications or messages come through for that one, they won't show up. I won't get
-// notifications about them, and they won't show up in the inbox." He flags dev-prose on its chat's screen and looks away. What the session asks then
-// comes to the page and is no row and no notification, while another session's question, asked after it, raises its one. The flag taken off, on
-// another page of the browser, the question that came under it is a row, and is told as any that comes; the session's chat, a row again too, is
-// told by neither page: the first had it as a row before the flag, and the other found it flagged as it was loaded. Both questions are answered,
-// so that no declared question is left standing.
-test("aFlaggedSessionRaisesNothingWhileAnotherDoesAndIsNewsAgainOnceItsFlagGoes", async ({ fresh, guard, browserName }) => {
+// notifications about them, and they won't show up in the inbox." He flags dev-prose on its chat's screen and looks away. Another session's question
+// raises its one notification, and the flagged session none. Then the session goes on by itself, which takes its flag off (J275), and what it asks
+// is a row, and is told as any that comes; its chat, a row again too, is not, as the page had it as a row before the flag. Both questions are
+// answered, so that no declared question is left standing.
+test("aFlaggedSessionRaisesNothingWhileAnotherDoesAndIsNewsAgainOnceItGoesOn", async ({ fresh, guard, browserName }) => {
   test.setTimeout(420_000);
   const { page, notes } = await paired(fresh, "flagged");
   await turnedOn(page);
   await proseAsItBegan(page);
   expect(await notes.cards(page), "the notifications once the list is drawn").toEqual([]);
-  // The flag taken off by the toggle of the session's own screen, on a page of its own, which he looks at no more than at the first: with any page of
-  // the Inbox looked at none is raised.
+  // The flag taken off by the toggle of the session's own screen, where the case ends before it goes by itself.
   const unflag = async (): Promise<void> => {
     const second = await fresh.newPage();
     try {
@@ -608,7 +606,6 @@ test("aFlaggedSessionRaisesNothingWhileAnotherDoesAndIsNewsAgainOnceItsFlagGoes"
       await openSession(second, PROSE);
       const toggle = second.getByTestId("detail-flag");
       await expect(toggle).toHaveText("Unflag");
-      await lookAway(second, true);
       await toggle.click();
       await expect(toggle).toHaveText("Flag", { timeout: WRITE_WAIT_MS });
     } finally {
@@ -628,8 +625,6 @@ test("aFlaggedSessionRaisesNothingWhileAnotherDoesAndIsNewsAgainOnceItsFlagGoes"
     await lookAway(page, true);
 
     const typed = typedIn(PROSE), typedPositron = typedIn("dev-positron");
-    const ask = "Does a question of a flagged session stay quiet?", under = declaredPoll(ask);
-    await expect.poll(async () => (await dump(page)).includes(ask), { message: "the page has what the session asked under the flag", timeout: ROW_WAIT_MS }).toBe(true);
     const positron = "ask:" + declare("dev-positron", ["--ask", "Is another session's question told meanwhile?", ...KEEP_OR_NOT]);
     scan();
     const [other] = await standing(notes, page, 1);
@@ -637,13 +632,13 @@ test("aFlaggedSessionRaisesNothingWhileAnotherDoesAndIsNewsAgainOnceItsFlagGoes"
     expect([other.title, other.body], "the one that stands is the other session's").toEqual([FIXED_TITLE, POSITRON_ITEM]);
     await expect(rowOf(page, positron)).toBeVisible({ timeout: ROW_WAIT_MS });
     await page.waitForTimeout(SECOND_WORD_MS);
-    expect(await notes.cards(page), "the notifications once hera has said both questions twice").toEqual([other]);
-    await expect(rowOf(page, under)).toHaveCount(0);
+    expect(await notes.cards(page), "the notifications once hera has said the question twice").toEqual([other]);
+    await expect(chatRow(page, PROSE), "the flagged session has no row").toHaveCount(0);
 
-    await unflag();
-    flagged = false;
+    const ask = "Is the next question of a flagged session told?", under = declaredPoll(ask);
     const told = (await standing(notes, page, 2)).find((one) => one.tag !== other.tag);
-    expect([told?.title, told?.body], "what came under the flag is told once the flag has gone").toEqual([PROSE, ask]);
+    expect([told?.title, told?.body], "what the session asks as it goes on, its flag gone").toEqual([PROSE, ask]);
+    flagged = false;
     await expect(rowOf(page, under)).toBeVisible({ timeout: ROW_WAIT_MS });
     await expect(chatRow(page, PROSE)).toBeVisible();
     await page.waitForTimeout(2_000);
