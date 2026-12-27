@@ -974,14 +974,11 @@ def test_the_plist_has_task_38s_values_and_nothing_else():
 
 # Task 40c: the coordinator's rulings on Task 38. One `serve` a state directory; an item `held` that no hold held or
 # applied names is `uncertain`, and a message `in_hold` whose hold is not held is Not sent; a cut-off call that has its
-# own record takes no second; the wind-down outlives a cleanup that fails;
-# and no launcher runs before the first approval.
+# own record takes no second; the wind-down outlives a cleanup that fails.
 
-import fcntl, functools
+import fcntl
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.store import txn
-from agent_inbox.readers.transcripts import LAUNCHER_FAILED, Transcripts
-from agent_inbox.routercopy import COPY_KEY
 
 
 def test_a_second_serve_on_a_locked_state_directory_exits_1_with_one_line_naming_the_lock(tmp_path, monkeypatch,
@@ -1186,17 +1183,6 @@ def test_the_serving_runs_the_fleets_loop_which_reads_agent_mails_two_calls_unti
     run(go())
     assert sorted(argv for argv, _, _ in calls) == [[ctx.cfg.agent_mail, "channels"], [ctx.cfg.agent_mail, "doctor"]]
     assert logged(tmp_path, "fleet.refresh_failed") == [] and logged(tmp_path, "server.cut_off") == []
-
-
-def test_before_the_first_approval_a_transcript_read_is_held_and_runs_no_launcher(tmp_path):
-    ctx = make_ctx(tmp_path)
-    with txn(ctx.db):
-        ctx.db.execute("DELETE FROM meta WHERE key = ?", (COPY_KEY,))
-    assert server._approved_copy_dir(ctx) is None
-    calls = []
-    transcripts = Transcripts(ctx.cfg, functools.partial(server._approved_copy_dir, ctx), run=fake_runner({}, calls))
-    assert run(transcripts.question({"tmux_session": "s", "tool": "claude"}, "claude")) == LAUNCHER_FAILED
-    assert calls == []
 
 
 # Task 40c: the coordinator's ruling on Task 38's log and stop. Every logger's warnings, aiohttp's and asyncio's among

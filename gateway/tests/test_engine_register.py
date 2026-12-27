@@ -23,7 +23,6 @@ from agent_inbox.lifecycle import close, mark_read
 from agent_inbox.model import blank_item
 from agent_inbox.readers.catalog import Catalog, HostState
 from agent_inbox.readers.run import RunResult
-from agent_inbox.readers.transcripts import Transcripts
 from agent_inbox.sources import LiveSources, stewards_dir
 from agent_inbox.store import events_after, open_items, txn
 from agent_inbox.suggested import RESUME, SEND_OP
@@ -324,6 +323,9 @@ def test_merge_follows_the_state_and_keeps_parked_whatever_the_state():
 
 # The live sources.
 
+async def nothing_said(session):
+    return {"outcome": "nothing"}
+
 def live(tmp_path, runner):
     conductor = tmp_path / "conductor"
     shutil.copytree(FIX / "conductor", conductor)
@@ -331,27 +333,24 @@ def live(tmp_path, runner):
     (tmp_path / "gateway.toml").write_text(REQUIRED_KEYS + f'conductor_dir = "{conductor}"\n')
     cfg = load_config("prod", state_dir=tmp_path)
     catalog = Catalog(cfg, FakeClock(T0), run=runner)
-    return cfg, LiveSources(cfg, catalog, Transcripts(cfg, lambda: tmp_path / "router", run=runner), run=runner,
+    return cfg, LiveSources(cfg, catalog, nothing_said, run=runner,
                             spool=tmp_path / "declarations")      # never the home's, a production configuration's own
 
 def test_live_sources_read_the_stores_state_json_and_the_stewards(tmp_path):
-    calls_made = []
     listing = json.loads((FIX / "catalog_list.json").read_text())
-    cfg, src = live(tmp_path, fake_runner({"transcript": TRANSCRIPT, ("list",): listing}, calls_made))
+    cfg, src = live(tmp_path, fake_runner({("list",): listing}, []))
     director = cfg.conductor_dir / "director"
     shutil.copy(FIX / "state_pass.json", director / "state.json")
     async def go():
         await src._catalog.refresh_local()
         first = await src.snapshot(T0)
         second = await src.snapshot(T0 + 5)
-        transcript = await src.question({"session": ARES}, "claude")
-        return first, second, transcript
-    first, second, transcript = run(go())
+        return first, second
+    first, second = run(go())
     assert (first.state_changed, first.state.pass_result.completed_at, first.state_source) == (
         True, PASS.completed_at, "ok")
     assert (second.state_changed, second.state, second.now) == (False, first.state, T0 + 5)
     assert set(first.stewards) == {"nix-steward"} and ARES in first.sessions and set(first.hosts) == {"hera"}
-    assert transcript == TRANSCRIPT and json.loads(calls_made[-1][1])["identity"]["tool"] == "claude"
 
 def test_live_sources_say_that_state_json_could_not_be_read(tmp_path):
     cfg, src = live(tmp_path, fake_runner({}, []))

@@ -470,14 +470,6 @@ def _page_kind(item: dict) -> str:
     return item["native"]["kind"]
 
 
-def _observed_request(result: dict) -> str | None:
-    """The newest request that a `question` read found in the session's transcript, which `thread_transcript.py` keeps
-    in the read's `state`; None for a read that held, or that found none."""
-    state = None if result.get("outcome") == "held" else result.get("state")
-    observed = state.get("observed_request_id") if isinstance(state, dict) else None
-    return observed if isinstance(observed, str) and observed else None
-
-
 def _returnable(item: dict) -> bool:
     """Whether an item may come back as Mark read's return: still marked read, not as noise, and not back before."""
     return (item["state"] == "marked_read" and (item["reason"] or {}).get("code") != "noise"

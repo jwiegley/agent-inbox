@@ -23,7 +23,6 @@ from agent_inbox.readers.declarations import Spool, spool_dir
 from agent_inbox.readers.run import RunResult, run_json
 from agent_inbox.readers.scanstate import StateReader, StateView
 from agent_inbox.readers.stewards import StewardFiles, StewardReader
-from agent_inbox.readers.transcripts import Transcripts
 
 STATE_FILE = "state.json"
 # A `content_version` as agent-deck gives one (`v1-<path hash>-<size>-<mtime ns>`): one word of these characters,
@@ -46,8 +45,8 @@ class Sources(Protocol):
     async def snapshot(self, now: float) -> Snapshot:
         """The sources as they stand at `now`."""
 
-    async def question(self, identity: dict, tool: str | None) -> dict:
-        """`thread_transcript.py`'s `question` for the session that `identity` binds (Task 17)."""
+    async def question(self, session: Session) -> dict:
+        """What the session last said, by its own record (`executors.lastsaid.last_said`; C8.12)."""
 
     async def last_response(self, session: Session) -> str | None:
         """The session's last response, as agent-deck parses it from its transcript; None when there is none."""
@@ -61,10 +60,6 @@ class Sources(Protocol):
     async def output(self, session: Session, known: str | None) -> Output:
         """The session's last response as `session output --json` gives it now (`read_output`), asked after by
         `known`, the `content_version` of the response that the caller keeps, or in full with None."""
-
-    async def identity(self, session: Session) -> dict | None:
-        """The launcher's `identity` for the session (C8.3), which a `question` read of it takes; None while no copy is
-        approved, and when the launcher fails or names another session."""
 
     def spool(self) -> Spool:
         """The spool of declared questions that these sources read (C8.12): the engine never names one."""
@@ -83,9 +78,10 @@ class LiveSources:
     """The sources on hera, or in the development fleet. One snapshot at a time: `state.json` keeps its reader's
     stamp, and the engine's ticks never overlap."""
 
-    def __init__(self, cfg: Config, catalog: Catalog, transcripts: Transcripts, run=run_json,
+    def __init__(self, cfg: Config, catalog: Catalog, last_said: Callable[[Session], Awaitable[dict]],
+                 run=run_json,
                  spool: Path | None = None) -> None:
-        self._cfg, self._catalog, self._transcripts, self._run = cfg, catalog, transcripts, run
+        self._cfg, self._catalog, self.question, self._run = cfg, catalog, last_said, run
         # The declared questions' spool (C8.12): the configuration's own (`spool_dir`), which in production is under
         # the home, unless one is given, as every test's is.
         self._spool = Spool(spool_dir(cfg) if spool is None else spool)
@@ -99,9 +95,6 @@ class LiveSources:
         stewards = await self.stewards()
         return Snapshot(now, self._state.last_good, view is not None, stewards,
                         self._catalog.sessions(), self._catalog.hosts(), self._state.status)
-
-    async def question(self, identity: dict, tool: str | None) -> dict:
-        return await self._transcripts.question(identity, tool)
 
     async def last_response(self, session: Session) -> str | None:
         """The session's last response by `read_output`, asked after by the `content_version` of the response kept
@@ -129,10 +122,6 @@ class LiveSources:
         """`read_output` for the session, by these sources' runner: the answer as it came, nothing of it kept here,
         since its caller keeps the response that `known` names."""
         return await read_output(self._cfg, self._run, session, known)
-
-    async def identity(self, session: Session) -> dict | None:
-        """The session's identity from the approved copy (`Transcripts.identity`): None while none is approved."""
-        return await self._transcripts.identity(session)
 
     def spool(self) -> Spool:
         return self._spool

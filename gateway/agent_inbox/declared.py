@@ -17,8 +17,8 @@ spool, for what its session says next. A dropped record changes nothing, and its
   in QUESTION_PACE_S, confirms it: `completed`, with a body that holds the response. Then the record whose ask that
   body holds word for word is accepted, the one with the latest `at` where it holds more than one, and every other
   record that the response could decide is `not_asked`. A record declared after the response waits for the next.
-- **Positive evidence only** (C1.8). A response with no timestamp, a read of it that failed, an identity that could
-  not be had, a `question` read that is `pending` or `held`, a launcher that failed, and a body that does not hold
+- **Positive evidence only** (C1.8). A response with no timestamp, a read of it that failed, a
+  `question` read that is `pending` or says `nothing`, and a body that does not hold
   the response each prove nothing: the record waits, and is read again.
 
 An accepted declaration with options is its `ask:` item (`shape.declared.shape_ask`), written with its row, which
@@ -117,8 +117,8 @@ from dataclasses import dataclass
 from agent_inbox.clock import parse_ts, ts
 from agent_inbox.context import Context
 from agent_inbox.currency import _letters, stands_undelivered
-from agent_inbox.executors.conductor import (DECLARED_KEY, REPLY_KEY, _with_reply, empty, following, made_chat,
-                                             reply_request, same_response)
+from agent_inbox.executors.conductor import (DECLARED_KEY, REPLY_KEY, _with_reply, empty, following, holds_words,
+                                             made_chat)
 from agent_inbox.executors.discussion import stored_message
 from agent_inbox.lifecycle import reopen, stream_of
 from agent_inbox.logrule import log_event
@@ -303,27 +303,24 @@ def sweep(ctx: Context, spool: Spool, now: float) -> list[Declaration]:
 class Reading:
     """What a `question` read of a session says for its declared questions (`reading`)."""
     kind: str  # `completed`, `pending` or `nothing`
-    request_id: str | None = None  # of a `completed` read: the request that the response answers
     message_id: str | None = None  # of a `completed` read: the response's own message
     body: str | None = None  # of a `completed` read: the response whole, every text block of it, as written
 
 
 def reading(result: dict) -> Reading:
     """What `result`, a `question` read (`Sources.question`), means for a declared question: the one place that says
-    so, and the one function to change should a Pi or Codex questionnaire report otherwise than C8.12 assumes (the
-    coordinator's ruling 13, whose second check stays open).
+    so.
 
-    `completed` with a `request_id`, a `message_id` and a `body` that are each text is `Reading("completed", ...)`:
-    the session's last response, complete. `pending` is `Reading("pending")`: the session is at work, or a question
-    of its own is open. `held`, a launcher's failure, a `completed` read that lacks one of the three, and anything
-    else are `Reading("nothing")`, which proves nothing."""
+    `completed` with a `message_id` and a `body` that are each text is `Reading("completed", ...)`: the session's
+    last response, complete. `pending` is `Reading("pending")`: the session is at work, or a question of its own is
+    open. A `completed` read that lacks either, and anything else, are `Reading("nothing")`, which proves nothing."""
     outcome = result.get("outcome") if isinstance(result, dict) else None
     if outcome == "pending":
         return Reading("pending")
     if outcome == "completed":
-        request_id, message_id, body = result.get("request_id"), result.get("message_id"), result.get("body")
-        if isinstance(request_id, str) and isinstance(message_id, str) and isinstance(body, str):
-            return Reading("completed", request_id, message_id, body)
+        message_id, body = result.get("message_id"), result.get("body")
+        if isinstance(message_id, str) and isinstance(body, str):
+            return Reading("completed", message_id, body)
     return Reading("nothing")
 
 
@@ -407,9 +404,8 @@ async def stands(ctx: Context, sources: Sources, row: sqlite3.Row, session: Sess
     its content are those that the row keeps of the last read that found it standing, and never for a read that
     carries no timestamp, which proves nothing by its content alone; that shortcut is the tick's alone, and a
     caller that gives `shortcut` false, the answer's check under the session's lock, has none: there only
-    `unchanged` stands without a `question` read (C8.12, "The answer", step 2). Otherwise the session's
-    identity and one `question` read are taken, with a `read_at` at most once in QUESTION_PACE_S for the session, an
-    identity that could not be had counting as the read made.
+    `unchanged` stands without a `question` read (C8.12, "The answer", step 2). Otherwise one
+    `question` read is taken, with a `read_at` at most once in QUESTION_PACE_S for the session.
 
     `readings`, where the caller keeps it, is each session's last `question` read for a declaration with the time
     it was made at, the judging's of a record that waits (`Declared._judge_session`) or an earlier call's of this
@@ -418,8 +414,8 @@ async def stands(ctx: Context, sources: Sources, row: sqlite3.Row, session: Sess
     first in each tick, starve no declaration that stands. With none made at `now`, None is the answer of a call
     that the pace holds back.
 
-    By that read (`reading`): `completed` with the row's `request_id` and `message_id`, the response stands;
-    `pending`, or `completed` with another request or another message, the session has moved on; anything else
+    By that read (`reading`): `completed` with the row's `message_id`, the response stands;
+    `pending`, or `completed` with another message, the session has moved on; anything else
     proves nothing. Where the response stands by a `question` read that this call made itself, after its own
     `session output` read, that `session output` read is then the one kept, the row's `response` taking its
     `content_version`, or where it has none the hash of its content and, where it has one that differs from the
@@ -447,17 +443,14 @@ async def stands(ctx: Context, sources: Sources, row: sqlite3.Row, session: Sess
     else:
         if read_at is not None:
             read_at[session.id] = now
-        identity = await sources.identity(session)
-        if identity is None:
-            return None
-        read, own = reading(await sources.question(identity, session.tool)), True
+        read, own = reading(await sources.question(session)), True
         if readings is not None:
             readings[session.id] = (now, read)
     if read.kind == "pending":
         return False
     if read.kind != "completed":
         return None
-    if (read.request_id, read.message_id) != (kept["request_id"], kept["message_id"]):
+    if read.message_id != kept["message_id"]:
         return False
     if not own:
         return True
@@ -522,15 +515,13 @@ def _come_again(db: sqlite3.Connection, row: sqlite3.Row, declared: dict, source
 
     A prose question's page, in the pane's format, is never one: the scanner's sight of the declared question is
     `_takes_page`'s, and a page that is folded is another asking. A message at the declared message's own time,
-    the response's timestamp, is that response. Else `executors.conductor.same_response` decides: for the reply to
-    a send whose poll named its request, by that request against the one that the row keeps, so that the same words
-    said again in answer to a later request are a next message; for any other, by its words."""
+    the response's timestamp, is that response, and so is one that holds its words
+    (`executors.conductor.holds_words`)."""
     if message["format"] == "pane":
         return False
     if message["at"] == declared["at"]:
         return True
-    request = reply_request(db, source_key[len(REPLY_KEY):]) if source_key.startswith(REPLY_KEY) else None
-    return same_response(json.loads(row["response"])["request_id"], request, declared["text"], message["text"])
+    return holds_words(declared["text"], message["text"])
 
 
 def _first_seq(message: dict) -> int | None:
@@ -620,9 +611,8 @@ class Declared:
     async def _judge_session(self, spool: Spool, session: Session, records: list[Declaration], now: float) -> None:
         """Judge `records`, those of `session`, by its last response (C8.12's step 5, "A completed
         response"). The response decides the records whose `at` its timestamp is at or after; with none, or with no
-        timestamp, no further read is made. For them the session's identity and one `question` read are taken, at
-        most once in QUESTION_PACE_S for the session, an identity that could not be had counting as the read made;
-        the read is kept with its time (`_question_read`) for the declared questions of the session that stand,
+        timestamp, no further read is made. For them one `question` read is taken, at most
+        once in QUESTION_PACE_S for the session; the read is kept with its time (`_question_read`) for the declared questions of the session that stand,
         which the tick's withdrawal judges after this and whose own read the pace would hold back (`stands`).
         Only a read that is `completed` (`reading`) with a body that holds the response (`_holds_response`) decides:
         of those records, the ones whose ask the body holds word for word (`holds_ask`) are candidates, the one with
@@ -638,10 +628,7 @@ class Declared:
         if last is not None and now - last < QUESTION_PACE_S:
             return
         self._question_at[session.id] = now
-        identity = await self.sources.identity(session)
-        if identity is None:
-            return
-        read = reading(await self.sources.question(identity, session.tool))
+        read = reading(await self.sources.question(session))
         self._question_read[session.id] = (now, read)
         if read.kind != "completed" or not _holds_response(out.content, read.body):
             return
@@ -672,7 +659,7 @@ class Declared:
         and after it `declare.capped`, with the record's id and the session's, where the cap took its
         time-sensitivity. A record already judged keeps the verdict it has: its file is removed again, and nothing
         is written or logged."""
-        response = {"timestamp": out.timestamp, "request_id": read.request_id, "message_id": read.message_id,
+        response = {"timestamp": out.timestamp, "message_id": read.message_id,
                     "content_version": out.version,
                     "content_sha256": _sha256(out.content) if out.version is None else None}
         verdict = "item" if declaration.options else "chat"
@@ -773,8 +760,7 @@ class Declared:
         (`_supersede_chat`); the chat as written, else None. The reply stays the chat's message, and the chat comes
         back with the session's next agent message (§7.3).
 
-        The reply is that response by `executors.conductor.same_response`: by the request that its send's poll
-        named against the one that the row keeps, where both are known, and else by its words, the item's context
+        The reply is that response by its words (`executors.conductor.holds_words`), the item's context
         being the response whole. It is judged at each tick while the declaration stands, after the replies are
         matched, so that it holds whichever came first, the reply or the acceptance. A chat out of the stream, one
         whose newest agent message came any other way, and a chat of a declaration that has ended are left as they
@@ -788,9 +774,8 @@ class Declared:
         newest, item = newest_message(db, chat_id, "agent"), get_item(db, row["item_id"])
         if newest is None or item is None or not newest[0].startswith(REPLY_KEY):
             return None
-        source_key, message = newest
-        if not same_response(json.loads(row["response"])["request_id"], reply_request(db, source_key[len(REPLY_KEY):]),
-                             item["context"], message["text"]):
+        message = newest[1]
+        if not holds_words(item["context"], message["text"]):
             return None
         return self._close(chat, "resolved_elsewhere", "superseded", now, None)
 

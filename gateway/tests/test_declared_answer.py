@@ -22,7 +22,6 @@ from agent_inbox.engine import Engine
 from agent_inbox.executors import conductor, declared, steward
 from agent_inbox.lifecycle import close
 from agent_inbox.readers.catalog import Catalog, HostState
-from agent_inbox.readers.transcripts import LAUNCHER_FAILED
 from agent_inbox.executors.declared import settle_cut_off
 from agent_inbox.receipts import line_receipt, record_receipt, with_receipt
 from agent_inbox.redelivery import DELAYS_S, read_waits
@@ -103,7 +102,7 @@ def again(ctx, n):
     a second after that, on both clocks: `(made, item)`."""
     t = CTX_NOW + 20 * n
     made = declare(ctx.sources.spool().path, ARGV, now=t)
-    said(ctx.sources, BODY, at=t + 4, version=f"v{n}", request=f"r{n}", message=f"m{n}")
+    said(ctx.sources, BODY, at=t + 4, version=f"v{n}", message=f"m{n}")
     ctx.clock.t = ctx.sources.now = t + 5
     run(ctx.engine.tick())
     return made, get_item(ctx.db, "ask:" + made["id"])
@@ -228,7 +227,7 @@ def test_the_response_is_read_under_the_lock_whatever_the_10_s_pace(tmp_path):
     ctx, made, item = declared_poll(tmp_path)                    # the accepting `question` read was made 0 s ago
     ctx.sources.calls.clear()
     answer(ctx, item, "A")
-    assert [call[0] for call in ctx.sources.calls if call[0] in READS] == ["output", "identity", "question"]
+    assert [call[0] for call in ctx.sources.calls if call[0] in READS] == ["output", "question"]
     assert len(sends(ctx)) == 1 and [argv[2] for argv, _ in ctx.calls][:2] == ["output", "send"]   # then the send's own, then the send
     quiet, _, item2 = declared_poll(tmp_path / "unchanged")
     stood(quiet.sources); quiet.sources.calls.clear()
@@ -240,13 +239,13 @@ def test_a_session_whose_output_carries_no_version_gets_the_question_read_at_the
     ctx.sources.transcripts[ARES] = dict(GONE)                   # its last response the same, by time and content; the session at work
     ctx.sources.calls.clear()
     answer(ctx, item, "A")
-    assert [call[0] for call in ctx.sources.calls if call[0] in READS] == ["output", "identity", "question"]    # the tick's shortcut is not the answer's
+    assert [call[0] for call in ctx.sources.calls if call[0] in READS] == ["output", "question"]    # the tick's shortcut is not the answer's
     assert sends(ctx) == [] and (receipt(ctx)["state"], receipt(ctx)["code"]) == ("refused", "changed")
     assert (now_item(ctx, item)["state"], now_item(ctx, item)["stream"]) == ("refused", None)
     quiet, _, item2 = declared_poll(tmp_path / "stands", version=None)
     quiet.sources.calls.clear()
     answer(quiet, item2, "A")                                    # and where that read says the response stands, the label goes
-    assert [call[0] for call in quiet.sources.calls if call[0] in READS] == ["output", "identity", "question"]
+    assert [call[0] for call in quiet.sources.calls if call[0] in READS] == ["output", "question"]
     assert sends(quiet) == [(SEND_ARGV, "Push now")] and now_item(quiet, item2)["state"] == "answered"
     held, _, item3 = declared_poll(tmp_path / "held", version=None)
     held.sources.transcripts[ARES] = {"outcome": "held", "reason": "x"}
@@ -261,9 +260,8 @@ def test_a_context_with_no_sources_types_nothing(tmp_path):
     assert (now_item(ctx, item)["state"], verdict_of(ctx, made["id"])["ended_at"]) == ("open", None)
 
 UNPROVED = {"question_held": lambda s: s.transcripts.update({ARES: {"outcome": "held", "reason": "x"}}),
-            "launcher_failed": lambda s: s.transcripts.update({ARES: dict(LAUNCHER_FAILED)}),
-            "output_failed": lambda s: s.outputs.update({ARES: Output("failed")}),
-            "identity_failed": lambda s: s.identities.update({ARES: None})}
+            "nothing_read": lambda s: s.transcripts.update({ARES: {"outcome": "nothing"}}),
+            "output_failed": lambda s: s.outputs.update({ARES: Output("failed")})}
 
 @pytest.mark.parametrize("read", sorted(UNPROVED))
 def test_reads_that_prove_nothing_send_nothing_and_put_the_item_back(tmp_path, read):
@@ -277,7 +275,7 @@ def test_reads_that_prove_nothing_send_nothing_and_put_the_item_back(tmp_path, r
     assert (after["state"], after["stream"], after["reason"]) == ("open", "blocking", None)
     assert after["marks"]["returned"] is True                    # put back as it was: it comes back no second time
     assert verdict_of(ctx, made["id"])["ended_at"] is None       # its question stands: it can be answered again
-    stood(ctx.sources); ctx.sources.identities.clear()           # and it is, once a read proves the response again
+    stood(ctx.sources)           # and it is, once a read proves the response again
     said(ctx.sources, BODY, at=CTX_NOW - 2, version="v2")
     assert answer(ctx, after, "B")[0] == 202
     assert sends(ctx) == [(SEND_ARGV, "Hold")] and now_item(ctx, item)["state"] == "answered"

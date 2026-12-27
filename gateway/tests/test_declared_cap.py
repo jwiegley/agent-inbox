@@ -28,7 +28,7 @@ def accept(ctx, engine, sources, spool, argv, n):
     """One more declaration of ARES's, its n-th: declared at CTX_NOW + 20 n, said 4 s later, judged a second after that."""
     t = CTX_NOW + 20 * n
     made = declare(spool.path, argv, now=t)
-    said(sources, "So.\n\n" + argv[1], at=t + 4, version=f"v{n}", request=f"r{n}", message=f"m{n}")
+    said(sources, "So.\n\n" + argv[1], at=t + 4, version=f"v{n}", message=f"m{n}")
     tick_at(ctx, engine, sources, t + 5)
     return made
 

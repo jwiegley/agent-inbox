@@ -8,6 +8,7 @@ import copy
 import dataclasses
 import hashlib
 import io
+import functools
 import json
 import os
 import re
@@ -63,7 +64,8 @@ from agent_inbox.pairing import roster as roster_of
 from agent_inbox.readers.catalog import Catalog, HostState
 from agent_inbox.readers.run import RunResult, TextResult, run_json
 from agent_inbox.readers.scanstate import StateView
-from agent_inbox.readers.transcripts import LAUNCHER_FAILED, Transcripts
+from agent_inbox.executors.lastsaid import last_said
+from agent_inbox.readers.transcripts import LAUNCHER_FAILED
 from agent_inbox.receipts import HA_DEVICE, new_receipt
 from agent_inbox.routercopy import COPY_FILES, COPY_KEY, STORES, CopyInfo, approve, current
 from agent_inbox.server import build_context
@@ -524,8 +526,7 @@ def fixture_sources(ctx: Context) -> LiveSources:
     directory, whatever its environment, so that a production context's engine never lists the one under the home
     (phase 2D, Task 7a)."""
     refuse = fake_runner({}, [])
-    return LiveSources(ctx.cfg, ctx.catalog, Transcripts(ctx.cfg, lambda: ctx.cfg.router_copy_dir, run=refuse),
-                       run=refuse, spool=ctx.cfg.state_dir / "declarations")
+    return LiveSources(ctx.cfg, ctx.catalog, functools.partial(last_said, ctx), run=refuse, spool=ctx.cfg.state_dir / "declarations")
 
 
 # The approved copy as a stub that answers each executor's call through the real launcher as the director answers it

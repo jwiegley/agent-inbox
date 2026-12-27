@@ -102,7 +102,7 @@ def test_the_chat_asks_what_its_declared_message_asks(tmp_path):
     assert (chat["state"], chat["reason"], chat["source"], chat["chat"]["route"]) == ("open", None, "conductor", "conductor")
     row = verdict_of(ctx, made["id"])                            # and the row holds what Task 7a's holds
     assert (row["session_id"], row["at"], row["judged_at"], json.loads(row["record"])) == (ARES, CTX_NOW, CTX_NOW + 5, made)
-    assert json.loads(row["response"]) == {"timestamp": CTX_NOW + 4, "request_id": "r1", "message_id": "m1", "content_version": "v1",
+    assert json.loads(row["response"]) == {"timestamp": CTX_NOW + 4, "message_id": "m1", "content_version": "v1",
                                            "content_sha256": None}
 
 def test_a_declaration_that_says_neither_leaves_the_chat_out_of_the_blocking_run(tmp_path):
@@ -161,7 +161,7 @@ def test_each_declaration_that_makes_a_chat_notify_is_an_arrival_of_its_own(tmp_
     for n in range(2):
         t = CTX_NOW + 100 * n
         declare(sources.spool().path, [*CANARY, "--blocking"], now=t)
-        said(sources, SAID, at=t + 4, version=f"v{n}", request=f"r{n}", message=f"m{n}"); tick_at(ctx, engine, sources, t + 5)
+        said(sources, SAID, at=t + 4, version=f"v{n}", message=f"m{n}"); tick_at(ctx, engine, sources, t + 5)
         assert arrivals(ctx) == [("waiting", False)] and seen_at(ctx) == t + 5     # an arrival again, from the acceptance
         ha_due(ctx)                                              # 20 s on: it falls due, and is posted under the chat's tag
         assert len(notified()) == n + 1 and arrivals(ctx) == [("settled", False)]
@@ -173,7 +173,7 @@ def test_a_time_sensitive_declaration_is_an_arrival_too(tmp_path):
     declare(sources.spool().path, [*CANARY, "--blocking"], now=CTX_NOW)          # the chat notifies once, as a blocking one
     said(sources, SAID, at=CTX_NOW + 4); tick_at(ctx, engine, sources, CTX_NOW + 5); ha_due(ctx)
     declare(sources.spool().path, [*CANARY, "--time-sensitive"], now=CTX_NOW + 100)      # and again for one that blocks nothing
-    said(sources, SAID, at=CTX_NOW + 104, version="v2", request="r2", message="m2"); tick_at(ctx, engine, sources, CTX_NOW + 105)
+    said(sources, SAID, at=CTX_NOW + 104, version="v2", message="m2"); tick_at(ctx, engine, sources, CTX_NOW + 105)
     assert arrivals(ctx) == [("waiting", False)]
     ha_due(ctx)
     chat = get_item(ctx.db, CHAT)
@@ -195,7 +195,7 @@ def test_a_second_declaration_whose_page_came_first_is_an_arrival_though_nothing
     sources.hosts = dict(HERA_UP)                                # ended (Task 9). The page comes first: the changed chat's fresh card (C7.8)
     asked_at, t, before, shown = t + 24, ctx.clock.t, get_item(ctx.db, CHAT), len(notified())
     sources.state_changed = False
-    said(sources, "Noted.\n\n" + NEXT, at=asked_at, version="v2", request="r2", message="m2")
+    said(sources, "Noted.\n\n" + NEXT, at=asked_at, version="v2", message="m2")
     tick_at(ctx, engine, sources, t + 5)                         # the second is accepted: it says what the first said, and adds
     assert verdict_of(ctx, second["id"])["verdict"] == "chat" and get_item(ctx.db, CHAT) == before     # no message: the chat is as it was
     assert arrivals(ctx) == [("waiting", False)] and seen_at(ctx) == t + 5   # its row kept, and waiting again in that transaction
@@ -282,7 +282,7 @@ def test_a_declaration_that_says_neither_is_no_arrival(tmp_path):
 def test_a_second_declaration_on_a_chat_ends_the_first_and_takes_its_prior(tmp_path):
     ctx, engine, sources, spool, first = accepted_chat(tmp_path, "--blocking")
     second = declare(spool.path, ["--ask", "And which one after that?", "--blocking"], now=CTX_NOW + 20)
-    said(sources, "Noted.\n\nAnd which one after that?", at=CTX_NOW + 24, version="v2", request="r2", message="m2")
+    said(sources, "Noted.\n\nAnd which one after that?", at=CTX_NOW + 24, version="v2", message="m2")
     tick_at(ctx, engine, sources, CTX_NOW + 25)
     one, two = verdict_of(ctx, first["id"]), verdict_of(ctx, second["id"])
     assert (one["ended_at"], two["ended_at"], standing(ctx.db, CHAT)["id"]) == (CTX_NOW + 25, None, second["id"])
@@ -297,14 +297,14 @@ def test_a_second_declaration_on_a_chat_ends_the_first_and_takes_its_prior(tmp_p
 def test_a_second_declaration_keeps_the_risk_of_its_own_question_as_what_stood_before(tmp_path):
     ctx, engine, sources, spool, first = accepted_chat(tmp_path, "--blocking")    # the canary: routine by its own rules
     second = declare(spool.path, ["--ask", PUSH, "--blocking"], now=CTX_NOW + 20)        # the vocabulary protects this one
-    said(sources, "It passes.\n\n" + PUSH, at=CTX_NOW + 24, version="v2", request="r2", message="m2")
+    said(sources, "It passes.\n\n" + PUSH, at=CTX_NOW + 24, version="v2", message="m2")
     tick_at(ctx, engine, sources, CTX_NOW + 25)
     one, two = priors(ctx, first, second)
     assert "risk" not in one and "risk" not in two and one == two            # no row keeps a risk: it is never put back
     chat = get_item(ctx.db, CHAT)
     assert (chat["risk"], chat["ask"], undecorate(chat, two)["risk"]) == (PUSH_RISK, PUSH, PUSH_RISK)    # ended, no lower
     third = declare(spool.path, ["--ask", NEXT, "--risky"], now=CTX_NOW + 40)       # and a routine one after it
-    said(sources, "Pushed.\n\n" + NEXT, at=CTX_NOW + 44, version="v3", request="r3", message="m3")
+    said(sources, "Pushed.\n\n" + NEXT, at=CTX_NOW + 44, version="v3", message="m3")
     tick_at(ctx, engine, sources, CTX_NOW + 45)
     chat = get_item(ctx.db, CHAT)                                # is not kept protected by the question before it
     assert chat["risk"] == {"level": "risky", "rule": "declared-risky", "context_word": None}
@@ -324,7 +324,7 @@ def test_a_second_declaration_whose_page_came_first_keeps_the_paged_questions_ri
     assert paged["risk"] == {**PUSH_RISK, "rule": "declared-protected" if "--protected" in first_says else PUSH_RISK["rule"]}
     assert (own_risk(paged), paged["ask"], verdict_of(ctx, second["id"])) == (PUSH_RISK, PUSH, None)
     sources.state_changed = False
-    said(sources, "It passes.\n\n" + PUSH, at=CTX_NOW + 24, version="v2", request="r2", message="m2")
+    said(sources, "It passes.\n\n" + PUSH, at=CTX_NOW + 24, version="v2", message="m2")
     tick_at(ctx, engine, sources, CTX_NOW + 31)
     one, two = priors(ctx, first, second)
     assert (verdict_of(ctx, first["id"])["ended_at"], standing(ctx.db, CHAT)["id"]) == (CTX_NOW + 31, second["id"])
@@ -349,7 +349,7 @@ def test_a_response_that_joins_behind_a_newer_message_keeps_that_messages_risk(t
     under = get_item(ctx.db, CHAT)["risk"]
     assert under == {**PUSH_RISK, "rule": "declared-protected" if "--protected" in first_says else PUSH_RISK["rule"]}
     second = declare(spool.path, ["--ask", NEXT, "--blocking"], now=CTX_NOW + 20)
-    said(sources, "Noted.\n\n" + NEXT, at=CTX_NOW + 24, version="v2", request="r2", message="m2")
+    said(sources, "Noted.\n\n" + NEXT, at=CTX_NOW + 24, version="v2", message="m2")
     tick_at(ctx, engine, sources, CTX_NOW + 35)                  # its response is older than that message, and joins behind it
     one, two = priors(ctx, first, second)
     chat = get_item(ctx.db, CHAT)
@@ -390,7 +390,7 @@ def test_no_risk_is_kept_in_prior_and_none_that_a_row_holds_is_put_back(tmp_path
 def test_a_second_declaration_carries_only_what_it_declares(tmp_path):
     ctx, engine, sources, spool, first = accepted_chat(tmp_path, "--blocking", "--risky", "--deadline", "1h", "--time-sensitive")
     declare(spool.path, ["--ask", "And which one after that?"], now=CTX_NOW + 20)        # it says none of them
-    said(sources, "Noted.\n\nAnd which one after that?", at=CTX_NOW + 24, version="v2", request="r2", message="m2")
+    said(sources, "Noted.\n\nAnd which one after that?", at=CTX_NOW + 24, version="v2", message="m2")
     tick_at(ctx, engine, sources, CTX_NOW + 25)
     chat = get_item(ctx.db, CHAT)
     assert (chat["shape"], chat["blocking"], chat["stream"]) == ("declared", PLAIN, "rest")
@@ -412,7 +412,7 @@ def test_a_chat_done_for_now_comes_back_with_the_declared_question(tmp_path):
     put_item(ctx.db, close(chat, "done_for_now", "done_for_now", CTX_NOW + 8, ctx.cfg.tz), CTX_NOW + 8, ctx.tag_key)
     assert open_ids(ctx) == []
     declare(spool.path, ["--ask", "And which one after that?", "--blocking"], now=CTX_NOW + 20)
-    said(sources, "Noted.\n\nAnd which one after that?", at=CTX_NOW + 24, version="v2", request="r2", message="m2")
+    said(sources, "Noted.\n\nAnd which one after that?", at=CTX_NOW + 24, version="v2", message="m2")
     tick_at(ctx, engine, sources, CTX_NOW + 25)
     chat = get_item(ctx.db, CHAT)
     assert (chat["state"], chat["reason"], chat["stream"], chat["chat"]["turn"]) == ("open", None, "blocking", "john")
@@ -427,7 +427,7 @@ def test_a_response_older_than_the_chats_newest_message_joins_behind_it(tmp_path
         put_item(ctx.db, chat, CTX_NOW + 30, ctx.tag_key)
         put_message(ctx.db, reply, CTX_NOW + 30, REPLY_KEY + "test", False)
     second = declare(spool.path, ["--ask", "And which one after that?", "--blocking"], now=CTX_NOW + 20)
-    said(sources, "Noted.\n\nAnd which one after that?", at=CTX_NOW + 24, version="v2", request="r2", message="m2")
+    said(sources, "Noted.\n\nAnd which one after that?", at=CTX_NOW + 24, version="v2", message="m2")
     tick_at(ctx, engine, sources, CTX_NOW + 35)                  # its response is older than that message
     chat = get_item(ctx.db, CHAT)
     assert verdict_of(ctx, second["id"])["verdict"] == "chat" and message_count(ctx, CHAT, "agent") == 3
@@ -461,7 +461,7 @@ def test_a_record_judged_already_changes_nothing_on_its_chat(tmp_path):
     ctx, engine, sources, spool, made = accepted_chat(tmp_path, "--blocking")
     chat, row = get_item(ctx.db, CHAT), dict(verdict_of(ctx, made["id"]))
     (spool.path / (made["id"] + ".json")).write_text(json.dumps(made))           # its file, written again under the same id
-    engine._accept(spool, from_json(made), SESSIONS[ARES], engine._outputs[ARES], Reading("completed", "r1", "m1", SAID), CTX_NOW + 9)
+    engine._accept(spool, from_json(made), SESSIONS[ARES], engine._outputs[ARES], Reading("completed", "m1", SAID), CTX_NOW + 9)
     assert get_item(ctx.db, CHAT) == chat and dict(verdict_of(ctx, made["id"])) == row and message_count(ctx, CHAT, "agent") == 1
     assert not (spool.path / (made["id"] + ".json")).exists()
 

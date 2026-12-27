@@ -19,7 +19,6 @@ from agent_inbox.executors.discussion import delivery
 from agent_inbox.lifecycle import close, mark_read, stream_of
 from agent_inbox.model import blank_message
 from agent_inbox.readers.catalog import HostState
-from agent_inbox.readers.transcripts import LAUNCHER_FAILED
 from agent_inbox.receipts import HA_DEVICE
 from agent_inbox.shape.declared import PRIOR
 from agent_inbox.sources import Output
@@ -39,7 +38,7 @@ IDENTITY = {"session": ARES, "tool": "claude"}         # the launcher's identity
 SEND = "5d2c8e1f-6b10-4c1d-8b8e-0f8e5a529a77"          # the id of the send that `sent_row` makes
 NEEDS_PANE = {"enabled": False, "via": None, "reason": "Answer at the terminal: ares-pipeline on hera"}       # C1.2: an escape present and disabled
 SESSIONS_CHAT = {"enabled": True, "via": "conductor", "reason": None}                  # the session's chat, by the direct route
-READS = ("output", "identity", "question")
+READS = ("output", "question")
 FAILED = {"test_the_close_for_johns_message_and_the_drop_of_its_hold_are_one_transaction": ["withdraw.failed"]}   # its evidence is made to fail
 
 @pytest.fixture(autouse=True)
@@ -102,11 +101,10 @@ def johns_message_that_names_no_winner(ctx, at, via, state):
                "delivery": None if state is None else {**delivery(state, None), "sent_at": ts(at + 1) if state == "sent" else None}}
     put_message(ctx.db, message, at, "john:" + message["message_id"], False)
 
-def sent_row(ctx, *, op="message", item_id=None, message_id=None, sent_at=CTX_NOW + 6, request=None):
+def sent_row(ctx, *, op="message", item_id=None, message_id=None, sent_at=CTX_NOW + 6):
     """A send of the gateway's direct route to ARES, typed and awaiting its reply, as `executors.conductor` leaves its
-    row of `conductor_sends`: `sent` at `sent_at`, with the identity and the baseline that its polls read from, and,
-    with `request`, the request that a poll has learned for it. The send's id."""
-    baseline = {"identity": IDENTITY, "state": {"cursor": 0}, **({} if request is None else {"request_id": request})}
+    row of `conductor_sends`: `sent` at `sent_at`, with the identity and the baseline that its polls read from. The send's id."""
+    baseline = {"identity": IDENTITY, "state": {"cursor": 0}}
     with txn(ctx.db):
         ctx.db.execute("INSERT INTO conductor_sends (send_id, session_id, chat_id, message_id, item_id, op, prompt, baseline, sent_at, "
                        "state, reply_message_id, hold_id, device_id, created_at) VALUES (?, ?, ?, ?, ?, ?, 'x', ?, ?, 'sent', NULL, NULL, NULL, ?)",
@@ -151,15 +149,14 @@ def test_unchanged_says_the_response_stands_and_costs_no_question_read(tmp_path)
 
 def test_a_moved_version_under_the_same_response_withdraws_nothing(tmp_path):
     ctx, engine, sources, spool, made = accepted_ask(tmp_path)
-    said(sources, BODY, at=CTX_NOW + 4, version="v2", request="r1", message="m1")        # a hook's record moved the transcript
+    said(sources, BODY, at=CTX_NOW + 4, version="v2", message="m1")        # a hook's record moved the transcript
     tick_at(ctx, engine, sources, CTX_NOW + 20)
     assert ask_item(ctx, made)["state"] == "open"
     assert json.loads(verdict_of(ctx, made["id"])["response"])["content_version"] == "v2"   # kept, so the next tick reads unchanged
     tick_at(ctx, engine, sources, CTX_NOW + 25)
     assert [call for call in sources.calls if call[0] == "output"][-1] == ("output", ARES, "v2")
 
-@pytest.mark.parametrize("read", [dict(outcome="pending"), dict(outcome="completed", request_id="r2", message_id="m9", body="x"),
-                                  dict(outcome="completed", request_id="r1", message_id="m2", body="x")])
+@pytest.mark.parametrize("read", [dict(outcome="pending"), dict(outcome="completed", message_id="m2", body="x")])
 def test_a_session_that_moved_on_resolves_the_item_in_the_session(tmp_path, read):
     ctx, engine, sources, spool, made = accepted_ask(tmp_path)
     moved(sources, read); tick_at(ctx, engine, sources, CTX_NOW + 20)
@@ -167,7 +164,7 @@ def test_a_session_that_moved_on_resolves_the_item_in_the_session(tmp_path, read
     assert (item["state"], item["reason"]["code"], item["reason"]["text"]) == ("resolved_elsewhere", "resolved_in_session", "Resolved in the session")
     assert (item["reason"]["at"], verdict_of(ctx, made["id"])["ended_at"]) == (ts(CTX_NOW + 20), CTX_NOW + 20)
 
-@pytest.mark.parametrize("read", [dict(outcome="held", reason="x"), dict(LAUNCHER_FAILED), dict(outcome="completed"), None])
+@pytest.mark.parametrize("read", [dict(outcome="held", reason="x"), {"outcome": "nothing"}, dict(outcome="completed"), None])
 def test_a_read_that_proves_nothing_leaves_the_item(tmp_path, read):
     ctx, engine, sources, spool, made = accepted_ask(tmp_path)
     if read is None:
@@ -209,7 +206,7 @@ def test_a_versionless_read_that_stands_is_kept_by_its_own_time_and_read_no_more
     assert ask_item(ctx, made)["since"] == ts(CTX_NOW + 4)
     said(sources, BODY, at=CTX_NOW + 4, version="v7"); tick_at(ctx, engine, sources, CTX_NOW + 60)   # a read with a version: its version kept
     assert json.loads(verdict_of(ctx, made["id"])["response"]) == {
-        "timestamp": CTX_NOW + 4, "request_id": "r1", "message_id": "m1", "content_version": "v7", "content_sha256": None}
+        "timestamp": CTX_NOW + 4, "message_id": "m1", "content_version": "v7", "content_sha256": None}
 
 def test_a_versionless_read_with_no_timestamp_is_never_the_one_kept_and_is_read_again_at_each_10_s(tmp_path):
     ctx, engine, sources, spool = scene(tmp_path)
@@ -241,11 +238,11 @@ def test_a_reused_question_read_that_confirms_keeps_no_version_of_an_output_read
     kept = json.loads(verdict_of(ctx, made["id"])["response"])
     by_version(sources)
     sources.outputs[ARES] = Output("read", "Something later.", "v9", CTX_NOW + 30)      # what the item's own read finds, made after
-    sources.transcripts[ARES] = {"outcome": "completed", "request_id": "r1", "message_id": "m1", "body": "x"}     # the judging's `question` read
+    sources.transcripts[ARES] = {"outcome": "completed", "message_id": "m1", "body": "x"}     # the judging's `question` read
     tick_at(ctx, engine, sources, CTX_NOW + 31)                  # that read says r1/m1: the response stands by it (M2)
     assert ask_item(ctx, made)["state"] == "open" and question_calls(sources) == 2       # the accepting read and the judging's
     assert json.loads(verdict_of(ctx, made["id"])["response"]) == kept                   # and v9 was read after it: not kept (G3)
-    sources.transcripts[ARES] = {"outcome": "completed", "request_id": "r2", "message_id": "m2", "body": "x"}     # the session had moved on
+    sources.transcripts[ARES] = {"outcome": "completed", "message_id": "m2", "body": "x"}     # the session had moved on
     tick_at(ctx, engine, sources, CTX_NOW + 41)                  # asked after v1, the read is not `unchanged`, and a new read decides
     assert [call for call in sources.calls if call[0] == "output"][-1] == ("output", ARES, "v1")
     assert ask_item(ctx, made)["reason"]["code"] == "resolved_in_session"
@@ -271,7 +268,7 @@ def test_a_question_read_of_an_earlier_tick_serves_no_later_one(tmp_path):
     ctx, engine, sources, spool, made = accepted_ask(tmp_path)
     declare(spool.path, ["--ask", "Second?", "--option", "A|Now", "--option", "B|Later"], now=CTX_NOW + 8)
     sources.outputs[ARES] = Output("read", "Something later.", "v9", CTX_NOW + 30)
-    sources.transcripts[ARES] = {"outcome": "completed", "request_id": "r1", "message_id": "m1", "body": "x"}     # a body that confirms no response
+    sources.transcripts[ARES] = {"outcome": "completed", "message_id": "m1", "body": "x"}     # a body that confirms no response
     tick_at(ctx, engine, sources, CTX_NOW + 31)                  # the judging's read: for the item, its response stands by it
     assert ask_item(ctx, made)["state"] == "open"
     engine._question_read[ARES] = (CTX_NOW + 31, declared.Reading("pending"))        # were that read `pending`, kept from that tick,
@@ -343,7 +340,7 @@ def test_a_message_the_chat_held_already_is_no_next_message_and_the_one_after_it
     reply = {**blank_message(CHAT, None, "agent", ts(CTX_NOW + 30)), "text": "A reply the direct route matched."}
     put_message(ctx.db, reply, CTX_NOW + 30, "reply:send:test", False)       # stamped when the gateway read it, no tick since
     second = declare(spool.path, ["--ask", "And which one after that?", "--blocking"], now=CTX_NOW + 20)
-    said(sources, "Noted.\n\nAnd which one after that?", at=CTX_NOW + 24, version="v2", request="r2", message="m2")
+    said(sources, "Noted.\n\nAnd which one after that?", at=CTX_NOW + 24, version="v2", message="m2")
     tick_at(ctx, engine, sources, CTX_NOW + 35)                  # its response is older than that message, and joins behind it
     stood(sources, "v2"); tick_at(ctx, engine, sources, CTX_NOW + 40)
     assert newest_message(ctx.db, CHAT, "agent")[0] == "reply:send:test"
@@ -371,7 +368,7 @@ def test_a_page_that_came_first_stands_as_the_declared_message_until_the_next_qu
 def test_a_second_declaration_on_a_chat_leaves_it_derived_when_it_ends(tmp_path):
     ctx, engine, sources, spool, first = accepted_chat(tmp_path, "--blocking")
     second = declare(spool.path, ["--ask", "And which one after that?", "--blocking"], now=CTX_NOW + 20)
-    said(sources, "Noted.\n\nAnd which one after that?", at=CTX_NOW + 24, version="v2", request="r2", message="m2")
+    said(sources, "Noted.\n\nAnd which one after that?", at=CTX_NOW + 24, version="v2", message="m2")
     tick_at(ctx, engine, sources, CTX_NOW + 25)
     assert get_item(ctx.db, CHAT)["blocking"] == {"value": True, "how": "declared", "blocks": None}
     johns_message_sent(ctx, ARES, at=CTX_NOW + 30); stood(sources, "v2")
@@ -415,7 +412,7 @@ def test_a_later_declaration_of_the_session_supersedes_its_open_ask_items(tmp_pa
     for case, argv in (("as_an_item", ["--ask", "Second?", "--option", "A|Now", "--option", "B|Later"]), ("on_its_chat", ["--ask", "Second?"])):
         ctx, engine, sources, spool, made = accepted_ask(tmp_path / case)
         second = declare(spool.path, argv, now=CTX_NOW + 20)
-        said(sources, "So.\n\nSecond?", at=CTX_NOW + 24, version="v2", request="r2", message="m2")
+        said(sources, "So.\n\nSecond?", at=CTX_NOW + 24, version="v2", message="m2")
         tick_at(ctx, engine, sources, CTX_NOW + 25)
         first = ask_item(ctx, made)
         assert (first["state"], first["reason"]["code"], first["reason"]["text"]) == ("resolved_elsewhere", "superseded", "Superseded"), case
@@ -426,7 +423,7 @@ def test_a_later_declaration_leaves_a_marked_read_item_marked_read_and_ends_its_
     read, at = mark_read(ask_item(ctx, made), CTX_NOW + 6, ctx.cfg.tz, noise=False)
     put_item(ctx.db, read, CTX_NOW + 6, ctx.tag_key); set_return_at(ctx.db, read["id"], at)
     declare(spool.path, ["--ask", "Second?"], now=CTX_NOW + 20)
-    said(sources, "So.\n\nSecond?", at=CTX_NOW + 24, version="v2", request="r2", message="m2")
+    said(sources, "So.\n\nSecond?", at=CTX_NOW + 24, version="v2", message="m2")
     tick_at(ctx, engine, sources, CTX_NOW + 25)
     first = ask_item(ctx, made)
     assert (first["state"], first["reason"]["code"], verdict_of(ctx, made["id"])["ended_at"]) == ("marked_read", "marked_read", CTX_NOW + 25)
@@ -672,12 +669,12 @@ def test_an_unread_held_when_the_declaration_ends_leaves_the_item_marked_read(tm
     assert [(e["event"], e["target"]) for e in events(caplog) if e["event"].startswith("unread.")] == [
         ("unread.declaration_ended", "ask:" + made["id"])]
 
-@pytest.mark.parametrize("op, polls", [("message", {"request_id": "r1"}), ("answer", {"request_id": "r1"}), ("message", {})])
-def test_the_declared_response_matched_as_a_sends_reply_is_stored_once_and_ends_nothing(tmp_path, op, polls):
+@pytest.mark.parametrize("op", ["message", "answer"])
+def test_the_declared_response_matched_as_a_sends_reply_is_stored_once_and_ends_nothing(tmp_path, op):
     ctx, engine, sources, spool = scene(tmp_path)                # the parked finding of Task 9: John messages the session, or
     blocking = declare(spool.path, [*CANARY, "--blocking"], now=CTX_NOW + 3)     # answers a poll of it, and its reply is a declared question
     sent_row(ctx, op=op, item_id="ask:" + "0" * 8 if op == "answer" else None, sent_at=CTX_NOW + 2)
-    polled(ctx, {"outcome": "completed", "content": SAID, **polls})          # the turn that answers the send: the response itself
+    polled(ctx, {"outcome": "completed", "content": SAID})          # the turn that answers the send: the response itself
     said(sources, SAID, at=CTX_NOW + 4); tick_at(ctx, engine, sources, CTX_NOW + 5)      # judged first, then the reply is matched
     chat, row = get_item(ctx.db, CHAT), verdict_of(ctx, blocking["id"])
     assert message_count(ctx, CHAT, "agent") == 1 and newest_message(ctx.db, CHAT, "agent")[0] == "declared:" + blocking["id"]
@@ -687,17 +684,9 @@ def test_the_declared_response_matched_as_a_sends_reply_is_stored_once_and_ends_
     stood(sources); tick_at(ctx, engine, sources, CTX_NOW + 10)
     assert (get_item(ctx.db, CHAT)["shape"], verdict_of(ctx, blocking["id"])["ended_at"]) == ("declared", None)
 
-def test_a_reply_to_another_request_that_says_the_same_words_is_the_agents_next_message(tmp_path):
-    ctx, engine, sources, spool, made = accepted_chat(tmp_path, "--blocking")    # its response answers the request r1
-    sent_row(ctx, sent_at=CTX_NOW + 6)
-    polled(ctx, {"outcome": "completed", "content": SAID, "request_id": "r2"})   # asked again, word for word, in answer to a later one
-    stood(sources); tick_at(ctx, engine, sources, CTX_NOW + 10)
-    assert message_count(ctx, CHAT, "agent") == 2 and newest_message(ctx.db, CHAT, "agent")[0] == "reply:send:" + SEND
-    assert (get_item(ctx.db, CHAT)["shape"], verdict_of(ctx, made["id"])["ended_at"]) == ("derived", CTX_NOW + 10)
-
 @pytest.mark.parametrize("key, text, ends", [
     ("turn:d1:t9", "Checking the two.\n\n" + SAID, False),       # a bound chat's discussion turn of the same response: its words
-    ("reply:send:" + SEND, SAID.replace("\n\n", "\n"), False),    # a reply stored before, its send's request never learned
+    ("reply:send:" + SEND, SAID.replace("\n\n", "\n"), False),    # a reply stored before
     ("turn:d1:t9", "Two are free. Which rack?", True)])           # other words: the agent's next message
 def test_a_message_that_holds_the_declared_responses_words_is_not_the_agents_next(tmp_path, key, text, ends):
     ctx, engine, sources, spool, made = accepted_chat(tmp_path, "--blocking")
@@ -710,15 +699,15 @@ def test_a_message_that_holds_the_declared_responses_words_is_not_the_agents_nex
 # question with options makes the `ask:` item, and its chat, whose newest agent message is that reply, leaves the
 # stream `superseded` while the item's declaration stands, in whichever order the reply and the acceptance come.
 
-def asked_in_a_reply(tmp_path, request="r1", text=BODY):
+def asked_in_a_reply(tmp_path, text=BODY):
     """ARES's chat stored, in the stream, a send of the gateway's to it awaiting its reply (`sent_row`), C8.12's
     example declared after the send, and the session's next response `text`, which each poll of the send's reply
-    gives as answering `request`: the scene, the record still waiting."""
+    gives: the scene, the record still waiting."""
     ctx, engine, sources, spool = scene(tmp_path, fleet=True)
     blocking_chat(ctx)
     sent_row(ctx, sent_at=CTX_NOW + 1)
     made = declare(spool.path, ARGV, now=CTX_NOW + 2)
-    polled(ctx, {"outcome": "completed", "content": text, **({} if request is None else {"request_id": request})})
+    polled(ctx, {"outcome": "completed", "content": text})
     return ctx, engine, sources, spool, made
 
 def chat_state(ctx):
@@ -727,9 +716,8 @@ def chat_state(ctx):
 
 SUPERSEDED = ("resolved_elsewhere", None, "superseded")
 
-@pytest.mark.parametrize("request_id", ["r1", None])             # known by its request, or, where no poll named one, by its words
-def test_a_chat_whose_reply_is_the_declared_poll_leaves_the_stream_when_the_reply_is_matched_after_the_acceptance(tmp_path, request_id):
-    ctx, engine, sources, spool, made = asked_in_a_reply(tmp_path, request_id)
+def test_a_chat_whose_reply_is_the_declared_poll_leaves_the_stream_when_the_reply_is_matched_after_the_acceptance(tmp_path):
+    ctx, engine, sources, spool, made = asked_in_a_reply(tmp_path)
     said(sources, BODY, at=CTX_NOW + 4); tick_at(ctx, engine, sources, CTX_NOW + 5)      # accepted, and then the reply matched, in one tick
     assert send_state(ctx) == "replied" and newest_message(ctx.db, CHAT, "agent")[0] == "reply:send:" + SEND   # the chat keeps the reply
     assert chat_state(ctx) == SUPERSEDED and open_ids(ctx) == ["ask:" + made["id"]]      # and one row asks
@@ -751,16 +739,15 @@ def test_a_marked_read_ask_item_still_keeps_its_replys_chat_out_of_the_stream(tm
     assert chat_state(ctx) == ("open", "blocking", None)
     read, at = mark_read(ask_item(ctx, made), CTX_NOW + 6, "America/Los_Angeles", noise=False)
     put_item(ctx.db, read, CTX_NOW + 6, ctx.tag_key); set_return_at(ctx.db, read["id"], at)
-    polled(ctx, {"outcome": "completed", "content": BODY, "request_id": "r1"})
+    polled(ctx, {"outcome": "completed", "content": BODY})
     stood(sources); tick_at(ctx, engine, sources, CTX_NOW + 10)
     assert chat_state(ctx) == SUPERSEDED and open_ids(ctx) == []                         # Mark read holds: no row comes back for it
 
-@pytest.mark.parametrize("request_id, text", [
-    ("r0", BODY),                                                # the same words in answer to another request: another turn
-    (None, "Rebased; the suite is green."),                      # other words, and no request named
-    ("r1", "")])                                                 # a reply that says nothing is no message
-def test_a_reply_that_is_not_the_response_that_asked_leaves_the_chat_in_the_stream(tmp_path, request_id, text):
-    ctx, engine, sources, spool, made = asked_in_a_reply(tmp_path, request_id, text)
+@pytest.mark.parametrize("text", [
+    "Rebased; the suite is green.",                              # other words
+    ""])                                                         # a reply that says nothing is no message
+def test_a_reply_that_is_not_the_response_that_asked_leaves_the_chat_in_the_stream(tmp_path, text):
+    ctx, engine, sources, spool, made = asked_in_a_reply(tmp_path, text)
     said(sources, BODY, at=CTX_NOW + 4); tick_at(ctx, engine, sources, CTX_NOW + 5)
     stood(sources); tick_at(ctx, engine, sources, CTX_NOW + 10)
     assert send_state(ctx) == "replied" and chat_state(ctx) == ("open", "blocking", None)
@@ -779,7 +766,7 @@ def test_once_the_ask_items_declaration_has_ended_its_replys_chat_is_left_as_it_
     said(sources, BODY, at=CTX_NOW + 4); tick_at(ctx, engine, sources, CTX_NOW + 5)
     with txn(ctx.db):
         declared.end(ctx.db, made["id"], CTX_NOW + 6)             # ended, as by an answer: the item asks no more
-    polled(ctx, {"outcome": "completed", "content": BODY, "request_id": "r1"})
+    polled(ctx, {"outcome": "completed", "content": BODY})
     tick_at(ctx, engine, sources, CTX_NOW + 10)
     assert send_state(ctx) == "replied" and chat_state(ctx) == ("open", "blocking", None)
 
@@ -788,7 +775,7 @@ def test_an_ask_item_that_johns_words_close_in_the_ticks_evidence_leaves_its_rep
     polled(ctx, PENDING)
     said(sources, BODY, at=CTX_NOW + 4); tick_at(ctx, engine, sources, CTX_NOW + 5)
     johns_message_sent(ctx, ARES, at=CTX_NOW + 6)                # his own words answer the poll, sent before the reply is matched
-    polled(ctx, {"outcome": "completed", "content": BODY, "request_id": "r1"})
+    polled(ctx, {"outcome": "completed", "content": BODY})
     stood(sources); tick_at(ctx, engine, sources, CTX_NOW + 10)  # the evidence closes the item, and its declaration ends, in this tick
     assert (ask_item(ctx, made)["reason"]["code"], verdict_of(ctx, made["id"])["ended_at"]) == ("answered_text", CTX_NOW + 10)
     assert send_state(ctx) == "replied" and chat_state(ctx) == ("open", "blocking", None)

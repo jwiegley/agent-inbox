@@ -52,7 +52,7 @@ def asks_again(ctx, engine, sources, spool, argv, *, tick=True):
     """The session declares `argv` at CTX_NOW + 20 and asks it at CTX_NOW + 24; with `tick`, a tick at CTX_NOW + 25
     accepts it. The record."""
     made = declare(spool.path, argv, now=CTX_NOW + 20)
-    said(sources, "So.\n\nSecond?", at=CTX_NOW + 24, version="v2", request="r2", message="m2")
+    said(sources, "So.\n\nSecond?", at=CTX_NOW + 24, version="v2", message="m2")
     if tick:
         tick_at(ctx, engine, sources, CTX_NOW + 25)
     return made
@@ -167,7 +167,7 @@ def test_another_sessions_declared_question_takes_no_page_of_this_session(tmp_pa
     assert get_item(ctx.db, "ask:" + made["id"])["asker"]["session_id"] == TRON
     at_its_prompt(sources)
     again = declare(spool.path, POLL, tmux_session=SESSIONS[TRON].tmux_session, now=CTX_NOW + 20)
-    said(sources, "So.\n\nSecond?", at=CTX_NOW + 24, version="v2", request="r2", message="m2", session=TRON)
+    said(sources, "So.\n\nSecond?", at=CTX_NOW + 24, version="v2", message="m2", session=TRON)
     page_pass(sources, where=WHERE, question=ASK, at=CTX_NOW + 23); tick_at(ctx, engine, sources, CTX_NOW + 25)
     assert verdict_of(ctx, made["id"])["ended_at"] == CTX_NOW + 25 and verdict_of(ctx, again["id"])["ended_at"] is None
     assert message_count(ctx, CHAT, "agent") == 1 and newest_message(ctx.db, CHAT, "agent")[1]["ask"] == ASK

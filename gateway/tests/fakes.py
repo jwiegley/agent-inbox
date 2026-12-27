@@ -7,7 +7,6 @@ from agent_inbox.readers.catalog import HostState, Session
 from agent_inbox.readers.declarations import Spool
 from agent_inbox.readers.scanstate import StateView
 from agent_inbox.readers.stewards import StewardFiles, StewardReader
-from agent_inbox.readers.transcripts import LAUNCHER_FAILED
 from agent_inbox.sources import Output, Snapshot
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -18,13 +17,12 @@ class FakeSources:
     made of the fields as they stand when it is taken, `now` included, whatever time the engine asks at. Its stewards' files, `steward_files`, are the fixture
     conductor's, as Task 16's reader reads them, unless `stewards=` is given, and `stewards()` reads them as they stand
     (the Sources protocol's, which the engine's settle reads after the replies; Task 35c); `question` is what
-    every transcript read gives, the launcher's failure when it is not given; `last_responses` and `panes` map a session
+    every `question` read gives, `nothing` when it is not given; `last_responses` and `panes` map a session
     id to its text, a session not named having none. Phase 2D's Task 7a adds what a
     declared question is judged by: `spool()`, the spool at `spool=`, which with none given lists nothing and touches
     no file system, so that no test's engine reads a spool that its test did not make; `outputs`, each session's
-    `session output` read by its id, a failed read for a session not named; `identities`, the launcher's `identity`
-    for a session, by default one that names it, and None for a launcher that failed; and `transcripts`, what a
-    `question` read gives for the session that its identity names, `question` as given for any other, so that two
+    `session output` read by its id, a failed read for a session not named; and `transcripts`, what a
+    `question` read gives for a session, `question` as given for any other, so that two
     sessions can say different things. Every call but `stewards()` and `spool()` is appended to `calls`, as its name
     and arguments."""
 
@@ -41,12 +39,11 @@ class FakeSources:
         self.sessions = {} if sessions is None else sessions
         self.hosts = {} if hosts is None else hosts
         self.state_source = state_source
-        self.transcript = dict(LAUNCHER_FAILED) if question is None else question
+        self.transcript = {"outcome": "nothing"} if question is None else question
         self.last_responses = {} if last_responses is None else last_responses
         self.panes = {} if panes is None else panes
         self.outputs: dict[str, Output] = {}  # by session id: what `output` reads
-        self.identities: dict[str, dict | None] = {}  # by session id: what `identity` gives in place of its default
-        self.transcripts: dict[str, dict] = {}  # by session id: what `question` reads for an identity that names it
+        self.transcripts: dict[str, dict] = {}  # by session id: what `question` reads
         self._spool = Spool(spool)
         self.calls: list[tuple] = []
 
@@ -68,9 +65,9 @@ class FakeSources:
         return Snapshot(self.now, self.state, self.state_changed, self.steward_files, self.sessions, self.hosts,
                         self.state_source)
 
-    async def question(self, identity: dict, tool: str | None) -> dict:
-        self.calls.append(("question", identity, tool))
-        return self.transcripts.get(identity.get("session"), self.transcript)
+    async def question(self, session: Session) -> dict:
+        self.calls.append(("question", session.id))
+        return self.transcripts.get(session.id, self.transcript)
 
     async def last_response(self, session: Session) -> str | None:
         self.calls.append(("last_response", session.id))
@@ -86,11 +83,6 @@ class FakeSources:
     async def output(self, session: Session, known: str | None) -> Output:
         self.calls.append(("output", session.id, known))
         return self.outputs.get(session.id, Output("failed"))
-
-    async def identity(self, session: Session) -> dict | None:
-        self.calls.append(("identity", session.id))
-        return self.identities.get(session.id, {"session": session.id, "thread": "thread-" + session.id,
-                                                "tool": session.tool})
 
     def spool(self) -> Spool:
         return self._spool

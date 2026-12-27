@@ -21,7 +21,6 @@ from agent_inbox.model import display_digest
 from agent_inbox.readers.catalog import HostState, parse_session
 from agent_inbox.readers.declarations import Spool, from_json, spool_dir
 from agent_inbox.readers.scanstate import StateView, parse_pass
-from agent_inbox.readers.transcripts import LAUNCHER_FAILED, Transcripts
 from agent_inbox.shape.declared import shape_ask
 from agent_inbox.shape.risk import _entries
 from agent_inbox.sources import Output
@@ -70,11 +69,11 @@ def scene(tmp_path, *, sessions=SESSIONS, hosts=HERA_UP, fleet=False):
     sources = FakeSources(now=CTX_NOW, sessions=dict(sessions), hosts=dict(hosts), stewards={}, spool=tmp_path / "spool")
     return ctx, Engine(ctx, sources), sources, sources.spool()
 
-def said(sources, text, *, at, version="v1", request="r1", message="m1", session=ARES):
+def said(sources, text, *, at, version="v1", message="m1", session=ARES):
     """`session`'s last response is `text`, completed at `at`: what `session output` gives of it, its last block,
     and what a `question` read gives, the message whole."""
     sources.outputs[session] = Output("read", text.split("\n\n")[-1], version, at)
-    sources.transcripts[session] = {"outcome": "completed", "request_id": request, "message_id": message, "body": text}
+    sources.transcripts[session] = {"outcome": "completed", "message_id": message, "body": text}
 
 def moved(sources, read, *, session=ARES):
     """`session` has said something later, and its `question` read is `read`."""
@@ -148,7 +147,7 @@ def test_the_declared_ask_in_the_next_response_makes_c8_12s_item(tmp_path):
     row = verdict_of(ctx, made["id"])
     assert (row["verdict"], row["item_id"], row["session_id"], row["judged_at"]) == ("item", item["id"], ARES, CTX_NOW + 5)
     assert json.loads(row["record"]) == made
-    assert json.loads(row["response"]) == {"timestamp": CTX_NOW + 4, "request_id": "r1", "message_id": "m1", "content_version": "v1", "content_sha256": None}
+    assert json.loads(row["response"]) == {"timestamp": CTX_NOW + 4, "message_id": "m1", "content_version": "v1", "content_sha256": None}
 
 def test_c8_12s_example_shaped_is_the_apps_fixture_one_vector_for_both_sides():
     record = {**json.loads(contract_blocks("8.12")[0]), "at": APP_POLL_AT, "deadline": "2026-11-08T00:08:05.412Z"}    # two hours on
@@ -180,12 +179,11 @@ NOTHING = {
     "no_timestamp": lambda s: s.outputs.update({ARES: Output("read", ASK, "v1", None)}),
     "output_failed": lambda s: s.outputs.update({ARES: Output("failed")}),
     "response_of_no_text": lambda s: s.outputs.update({ARES: Output("read", " \n", "v1", CTX_NOW + 4)}),   # every body holds it
-    "identity_failed": lambda s: s.identities.update({ARES: None}),
     "question_pending": lambda s: s.transcripts.update({ARES: {"outcome": "pending"}}),
     "question_held": lambda s: s.transcripts.update({ARES: {"outcome": "held", "reason": "conversation changed"}}),
-    "launcher_failed": lambda s: s.transcripts.update({ARES: dict(LAUNCHER_FAILED)}),
+    "nothing_read": lambda s: s.transcripts.update({ARES: {"outcome": "nothing"}}),
     "body_lacks_the_response": lambda s: s.transcripts.update(
-        {ARES: {"outcome": "completed", "request_id": "r1", "message_id": "m1", "body": "An older message."}})}
+        {ARES: {"outcome": "completed", "message_id": "m1", "body": "An older message."}})}
 
 @pytest.mark.parametrize("why", sorted(NOTHING))
 def test_what_proves_nothing_leaves_the_record_waiting(tmp_path, why):
@@ -194,7 +192,7 @@ def test_what_proves_nothing_leaves_the_record_waiting(tmp_path, why):
     said(sources, BODY, at=CTX_NOW + 4); NOTHING[why](sources)
     tick_at(ctx, engine, sources, CTX_NOW + 5)
     assert waits(spool, made) and verdict(ctx, made["id"]) is None and open_ids(ctx) == []
-    said(sources, BODY, at=CTX_NOW + 4); sources.identities.clear()          # read again 10 s on, it is proved
+    said(sources, BODY, at=CTX_NOW + 4);          # read again 10 s on, it is proved
     tick_at(ctx, engine, sources, CTX_NOW + 15)
     assert verdict(ctx, made["id"]) == ("item", None)
 
@@ -219,7 +217,7 @@ def test_a_record_of_no_listed_session_or_of_two_is_dropped_unbound(tmp_path):
         made = declare(spool.path, ARGV, now=CTX_NOW)
         said(sources, BODY, at=CTX_NOW + 4); tick_at(ctx, engine, sources, CTX_NOW + 5)
         assert verdict(ctx, made["id"]) == ("dropped", "unbound") and open_ids(ctx) == [] and not waits(spool, made), case
-        assert not {call[0] for call in sources.calls} & {"output", "identity", "question"}, case    # nothing is read of any session
+        assert not {call[0] for call in sources.calls} & {"output", "question"}, case    # nothing is read of any session
 
 def test_a_conductors_session_takes_no_declaration(tmp_path):
     steward = replace(SESSIONS[ARES], conductor_name="nix-steward")
@@ -271,10 +269,10 @@ def test_an_ask_said_by_another_session_accepts_nothing(tmp_path):
     ctx, engine, sources, spool = scene(tmp_path)
     made = declare(spool.path, ARGV, now=CTX_NOW)                # the record carries ARES's tmux session
     said(sources, BODY, at=CTX_NOW + 4, session=TRON)            # only the other session says the ask, word for word
-    said(sources, "Still rebasing.", at=CTX_NOW + 4, request="r7", message="m7")
+    said(sources, "Still rebasing.", at=CTX_NOW + 4, message="m7")
     tick_at(ctx, engine, sources, CTX_NOW + 5)
     assert open_ids(ctx) == [] and verdict(ctx, made["id"]) == ("dropped", "not_asked")
-    assert {call[1] for call in sources.calls if call[0] in ("output", "identity")} == {ARES}      # the other session is not read
+    assert {call[1] for call in sources.calls if call[0] in ("output",)} == {ARES}      # the other session is not read
     assert ctx.db.execute("SELECT COUNT(*) FROM items WHERE json_extract(data, '$.asker.session_id') = ?", (TRON,)).fetchone()[0] == 0
 
 def test_declare_accepted_logs_ids_and_field_names_alone(tmp_path, caplog):
@@ -320,39 +318,14 @@ def test_a_judging_that_fails_is_logged_and_the_tick_goes_on(tmp_path, caplog):
     assert [e["error"] for e in events(caplog) if e["event"] == "engine.declarations_failed"] == ["oserror"]
     assert [call[0] for call in sources.calls].count("snapshot") == 1
 
-def test_the_live_sources_read_a_sessions_output_and_its_identity_by_their_runner(tmp_path):
+def test_the_live_sources_read_a_sessions_output_by_their_runner(tmp_path):
     calls = []
-    identity = {"session": ARES, "thread": "thread-1", "tool": "claude"}
     output = {"content": ASK, "content_version": "v1", "timestamp": "2026-11-07T22:20:14Z"}
-    cfg, sources = live_sources(tmp_path, fake_runner({("session", "output"): output, "identity": identity}, calls))
+    cfg, sources = live_sources(tmp_path, fake_runner({("session", "output"): output}, calls))
     assert run(sources.output(SESSIONS[ARES], "v0")) == Output("read", ASK, "v1", CTX_NOW + 4)
-    assert run(sources.identity(SESSIONS[ARES])) == identity
-    (asked_output, _), (asked_identity, payload) = calls
+    (asked_output, _), = calls
     assert asked_output[1:] == ["session", "output", "--json", "--if-version", "v0", ARES]
-    assert asked_identity[-1] == "identity" and str(tmp_path / "router" / "director") in asked_identity
-    assert json.loads(payload) == {"where": "local/ares-pipeline", "session": {"id": ARES}}
     assert sources.spool().path == tmp_path / "declarations"     # the one it was given, not the home's
-
-def test_the_identity_read_is_none_with_no_approved_copy_and_for_another_sessions(tmp_path, caplog):
-    caplog.set_level(logging.INFO, logger="agent_inbox")
-    cfg, calls = make_ctx(tmp_path).cfg, []
-    unapproved = Transcripts(cfg, lambda: None, run=fake_runner({"identity": {"session": ARES}}, calls))
-    assert run(unapproved.identity(SESSIONS[ARES])) is None and calls == []      # no launcher is run
-    another = Transcripts(cfg, lambda: tmp_path / "router", run=fake_runner({"identity": {"session": TRON}}, calls))
-    assert run(another.identity(SESSIONS[ARES])) is None and len(calls) == 1
-    assert [e["session"] for e in events(caplog) if e["event"] == "conductor.no_identity"] == [ARES]
-
-def test_a_failed_identity_counts_as_the_sessions_question_read(tmp_path):
-    ctx, engine, sources, spool = scene(tmp_path)
-    made = declare(spool.path, ARGV, now=CTX_NOW)
-    said(sources, BODY, at=CTX_NOW + 4); sources.identities[ARES] = None        # the launcher fails
-    tick_at(ctx, engine, sources, CTX_NOW + 5)
-    sources.identities.clear()                                                   # and answers from then on
-    tick_at(ctx, engine, sources, CTX_NOW + 10)
-    identities = [call for call in sources.calls if call[0] == "identity"]
-    assert (len(identities), question_calls(sources), verdict(ctx, made["id"])) == (1, 0, None)     # paced out, 5 s on
-    tick_at(ctx, engine, sources, CTX_NOW + 15)
-    assert question_calls(sources) == 1 and verdict(ctx, made["id"]) == ("item", None)
 
 def test_the_response_kept_is_dropped_by_an_unconfirmed_read_and_kept_through_a_failed_one(tmp_path):
     ctx, engine, sources, spool = scene(tmp_path)
@@ -376,12 +349,12 @@ def test_an_unchanged_read_is_the_response_kept(tmp_path):
     assert get_item(ctx.db, "ask:" + made["id"])["since"] == ts(CTX_NOW + 4)     # judged by the response kept
     assert json.loads(verdict_of(ctx, made["id"])["response"])["content_version"] == "v1"
 
-def test_reading_takes_only_a_completed_read_that_names_its_request_its_message_and_its_body():
-    completed = {"outcome": "completed", "request_id": "r1", "message_id": "m1", "body": BODY, "pending_questions": []}
-    assert reading(completed) == Reading("completed", "r1", "m1", BODY)
-    assert reading({"outcome": "pending", "request_id": "r1", "body": ""}) == Reading("pending")
-    for proves_nothing in ({**completed, "message_id": None}, {**completed, "request_id": None}, {**completed, "body": None},
-                           {"outcome": "held", "reason": "conversation changed"}, dict(LAUNCHER_FAILED), {}, {"outcome": "idle"}):
+def test_reading_takes_only_a_completed_read_that_names_its_message_and_its_body():
+    completed = {"outcome": "completed", "message_id": "m1", "body": BODY, "pending_questions": []}
+    assert reading(completed) == Reading("completed", "m1", BODY)
+    assert reading({"outcome": "pending", "body": ""}) == Reading("pending")
+    for proves_nothing in ({**completed, "message_id": None}, {**completed, "body": None},
+                           {"outcome": "held", "reason": "conversation changed"}, {"outcome": "nothing"}, {}, {"outcome": "idle"}):
         assert reading(proves_nothing) == Reading("nothing"), proves_nothing
 
 def test_shape_ask_carries_what_the_record_states_and_no_more(tmp_path):
@@ -412,7 +385,7 @@ def test_an_accepted_record_whose_file_stays_is_judged_no_second_time(tmp_path, 
     row, item = dict(verdict_of(ctx, made["id"])), get_item(ctx.db, "ask:" + made["id"])
     sources.outputs[ARES] = Output("unchanged", version="v1"); sources.calls.clear()
     tick_at(ctx, engine, sources, CTX_NOW + 20)                  # past the 10 s pace: a record judged again would be read for
-    assert [call[0] for call in sources.calls if call[0] in ("output", "identity", "question")] == ["output"]   # the standing one's alone
+    assert [call[0] for call in sources.calls if call[0] in ("output", "question")] == ["output"]   # the standing one's alone
     assert dict(verdict_of(ctx, made["id"])) == row and get_item(ctx.db, "ask:" + made["id"]) == item
     assert ctx.db.execute("SELECT COUNT(*) FROM declarations").fetchone()[0] == 1
     assert [e["event"] for e in events(caplog) if e["event"].startswith("declare.")] == ["declare.accepted"]    # logged once

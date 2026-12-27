@@ -74,7 +74,6 @@ import os
 import signal
 import sqlite3
 from collections.abc import Callable, Coroutine, Iterator
-from pathlib import Path
 
 from aiohttp import web
 
@@ -89,6 +88,7 @@ from agent_inbox.context import Context
 from agent_inbox.engine import Engine
 from agent_inbox.executors import conductor, declared, native, steward
 from agent_inbox.executors.discussion import delivery
+from agent_inbox.executors.lastsaid import last_said
 from agent_inbox.fleet import FleetCollector
 from agent_inbox.health import Health, Notices
 from agent_inbox.holds import Holds
@@ -106,9 +106,8 @@ from agent_inbox.readers.catalog import Catalog
 from agent_inbox.readers.piheld import HeldRecords
 from agent_inbox.readers.pinative import PiNative, remember_in, remembered, roots_of
 from agent_inbox.readers.run import log_counts
-from agent_inbox.readers.transcripts import Transcripts
 from agent_inbox.receipts import writer_sql
-from agent_inbox.routercopy import CopyGuard, current
+from agent_inbox.routercopy import CopyGuard
 from agent_inbox.sources import LiveSources
 from agent_inbox.store import compact, get_item, open_store, prune, txn
 from agent_inbox.vocab import RECEIPTS
@@ -201,7 +200,7 @@ def build_context(cfg: Config, clock: Clock | None = None) -> Context:
     ctx = Context(cfg=cfg, db=db, clock=clock, tag_key=tag_key, switches=switches, addresses=AddressLimiter.of(cfg))
     ctx.copy = CopyGuard(db, cfg, switches)
     ctx.catalog = Catalog(cfg, clock)
-    ctx.sources = LiveSources(cfg, ctx.catalog, Transcripts(cfg, functools.partial(_approved_copy_dir, ctx)))
+    ctx.sources = LiveSources(cfg, ctx.catalog, functools.partial(last_said, ctx))
     ctx.fleet = FleetCollector(ctx)
     ctx.engine = Engine(ctx, ctx.sources)
     if cfg.env == "prod" and cfg.asks_model == "jev":  # never in development, whatever its file says (C1.8, rule 11)
@@ -222,14 +221,6 @@ def build_context(cfg: Config, clock: Clock | None = None) -> Context:
     else:
         ctx.notifier = Notifier(ctx, hook, push=None if ctx.vapid is None else push.PushSender(ctx, ctx.vapid))
     return ctx
-
-
-def _approved_copy_dir(ctx: Context) -> Path | None:
-    """The approved copy's directory, which the transcript reads run from (C8.7), as the approval stands when a read is
-    made; None before the first approval, so that each read is held at once, with no launcher spawned
-    (`readers.transcripts.Transcripts`; the coordinator's ruling on Task 38, in 40c)."""
-    info = current(ctx.db, ctx.cfg)
-    return None if info is None else info.dir
 
 
 # The startup (§4.7, UX-16).

@@ -82,8 +82,7 @@ registration's asked-again close do (the coordinator's ruling on Task 35c, in 40
 `match_replies` reads, at each engine tick, each `sent` row's transcript from its baseline for the turn that answers its
 prompt (`poll`, §7.5), at most two polls at a time, each up to the launcher's 30 s,
 and then writes what they found in the order of the sends; its new state is kept as the row's baseline while the turn
-is still pending, and with it the request that the prompt was taken as (`request_id`), where
-a poll gives one, as a poll of the copy's did. A completed turn is the agent's message in the session's chat, its text
+is still pending. A completed turn is the agent's message in the session's chat, its text
 sanitized first (§12.2 item 2, C0.4), under the source key `reply:send:<send_id>`, and the row turns `replied`; where a
 declaration that stands on the chat has already made that same response the chat's message, no second copy is stored,
 and the row's reply is that message (`_declared_message`; C8.12). Words that went into a Pi session's work may have a
@@ -122,13 +121,7 @@ sends it finds by the same rule, and says once, START_JUDGED_S after its first r
 (`conductor.start_judged`). A row that ended `held` with no later polls, or whose day of them is over, is history
 and stays as it is.
 
-The reply is marked `after_other_input` when the poll saw another human request first (§7.5, C2.2): the newest request
-that the session took before the prompt, which a poll of the copy's carried in its state
-(`observed_request_id`, as rule 5 of withdrawal reads it), is not the request of the gateway's previous send to the
-session, so a human request that the gateway did not send came between the two. That previous send is the newest one
-before it that may have typed something, agent-deck called for it and no refusal its outcome; when no poll gave its
-request, or there is none, nothing marks the reply, since any request would then read as other input (rule 5 makes no
-read then either), and no poll of the gateway's own gives one. A poll that answers `held` ends the row, `held`, since no
+A poll that answers `held` ends the row, `held`, since no
 reply can be matched from that baseline any more, and John's message reads `Held: no reply yet; check the session`.
 While a send to a chat waits for its reply the chat's turn is the agent's.
 
@@ -218,7 +211,6 @@ from agent_inbox.readers.goalstate import EVENT
 from agent_inbox.readers.run import RunResult
 from agent_inbox.readers.scanstate import HERA
 from agent_inbox.readers.stewards import StewardFiles
-from agent_inbox.readers.transcripts import LAUNCHER_FAILED
 from agent_inbox.readers.wardenheld import SEND_OP as WARDEN_OP, WardenHeld
 from agent_inbox.suggested import COMMANDS, RESUMABLE, RESUME, SEND_OP as SUGGESTED_OP, Suggested
 from agent_inbox.receipts import HA_DEVICE, writer_of
@@ -234,7 +226,7 @@ from agent_inbox.store import IN_FLIGHT_STATES, get_item, put_item, put_message,
 from agent_inbox.vocab import CHAT_UNDER_QUESTION, DELIVERY, GatewayError, line as vocab_line
 # Rule 5's own, so that each has one copy: the chats that a reply brings back, and the reading of the newest request
 # that a read of the copy found in the session's transcript.
-from agent_inbox.withdrawal import _BROUGHT_BACK, AWAITS_REPLY, _observed_request, settle_unapplied
+from agent_inbox.withdrawal import _BROUGHT_BACK, AWAITS_REPLY, settle_unapplied
 
 SEND_TIMEOUT_S = 90.0  # agent-deck's send types at once (`--no-wait`) and confirms its submission within this; a send
 #                        that runs past it is uncertain and never made again (§7.4)
@@ -831,6 +823,8 @@ def _wordless(baseline: dict) -> dict:
     if not isinstance(reply, dict):
         return baseline
     return {**baseline, "state": {**state, _REPLY: {key: value for key, value in reply.items() if key != "said"}}}
+# A record that could not be read: a poll that failed, made again later.
+UNREAD = {"outcome": "held", "reason": "launcher_failed"}
 # How a Claude message says that it ended (`stop_reason`): the turn's last, and one that a tool's result follows.
 _CLAUDE_ENDED = ("end_turn", "stop_sequence", "max_tokens", "refusal")
 _CLAUDE_GOES_ON = ("tool_use", "pause_turn")
@@ -1399,7 +1393,7 @@ async def _own_poll(ctx: Context, row: sqlite3.Row) -> dict:
     session stops. While the record holds no words yet, or the turn goes on, the poll is pending. Where the
     record cannot say whether the turn is over, the words are the reply once a later poll finds them unchanged
     and the catalog lists the session, not `running`, by a listing of its host got after they were first seen.
-    A record that cannot be read is a poll that failed, made again later (`LAUNCHER_FAILED`): agent-deck's
+    A record that cannot be read is a poll that failed, made again later (`UNREAD`): agent-deck's
     `session output` is never asked in its place, since where it finds no transcript it answers with the pane's
     last line and no time (the gateway under launchd has no `CLAUDE_CONFIG_DIR`), which is no reply.
 
@@ -1436,7 +1430,7 @@ async def _own_poll(ctx: Context, row: sqlite3.Row) -> dict:
     state = baseline["state"]
     session = None if ctx.catalog is None else ctx.catalog.session(row["session_id"])
     if session is None:
-        return dict(LAUNCHER_FAILED)
+        return dict(UNREAD)
     erred, status, into, waits, answered = False, None, _INTO in state, _waits(state), row["state"] == "replied"
     first = answered and ctx.db.execute(  # the message that began the turn, which has its last words
         "SELECT state, reply_message_id FROM conductor_sends WHERE session_id = ? AND json_extract(CASE WHEN "
@@ -1474,7 +1468,7 @@ async def _own_poll(ctx: Context, row: sqlite3.Row) -> dict:
         else:
             lines = await _record_lines(ctx, session)
             if lines is None:
-                return dict(LAUNCHER_FAILED)
+                return dict(UNREAD)
             reply = await asyncio.to_thread(turn_of, lines, session.tool, row["prompt"], state[_AFTER], plain, into,
                                             later)
             found = reply.found()
@@ -1522,7 +1516,7 @@ async def _own_poll(ctx: Context, row: sqlite3.Row) -> dict:
     else:
         said = await read_output(ctx.cfg, ctx.run, session, None)
         if said.outcome != "read":
-            return dict(LAUNCHER_FAILED)
+            return dict(UNREAD)
         if said.timestamp is None or said.timestamp == state.get("at") or not (said.content or "").strip():
             return {"outcome": "pending", "state": {**state, "seen": None}}
         content, version, timestamp = said.content, said.version, said.timestamp
@@ -1715,8 +1709,7 @@ def _insert(db: sqlite3.Connection, send_id: str, attempt: _Send, text: str, now
     """The send's row of `conductor_sends`, in the caller's transaction, `sending`: its prompt the text typed, which a
     poll must match, and the hold and the device of the write that it carries, which its record names after a restart
     too, and its own stamp, `now`, by which prune ages it once its hold is gone (the coordinator's ruling on Task 36, in
-    40c); its baseline (§7.5) is kept in it later (`_baselined`), and with it
-    the request that a poll gives (`_learned`)."""
+    40c); its baseline (§7.5) is kept in it later (`_baselined`)."""
     db.execute("INSERT INTO conductor_sends (send_id, session_id, chat_id, message_id, item_id, op, prompt, baseline, "
                "sent_at, state, reply_message_id, hold_id, device_id, created_at) "
                "VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, 'sending', NULL, ?, ?, ?)",
@@ -2591,7 +2584,7 @@ def _poll_failed(ctx: Context, send_id: str, result: dict) -> bool:
     `conductor.poll_failed` once for the send for as long as its polls go on failing (CC-185): a poll that was
     read, whatever it says, ends that, and the next failure after it is logged again. A process that starts logs
     each anew (`context.SendPolls.failing`)."""
-    failed = result.get("outcome") == "held" and result.get("reason") == LAUNCHER_FAILED["reason"]
+    failed = result.get("outcome") == "held" and result.get("reason") == UNREAD["reason"]
     failing = ctx.polls.failing
     if not failed:
         failing.discard(send_id)
@@ -2701,14 +2694,12 @@ async def _match(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> in
         if get_item(ctx.db, row["chat_id"]) is None and row["op"] in _BEGINS:
             made = await _first_chat(ctx, row["session_id"], now)
             if made is None:  # no chat to take the reply yet: it waits, for the hour
-                if expired:  # keeping the request that the poll gave, for the session's next reply (C2.2)
-                    _unmatched(ctx, row, now, baseline=_learned(baseline, result), event="conductor.no_chat")
+                if expired:
+                    _unmatched(ctx, row, now, event="conductor.no_chat")
                 return 0
-        kept = _learned(baseline, result)
-        return _replied(ctx, row, sanitize(result["content"]), now, made=made, baseline=_read_on(kept, result),
-                        observed=_observed_request(result))
+        return _replied(ctx, row, sanitize(result["content"]), now, made=made, baseline=_read_on(baseline, result))
     if outcome == "pending" and isinstance(result.get("state"), dict):
-        kept = {**_learned(baseline, result), "state": result["state"]}
+        kept = {**baseline, "state": result["state"]}
         if expired:  # held, and polled again from what it kept for a reply that comes later (M22)
             _unmatched(ctx, row, now, baseline={**kept, _LATE: True}, event="conductor.no_reply")
             _LATE_POLLED[row["send_id"]] = ctx.clock.monotonic()
@@ -2756,7 +2747,7 @@ async def _turn_erred(ctx: Context, row: sqlite3.Row, result: dict, baseline: di
     poll's, which a row carries between its polls while it is `sent`, and, held, from the poll that read them
     with the error to the poll that takes the error for the turn's end (`_carried`; audit 55b's P1). Once
     they are posted, or where no chat could take them, the row keeps none."""
-    kept = {**_learned(baseline, result), "state": result["state"], _LATE: True, _ERRED: True}
+    kept = {**baseline, "state": result["state"], _LATE: True, _ERRED: True}
     words = result.get("content")
     words, made = sanitize(words) if isinstance(words, str) else "", None
     if words.strip() and get_item(ctx.db, row["chat_id"]) is None and row["op"] in _BEGINS:
@@ -2765,7 +2756,7 @@ async def _turn_erred(ctx: Context, row: sqlite3.Row, result: dict, baseline: di
     line, status = _error_line(ctx, row, result.get("status"))  # (nothing is awaited from here on)
     if words.strip():
         log_event("conductor.turn_error", send=row["send_id"], status=status)
-        _replied(ctx, row, words, now, made=made, baseline=kept, observed=_observed_request(result), erred=line)
+        _replied(ctx, row, words, now, made=made, baseline=kept, erred=line)
     elif row["state"] != "held":  # (words that no chat could take are carried no further: the error is said)
         _unmatched(ctx, row, now, baseline=_wordless(kept), event="conductor.turn_error", line=line, status=status)
     else:
@@ -2805,16 +2796,14 @@ async def _late(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> int
             made = await _first_chat(ctx, row["session_id"], now)
             if made is None:
                 return 0
-        kept = _learned(baseline, result)
-        replied = _read_on({key: value for key, value in kept.items() if key not in (_LATE, _ERRED)}, result)
-        return _replied(ctx, row, sanitize(result["content"]), now, made=made, baseline=replied,
-                        observed=_observed_request(result))
+        replied = _read_on({key: value for key, value in baseline.items() if key not in (_LATE, _ERRED)}, result)
+        return _replied(ctx, row, sanitize(result["content"]), now, made=made, baseline=replied)
     if outcome == "errored" and isinstance(result.get("state"), dict) and not more:
         await _turn_erred(ctx, row, result, baseline, now)
         return 0
     if outcome == "pending" and isinstance(result.get("state"), dict) \
             and not (more and now - _hour_from(ctx, row, result["state"], now) > QUEUED_MOST_S):
-        kept = {**_learned(baseline, result), "state": result["state"]}
+        kept = {**baseline, "state": result["state"]}
         with txn(ctx.db):
             ctx.db.execute("UPDATE conductor_sends SET baseline = ? WHERE send_id = ? AND state = ?",
                            (json.dumps(kept if more else _carried(ctx, row, kept), ensure_ascii=False),
@@ -2851,35 +2840,6 @@ def _read_on(baseline: dict, result: dict) -> dict:
     return {**baseline, "state": result["more"], _LATE: True} if "more" in result else baseline
 
 
-def _learned(baseline: dict, result: dict) -> dict:
-    """The row's `baseline` with the request that its prompt was taken as, when the poll `result` gives one
-    (`request_id`), kept for the replies to the session's later sends (`_after_other_input`); a poll that gives none
-    keeps the one that an earlier poll gave."""
-    request = result.get("request_id")
-    return {**baseline, "request_id": request} if isinstance(request, str) and request else baseline
-
-
-def _after_other_input(db: sqlite3.Connection, row: sqlite3.Row, observed: str | None) -> bool:
-    """Whether the reply to the send `row` follows other input (§7.5, C2.2), read in the caller's transaction: the
-    newest request that the session took before the send's prompt, `observed`, is not the request of the gateway's
-    previous send to the session, the newest before this one that may have typed something (agent-deck called for it,
-    which its baseline tells, and no refusal its outcome), so that a human request the gateway did not send came between
-    the two. False when no request was seen before the prompt, when there is no previous send, and when no poll gave
-    its request, or its row cannot be read, since any request would then read as other input."""
-    if observed is None:
-        return False
-    previous = db.execute("SELECT baseline FROM conductor_sends WHERE session_id = ? AND baseline IS NOT NULL "
-                          "AND state != 'refused' AND rowid < (SELECT rowid FROM conductor_sends WHERE send_id = ?) "
-                          "ORDER BY rowid DESC LIMIT 1", (row["session_id"], row["send_id"])).fetchone()
-    if previous is None:
-        return False
-    try:
-        known = json.loads(previous["baseline"]).get("request_id")
-    except (ValueError, AttributeError):  # a row that cannot be read tells nothing, and keeps no reply from its chat
-        return False
-    return isinstance(known, str) and known != observed
-
-
 def holds_words(words: str | None, text: str | None) -> bool:
     """Whether `text` holds `words`, each run of white space made one space in both. Words of no text, or of white
     space alone, are held by nothing, since every text would hold them."""
@@ -2887,35 +2847,9 @@ def holds_words(words: str | None, text: str | None) -> bool:
     return bool(found) and found in " ".join((text or "").split())
 
 
-def same_response(kept_request: object, request: object, declared_text: str | None, text: str | None) -> bool:
-    """Whether a response that reaches a chat as the reply to a send is the response that a declaration made that chat's message (C8.12; the coordinator's ruling on Task 9's
-    parked finding): the same response reaching the chat a second time, and not the agent's next message.
-
-    It is known by the request that each answers, where both are known: `kept_request`, which the declaration's
-    confirming `question` read gave, and `request`, which the send's poll gave, are one reader's names for the
-    human request that a turn answers (C8.7), so that two that differ are two turns, whatever they say. Where
-    either is not known, it is known by its words: `text` holds `declared_text`
-    (`holds_words`), the reader giving a turn's text whole to a poll and to a `question` read alike."""
-    if isinstance(kept_request, str) and isinstance(request, str):
-        return kept_request == request
-    return holds_words(declared_text, text)
-
-
-def reply_request(db: sqlite3.Connection, send_id: str) -> str | None:
-    """The request that a poll gave for the send `send_id`, as its row's baseline keeps it (`_learned`); None for a
-    send that no poll named one for, one the store holds no row of, and a row that cannot be read."""
-    row = db.execute("SELECT baseline FROM conductor_sends WHERE send_id = ?", (send_id,)).fetchone()
-    try:
-        request = None if row is None else json.loads(row["baseline"]).get("request_id")
-    except (TypeError, ValueError, AttributeError):
-        return None
-    return request if isinstance(request, str) else None
-
-
-def _declared_message(db: sqlite3.Connection, chat_id: str, text: str, request: object) -> dict | None:
+def _declared_message(db: sqlite3.Connection, chat_id: str, text: str) -> dict | None:
     """The message that a declaration standing on the chat `chat_id` made of the response that asked (C8.12, "Prose
-    with no options"), where `text`, the reply to a send whose poll named `request`, is that same response
-    (`same_response`): the chat holds it already, and the matcher stores no second copy of it. None where no
+    with no options"), where `text`, the reply to a send, is that same response by its words: the chat holds it already, and the matcher stores no second copy of it. None where no
     declaration stands on the chat, where its response joined as no message, the scanner's page having come first,
     and where the reply is another response."""
     rows = db.execute("SELECT declarations.response, messages.data FROM declarations JOIN messages "
@@ -2925,19 +2859,18 @@ def _declared_message(db: sqlite3.Connection, chat_id: str, text: str, request: 
                       (DECLARED_KEY, chat_id)).fetchall()
     for found in rows:
         message = json.loads(found["data"])
-        if same_response(json.loads(found["response"]).get("request_id"), request, message["text"], text):
+        if holds_words(message["text"], text):
             return message
     return None
 
 
 def _replied(ctx: Context, row: sqlite3.Row, text: str, now: float, *, made: dict | None, baseline: dict,
-             observed: str | None, erred: str | None = None) -> int:
+             erred: str | None = None) -> int:
     """The reply, `text` sanitized already, written in one transaction: the agent's message in the chat, when it says
-    anything, marked `after_other_input` when the poll saw another human request first, the newest before the prompt
-    being `observed` (`_after_other_input`), in the chat `made` that a reply to More or Digest begins when the store
+    anything, in the chat `made` that a reply to More or Digest begins when the store
     holds none, None for any other; John's message, `replied`; for a steward answer's send left `uncertain`, the
     steward's S2 line, which refuses it `closed` (`withdrawal.settle_unapplied`); the chat, its newest agent message
-    this one; and the row, `replied`, its baseline `baseline`, which keeps the request that the poll gave. The reply
+    this one; and the row, `replied`, its baseline `baseline`. The reply
     to a declared poll's label, the row of an `ask:` item (`executors.declared`), is the agent's message only where
     the store holds the row's chat, the session's, and no chat is made for it (C8.12); and the steward answer's
     settle is run for no item but a steward's question. A reply to any send that says something brings its chat
@@ -2971,11 +2904,10 @@ def _replied(ctx: Context, row: sqlite3.Row, text: str, now: float, *, made: dic
         item_kind = (row["item_id"] or "").partition(":")[0]  # the kind of the item that the send concerns, if any
         reply = held = None
         if text.strip() and (chat is not None or item_kind != "ask"):
-            held = _declared_message(db, row["chat_id"], text, baseline.get("request_id"))
+            held = _declared_message(db, row["chat_id"], text)
         if text.strip() and (chat is not None or item_kind != "ask") and held is None:
             message = blank_message(row["chat_id"], None, "agent", ts(now))
-            message.update(text=text, format="markdown", ask=prose_parts(text)[0],
-                           after_other_input=_after_other_input(db, row, observed))
+            message.update(text=text, format="markdown", ask=prose_parts(text)[0])
             end = ":end" if row["state"] == "replied" else ""  # a second one (`_read_on`)
             reply = put_message(db, message, now, f"{REPLY_KEY}{row['send_id']}{end}", positron)
         if erred is None:
