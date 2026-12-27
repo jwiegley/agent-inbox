@@ -1179,6 +1179,10 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
       [".panel-kept-bar", { "visibility": "hidden" }],
       [".panel-kept-line", { "position": "absolute", "inset": "0", "overflow-y": "auto", "overscroll-behavior": "contain" }],
       ['.panel-kept[data-seen="true"] > .panel-kept-bar', { "visibility": "visible" }],
+      // A typed answer's field is drawn there as disabled as the options are (CC-278).
+      ['.panel-kept[data-seen="true"] .item-typed > .quote', { "opacity": "0.5" }],
+      ['.panel-kept[data-seen="true"] .item-typed > .field', { "opacity": "0.5" }],
+      ['.panel-kept[data-seen="true"] .item-typed > .field', { "background-color": "var(--surface)" }],
     ]);
   });
 

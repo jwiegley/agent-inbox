@@ -991,6 +991,19 @@
   visibility: visible;
 }
 
+/* The field of a typed answer there takes no word more, and is drawn as the
+   disabled options are, at half strength, on the panel's own ground, with
+   the line over it: at full strength it was a box to type in, and a tap on
+   it brought no caret and no keyboard (CC-278). Its words stand. */
+.panel-kept[data-seen="true"] .item-typed > .quote,
+.panel-kept[data-seen="true"] .item-typed > .field {
+  opacity: 0.5;
+}
+
+.panel-kept[data-seen="true"] .item-typed > .field {
+  background-color: var(--surface);
+}
+
 /* What that item's bar says now, its line and the one button it may have:
    a part of no height directly under the screen's own bar, whose box is
    laid over the freshness line's room, as tall as that room where its

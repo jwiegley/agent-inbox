@@ -300,6 +300,30 @@ test("onAPhoneTheFieldAndItsSendAreInSightOverTheKeyboardUnderAQuestionOfSixLine
   await takeSelectReports(guard, browserName, 1);
 });
 
+// CC-278's review: the question ends while he has it open. The field he saw stays where it stood with his words in it (John's word of 2026-12-03),
+// takes no word more, and is drawn as a control that is disabled, where it read as a box to type in and a tap on it brought no caret; the line at the
+// screen's head says what became of the question.
+test("theFieldOfAQuestionThatEndedUnderHimStandsWhereItStoodAndReadsAsDisabled", async ({ fresh }) => {
+  test.setTimeout(TYPED_TEST_MS);
+  const { page, id } = await askedDevice(fresh);
+  await rowOf(page, id).getByTestId("row-open").click({ position: ROW_START });
+  const item = page.getByTestId("item"), field = item.getByTestId("bar-text"), kept = item.locator('.panel-kept[data-seen="true"] textarea');
+  await expect(item).toHaveAttribute("data-item", id, { timeout: ROW_WAIT_MS });
+  await field.fill(SAID);
+  await field.evaluate((element) => { element.blur(); });
+  await waitedOut(page, SETTLE_MS);
+  const stood = await boxOf(field);
+  expect(await field.evaluate((element) => getComputedStyle(element).opacity)).toBe("1");
+  endAsk();
+  await expect(kept).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(item.getByTestId("item-was").getByTestId("bar")).toBeVisible();
+  expect(await boxOf(kept)).toEqual(stood);
+  await expect(kept).toHaveValue(SAID);
+  expect(await kept.evaluate((element) => [getComputedStyle(element).opacity, getComputedStyle(element.previousElementSibling!).opacity])).toEqual(["0.5", "0.5"]);
+  await page.mouse.click(stood[0]! + stood[2]! / 2, stood[1]! + stood[3]! / 2);
+  await expect(kept).not.toBeFocused();
+});
+
 // CC-210. The filter by kind knows the question from a poll: beside dev-ask's
 // question, tagged `ASK`, stands dev-menu's menu, a poll that offers its
 // options. The filter's form offers `ASK` after `POLL`, each under the tag
