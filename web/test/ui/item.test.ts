@@ -2177,7 +2177,7 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     // a typed answer that the list asked for, and the box his press on `Submit custom response` opened. Neither is of an armed answer.
     expect(text.match(/useLayoutEffect/g)).toHaveLength(10);
     // The panel is not moved while its field is written in.
-    expect(text).toContain("if (pane !== null && fitted.current === shownId && writesInPanel(pane)) return;");
+    expect(text).toContain("if (pane !== null && fitted.current === laid && writesInPanel(pane)) return;");
     expect(text).toContain("  const awaits = view?.awaits === true;\n  useLayoutEffect(() => {\n    page.current.onAwaits?.(awaits);\n    return () => page.current.onAwaits?.(false);\n  }, [awaits]);\n"
       + "  useLayoutEffect(() => {\n    page.current.onShows(");
     const keeping = text.slice(text.indexOf("  const scrolledTo = useRef"), text.indexOf("    keptBefore.current = keptNow;\n  });"));

@@ -357,11 +357,13 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // item it was laid out for): a phone's keyboard takes half the pane, and
   // the panel that then moved into what scrolls, or out of it, was drawn
   // anew, its field with it, so that the keyboard went as it came (CC-278).
-  const flow = useSignal(false), flows = flow.value, fitted = useRef<string | null>(null);
+  // The item is read of the pane, which names it: the watch keeps the `fit`
+  // of the drawing that began it, and the pass may have moved on since.
+  const flow = useSignal(false), flows = flow.value, fitted = useRef<string | undefined>(undefined);
   const fit = (): void => {
-    const pane = root.current, box = scroller.current;
-    if (pane !== null && fitted.current === shownId && writesInPanel(pane)) return;
-    fitted.current = shownId;
+    const pane = root.current, box = scroller.current, laid = pane?.dataset["item"];
+    if (pane !== null && fitted.current === laid && writesInPanel(pane)) return;
+    fitted.current = laid;
     flow.value = pane !== null && box !== null && flowsNow(pane, box, flow.peek());
   };
   useLayoutEffect(fit);
