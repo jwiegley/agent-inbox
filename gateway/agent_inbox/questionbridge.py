@@ -8,7 +8,7 @@ import secrets
 import sqlite3
 from collections.abc import Sequence
 
-from agent_inbox import questionowners
+from agent_inbox import questionowners, suggested
 from agent_inbox.canonical import canonical_json, sha256_hex
 from agent_inbox.ids import SESSION_ID
 from agent_inbox.sanitize import reads_as_empty, sanitize, strip_ansi
@@ -178,11 +178,38 @@ def one_tap(spec: dict) -> bool:
     return len(asked) == 1 and bool(asked[0]['options']) and not asked[0]['allowMultiple']
 
 
+TELLS = suggested.TELLS  # what a tap on one of `chat_words` answers the box with (CC-274)
+
+
+def chat_words(spec: dict) -> tuple[str, ...]:
+    """The words that a box of `ask_user` tells its user to type in the chat instead, which none of its options can
+    send (CC-274; John's J281): the replies that its question and its context tell (`suggested.replies`), where one tap
+    answers it and it takes a typed answer. Its item offers each after the box's own options, keyed on from them."""
+    if spec['owner'] != 'ask_user' or not one_tap(spec):
+        return ()
+    asked = shown(spec)[0]
+    if not asked['allowFreeform']:
+        return ()
+    told = suggested.replies('\n\n'.join(filter(None, (asked['question'], asked.get('context'))))) or ()
+    titles = {option['title'] for option in asked['options']}
+    return tuple(words for words in told if words != suggested.RESUME and words not in titles)
+
+
+def words_of(direct: dict, key: object) -> str | None:
+    """The chat words that the option `key` of such an item sends; None for an option of the box's own."""
+    words = chat_words(direct['spec']) if isinstance(key, str) and key.isdigit() else ()
+    at = int(key) - len(shown(direct['spec'])[0]['options']) - 1 if words else -1
+    return words[at] if 0 <= at < len(words) else None
+
+
 def tapped(direct: dict, key: str) -> dict:
     """What a tap on the option `key` of a question that one tap answers (`one_tap`) gives the bridge: the
     editor's whole answer (C3.3's `form` with its `opening`) of that one choice, and of each question that the
     gateway answers itself its own answer (`own_answers`; J254: a goal draft's Completion auditor, Enabled), in
-    the specification's order, which `resolve` then checks."""
+    the specification's order, which `resolve` then checks. A tap on words for the chat gives it TELLS, typed; the
+    words follow once that turn is over (`goalresume.say`)."""
+    if words_of(direct, key) is not None:
+        return {'v': 1, 'opening': direct['opening'], 'answers': [{'text': TELLS}]}
     own = own_answers(direct['spec'])
     answers = [{'choices': [own.get(at, key)]} for at in range(len(direct['spec']['questions']))]
     return {'v': 1, 'opening': direct['opening'], 'answers': answers}

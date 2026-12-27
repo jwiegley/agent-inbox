@@ -86,6 +86,7 @@ from agent_inbox.readers import goalstate, goaltasks, wardenheld
 from agent_inbox.readers.catalog import LOCAL_PERIOD_S, REMOTE_TIMEOUT_S, Session, _every
 from agent_inbox.readers.run import RunResult
 from agent_inbox.readers.scanstate import HERA
+from agent_inbox.readers.standing import Requests
 from agent_inbox.shape.fleet import busy, halted
 from agent_inbox.store import meta_get, meta_set, txn
 
@@ -311,6 +312,16 @@ class Reading:
     # `AskUserQuestion`), and pi-goal-x's continuation event; not Claude's `[Request interrupted by user]`. Not
     # compared either.
     begun_at: float | None = dataclasses.field(default=None, compare=False)
+    # A Pi record's alone (CC-274): the request that the agent made of the user and that stands still while a turn that
+    # began by itself runs (`readers.standing`), the state `none`, or another question of the session's pending; None
+    # for none, and where it is what is pending itself.
+    standing: object | None = dataclasses.field(default=None, compare=False)
+    # And of a reading that is pending with such a request, whether the newest turn that ended is another's than the one
+    # which made it: the record's newest words are none of its.
+    stood: bool = dataclasses.field(default=False, compare=False)
+    # A Pi record's: what the user answered in the newest box of `ask_user` that he answered, by its result's text; None
+    # for none among the lines read.
+    boxed: str | None = dataclasses.field(default=None, compare=False)
 
     def went_on_from(self, since: float) -> bool:
         """Whether the record shows that the session went on by itself from the question that it asked at `since`, in its
@@ -467,7 +478,13 @@ def judge(lines: list[bytes] | list[str], *, whole: bool, earlier: Sequence[byte
                 and line not in within:
             draft, drafted = _draft(entry.get("data")), True
     last = _Last(draft is not None if drafted else None)
-    reading = _judged(lines, whole, (goal, own, last), draft, drafted)
+    requests = Requests()
+    reading = _judged(lines, whole, (goal, own, last), requests, draft, drafted)
+    if reading.state != "unknown" and requests.request is not None:
+        if reading.state == "none" and not reading.waiting and last.over:
+            reading = Reading("pending", requests.request, stood=not requests.newest)
+        else:
+            reading = dataclasses.replace(reading, standing=requests.request)
     if (reading.state == "pending" or reading.waiting) and any(
             "agent-inbox." in line if isinstance(line, str) else b"agent-inbox." in line for line in lines):
         from agent_inbox import questionbridge
@@ -481,10 +498,14 @@ def judge(lines: list[bytes] | list[str], *, whole: bool, earlier: Sequence[byte
     reading = dataclasses.replace(reading, said=last.said, ended=last.ended, event=last.event,
                                   said_id=last.said_id, said_at=last.said_at, event_at=last.event_at,
                                   stopped=last.stopped, aborted=last.aborted, holding=last.holding,
-                                  agent_at=last.agent_at, rests=last.rests, begun_at=last.begun_at)
+                                  agent_at=last.agent_at, rests=last.rests, begun_at=last.begun_at, boxed=last.boxed)
     return reading if told is None else dataclasses.replace(reading, goal=told.goal, told=told)
 
 
+# A `custom_message` that begins no turn: pi-goal-x's word of a goal's audit. Every other one that comes while the
+# session is at its prompt begins one, as 7,210 of 7,211 did in the records of a week (CC-274): a goal's continuation,
+# agent-mail's, a background command's end, a subagent's.
+AUDIT_EVENT = "pi-goal-audit-event"
 TASKS_SET = "Task list set and confirmed"  # what pi-goal-x's `set_goal_tasks` answers once its list was confirmed
 
 
@@ -504,14 +525,15 @@ class _Last:
         self.stopped: float | None = None
         self.agent_at: float | None = None
         self.begun_at: float | None = None
-        self.rests = False
+        self.rests = self.over = False
+        self.boxed: str | None = None
         self.aborted = self.holding = False
 
     def note(self, entry: dict | None) -> None:
         message = entry.get("message") if entry is not None and entry.get("type") == "message" else None
         if entry is None:
             self.said = self.said_id = self.ended = self.stopped = None
-            self.aborted = False
+            self.aborted = self.over = False
         elif isinstance(message, dict) and message.get("role") in ("user", "assistant", "toolResult"):
             end = message.get("stopReason") if message.get("role") == "assistant" else None
             at = zoned_seconds(entry.get("timestamp")) or 0.0  # no time: long ago
@@ -532,14 +554,21 @@ class _Last:
                     and goal.get("status") in suggested.RESUMABLE \
                     and (wardenheld._text(message.get("content")) or "").startswith(TASKS_SET):
                 self.ended = at  # confirmed on a goal that is not at work, it ends the turn with no word after it
+            # At its prompt until something new comes; not after an error, from which Pi may be trying again
+            self.over = self.ended is not None or (self.stopped is not None and end != "error")
+            if message.get("toolName") == "ask_user" and (message.get("details") or {}).get("cancelled") is False:
+                self.boxed = wardenheld._text(message.get("content"))
             if message.get("role") == "user":
                 self.said, self.said_id = wardenheld._text(message.get("content")), entry.get("id")
                 self.said_at = at
-        elif entry.get("type") == "custom_message" and entry.get("customType") == goalstate.EVENT \
-                and isinstance(entry.get("id"), str):
-            self.event, self.event_at = entry["id"], zoned_seconds(entry.get("timestamp"))
-            self.ended = None  # the goal goes on: another turn begins
-            self.rests, self.begun_at = False, self.event_at or self.begun_at
+        elif entry.get("type") == "custom_message" and entry.get("customType") != AUDIT_EVENT:
+            at, event = zoned_seconds(entry.get("timestamp")), entry.get("customType") == goalstate.EVENT
+            if event and isinstance(entry.get("id"), str):
+                self.event, self.event_at = entry["id"], at
+            stands = event and (entry.get("details") or {}).get("status") in suggested.RESUMABLE  # sets nothing going
+            if not stands and (event or self.rests or self.over):  # (a turn that runs takes any other as its own)
+                self.ended = self.stopped = None
+                self.rests, self.over, self.begun_at = False, False, at or self.begun_at
         elif entry.get("type") == "custom" and entry.get("customType") == GOAL_ENTRY:
             self.drafting = _draft(entry.get("data")) is not None
 
@@ -547,12 +576,14 @@ class _Last:
 def carried(shown: "Reading", record: "Reading") -> "Reading":
     """`shown`, a reading made for what a look at the pane found in place of `record`, the record's own, with the
     record's word for a flag kept on it: the time of the agent's newest message and whether its turn has ended
-    (`Reading.agent_at`, `Reading.rests`, `Reading.begun_at`; CC-261). Else the very question that should clear a flag
-    stays hidden while its dialog stands. `shown` itself where it says the same, or is `record`."""
-    said = (record.agent_at, record.rests, record.begun_at)
-    if shown is record or (shown.agent_at, shown.rests, shown.begun_at) == said:
+    (`Reading.agent_at`, `Reading.rests`, `Reading.begun_at`; CC-261), and the request that stands (`Reading.standing`).
+    Else the very question that should clear a flag stays hidden while its dialog stands. `shown` itself where it says
+    the same, or is `record`."""
+    said = (record.agent_at, record.rests, record.begun_at, record.standing)
+    if shown is record or (shown.agent_at, shown.rests, shown.begun_at, shown.standing) == said:
         return shown
-    return dataclasses.replace(shown, agent_at=record.agent_at, rests=record.rests, begun_at=record.begun_at)
+    return dataclasses.replace(shown, agent_at=record.agent_at, rests=record.rests, begun_at=record.begun_at,
+                               standing=record.standing)
 
 
 def _said(content: object) -> bool:
@@ -579,8 +610,8 @@ def _tell(told: tuple, line: bytes | str, entry: dict | None) -> None:
             one.note(entry)
 
 
-def _judged(lines: list[bytes] | list[str], whole: bool, told: tuple, draft: Draft | None = None,
-            drafted: bool = False) -> Reading:
+def _judged(lines: list[bytes] | list[str], whole: bool, told: tuple, requests: Requests,
+            draft: Draft | None = None, drafted: bool = False) -> Reading:
     """The reading of a session file's lines, oldest first; `whole` says that they are all of the file's entries,
     and not only its tail's. Each of `told` is told each line's object (`_tell`). `draft` is the newest entry of
     a goal draft from before the lines, as `_draft` reads it, and `drafted` whether there was one.
@@ -616,32 +647,27 @@ def _judged(lines: list[bytes] | list[str], whole: bool, told: tuple, draft: Dra
     call that waits can have begun, and stand in a dialog or a box: a call behind it is no question yet, and the
     reading is made as where none is pending, with that first call alone waiting (CC-237).
 
-    And where no call is pending, `pending` with the call that pi-warden held and the agent then asked the user
-    about, its turn ended and no message of the user's since (`readers.wardenheld`): no dialog is open for it, and
-    the answer is the user's next message, which the hold's Approve takes from the agent's own words where they
-    suggest one (`shape.wardenhold.approve_text`). A reading of `none` carries the calls of the newest assistant's
-    message that have no result yet (`Reading.waiting`), for the reader that looks at the pane for pi-warden's
-    dialog. Else, where the newest message of all is the assistant's, a turn's end (`stopReason` `stop`) whose text
-    tells the user the words to send (`suggested`; CC-234, John's J264 and J265), `pending` with those replies
-    (`suggested.Suggested`, named by the message's entry's id); so too where the newest message is the result of
-    the one call of the assistant's message before it, pi-goal-x's `update_goal`, which left the goal blocked or
-    paused and so ended the turn (`_goal_stopped`). Not where pi-goal-x's continuation event, its goal `active`,
-    came after it: the goal goes on by itself, and nobody is asked."""
+    And where no call is pending, `judge` makes the reading `pending` with what the agent last asked the user to type,
+    where that stands still and the session is at its prompt (`readers.standing`, told each message here as `requests`;
+    CC-274): a call that pi-warden held, or the replies that the agent's words suggest (CC-234). No dialog is open for
+    either, and the answer is the user's next message. While a turn that began by itself runs, the reading is `none` as
+    any session's at work, and carries the request (`Reading.standing`). A reading of `none` carries the calls of the
+    newest assistant's message that have no result yet (`Reading.waiting`), for the reader that looks at the pane for
+    pi-warden's dialog."""
     pending: dict[str, Asked | GoalAsked] = {}
-    turn = wardenheld.Turn()  # what the entries say of a call that pi-warden held
+    turn = wardenheld.Turn()  # what the entries say of the calls at work
     known, cause = whole, "no-message"
     drafts: dict[str, Draft] = {}  # by the id of a pending goal call: the draft that was open when it was made
     undrafted: set[str] = set()  # the ids of the pending goal calls that were made with no entry of a draft read
-    newest: tuple[dict, dict] | None = None  # the newest `message` entry read, and its message
-    before: tuple[dict, dict] | None = None  # and the one before it
     for line in lines:
         entry = _message(line)
         _tell(told, line, entry)
         if entry is None:
             if _apart(line):  # a long line that is no message and no draft's entry: none of the conversation's
                 continue
-            known, cause, newest = False, "bad-line", None
+            known, cause = False, "bad-line"
             turn.reset()
+            requests.reset()
             continue
         if entry.get("type") == "custom" and entry.get("customType") == GOAL_ENTRY:
             draft, drafted = _draft(entry.get("data")), True
@@ -649,17 +675,17 @@ def _judged(lines: list[bytes] | list[str], whole: bool, told: tuple, draft: Dra
                 undrafted.clear()  # the draft is over, whichever it was; an open one may be the call's own, again
         if entry.get("type") == "custom_message" and entry.get("customType") == goalstate.EVENT \
                 and (entry.get("details") or {}).get("status") == "active":
-            before = newest = None  # the goal goes on by itself: whatever its newest message asked, nobody is asked
-            turn.goes_on()  # nor about a call that pi-warden held (CC-256)
+            requests.goes_on()
         if entry.get("type") != "message":
             continue
         message = entry.get("message")
         if not isinstance(message, dict):
-            known, cause, newest = False, "bad-line", None
+            known, cause = False, "bad-line"
             turn.reset()
+            requests.reset()
             continue
         turn.note(entry, message)
-        before, newest = newest, (entry, message)
+        requests.note(entry, message)
         role = message.get("role")
         if role in _ENDS:
             known = True
@@ -685,49 +711,13 @@ def _judged(lines: list[bytes] | list[str], whole: bool, told: tuple, draft: Dra
         waiting = waiting[:1]  # it waits behind an earlier call of its message: its tool has not begun
     if undrafted.difference(pending):  # with its calls: no question is read, and a dialog may stand all the same
         return Reading("unknown", None, DRAFT_UNREAD, waiting=waiting, waiting_at=turn.called_at())
-    held = turn.held()
-    if held is not None:
-        return Reading("pending", held)
     if waiting:
         return Reading("none", waiting=waiting, waiting_at=turn.called_at())
-    replies = None if newest is None else _suggested(*newest) or _goal_stopped(before, newest[1])
-    if replies is not None:  # the turn ended in a message that tells the user what to send (CC-234)
-        return Reading("pending", replies)
     # A turn's end over results whose calls these lines do not hold: one of them may be a held call's
     return Reading("none", short=True) if not whole and turn.orphaned() else NONE
 
 
 _ANY_DRAFT = Draft("goal", "", None)  # a draft that stands for one not read, to ask which calls would open a dialog
-
-
-def _suggested(entry: dict, message: dict, ended: bool = False) -> suggested.Suggested | None:
-    """The replies that `message`, the message of the record's entry `entry`, tells the user to send, where it is the
-    assistant's and ended its turn by itself (`stopReason` `stop`), or `ended` says that its turn is over all the
-    same (`_goal_stopped`); None for any other (`suggested.suggestion`)."""
-    if message.get("role") != "assistant" or (message.get("stopReason") != "stop" and not ended):
-        return None
-    at = entry.get("timestamp")
-    content = message.get("content")
-    # Its text parts are paragraphs of their own: joined by nothing, `...ai.json.Then I can ...` would be typed
-    said = content if isinstance(content, str) else "\n\n".join(
-        block["text"] for block in content if isinstance(block, dict) and block.get("type") == "text"
-        and isinstance(block.get("text"), str)) if isinstance(content, list) else ""
-    return suggested.suggestion(entry.get("id"), zoned_seconds(at) if isinstance(at, str) else None, said, "pi")
-
-
-def _goal_stopped(before: tuple[dict, dict] | None, result: dict) -> suggested.Suggested | None:
-    """`_suggested` of the message `before`, where `result`, the record's newest, is the result of its one call,
-    pi-goal-x's `update_goal`, that left the goal blocked or paused: that result ends the turn (`terminate`), and the
-    message's text is the agent's last word."""
-    details = result.get("details")
-    goal = details.get("goal") if isinstance(details, dict) else None
-    if before is None or result.get("toolName") != "update_goal" or not isinstance(goal, dict) \
-            or goal.get("status") not in ("blocked", "paused") or result.get("role") != "toolResult":
-        return None
-    content = before[1].get("content")
-    calls = [block.get("id") for block in content if isinstance(block, dict) and block.get("type") == "toolCall"] \
-        if isinstance(content, list) else []
-    return _suggested(*before, ended=True) if calls == [result.get("toolCallId")] else None
 
 
 def _draft(data: object) -> Draft | None:

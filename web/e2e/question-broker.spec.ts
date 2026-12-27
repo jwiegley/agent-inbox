@@ -351,6 +351,34 @@ test("Pi broker: a question of one choice that takes typed words too is answered
   }
 });
 
+// A box that tells him to type words in the chat has them as a button after its own options, on its row and on its screen
+// (CC-274; John's J281); a press answers the box with what comes next, and hera types the words once that turn is over.
+test("Pi broker: words that a question asks him to type in the chat are a button after its options", async ({ fresh, guard }, info) => {
+  test.skip(!readEnv().fleet || !process.env.AGENT_INBOX_ASK_LIVE_EXT, "requires fixture fleet and managed Pi package");
+  test.setTimeout(150_000);
+  const phone = info.project.name.endsWith("-phone");
+  const { page, seen } = await atTheStream(fresh, "broker");
+  try {
+    const before = await listedIds(page);
+    fixture("told");
+    const row = await newRowOf(page, "Pick a sample", before);
+    await expect.poll(() => rowButtons(row), { timeout: ROW_WAIT_MS }).toEqual([
+      ["Alpha", "btn", "answer:1"], ["Beta", "btn", "answer:2"], ["Send: I approve the sample.", "btn", "answer:3"]]);
+    await row.getByTestId("row-open").click({ position: ROW_START });
+    await expect.poll(() => barOptions(page), { timeout: ROW_WAIT_MS }).toEqual([
+      ["Alpha", false, "1"], ["Beta", false, "2"], ["Send: I approve the sample.", false, "3"]]);
+    await waitedOut(page, LIST_SETTLE_MS);
+    await press(page.locator('[data-testid="option"][data-key="3"]'), phone);
+    await expect.poll(() => answersTaken(seen), { timeout: WRITE_WAIT_MS }).toEqual([202]);
+    await expect.poll(() => fixture("result"), { timeout: RESULT_WAIT_MS, intervals: [2000] })
+      .toContain("User answered: I will send it as a chat message. Please end this turn and wait for it.");
+    oneOptionSent(seen, "3");
+    expect(guard.violations).toEqual([]);
+  } finally {
+    fixture("stop");
+  }
+});
+
 // The same question answered at one tap on its screen: its answer bar of its options, Submit custom response after them,
 // and no editor; a press sends the choice alone, under the hold and its Undo, and the screen goes on at once to the
 // list's top row, as from any answer (J104, J223), while the answer is still held. dev-menu's question stands in the

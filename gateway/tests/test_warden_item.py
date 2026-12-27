@@ -25,7 +25,8 @@ from agent_inbox.store import get_item, open_items
 from agent_inbox.vocab import NO_TERMINAL, TYPED_ANSWER
 from agent_inbox.withdrawal import asks as holds_place
 from tests.test_piasks import PI, SID, T0, WORK, engine_of, pending, state_of, tick
-from tests.test_warden_reading import ASKS, CALL, HELD, REFUSED, RELEASED, SECOND, WHY, goes_on, record, says
+from tests.test_warden_reading import (ASKS, CALL, HELD, REFUSED, RELEASED, SECOND, WHY, call, calls, goes_on, ran, record,
+                                       says)
 
 ONE = HeldCall(CALL, "bash", "git clean -fd", None, WHY)
 ASKED = WardenHeld(HOLD_CALL + CALL, T0 - 30, (ONE,), ASKS)
@@ -191,6 +192,12 @@ def test_approve_of_a_ticketed_hold_sends_its_code_and_nothing_else_ever_holds_o
     assert mixed["options"][0]["description"] == f"{ONE_EACH} Sends: confirm 0a1b2c"
 
 
+def test_a_call_held_again_after_his_code_says_so_first():
+    item = of(one(ticket="0a1b2c", again=True))
+    assert item["context"].split("\n\n")[:2] == [
+        "Held again after your code: it had expired or did not count.", "Why pi-warden held it: " + WHY]
+
+
 def test_the_word_lists_are_pi_wardens_own_as_its_capture_shows_them_at_work():
     assert APPROVES.search("yes, go ahead") and not DECLINES.search("yes, go ahead")   # the capture's release
     assert DECLINES.search("no, leave it")                                             # and its refusal
@@ -268,12 +275,15 @@ def typed(text, at):
 
 
 GOES_ON = goes_on(at="2099-01-01T00:00:00.000Z")
+MADE = next(one["arguments"] for entry in HELD for one in (entry.get("message") or {}).get("content") or ()
+            if isinstance(one, dict) and one.get("id") == CALL)
+ELSE = [calls(call("g1", **MADE)), ran("g1")]                        # the held call ran with no word of his
 
 
 @pytest.mark.parametrize("after, whole, code", [
-    ([GOES_ON], True, "moved_on"),
-    ([GOES_ON], False, "moved_on"),                                  # though the tail shows no message of his at all
-    ([says("I went another way.", at="2099-01-01T00:00:00.000Z")], True, "moved_on"),  # with no event of a goal's
+    ([GOES_ON, *ELSE], True, "moved_on"),
+    ([GOES_ON, *ELSE], False, "moved_on"),                           # though the tail shows no message of his at all
+    (ELSE, True, "moved_on"),                                        # with no event of a goal's
     ([typed("Yes.", "2099-01-01T00:00:00.000Z")], True, "answered_in_pane"),
     ([typed("Yes.", "2099-01-01T00:00:00.000Z"), GOES_ON], True, "answered_in_pane")])
 def test_a_hold_that_nobody_answered_closes_as_moved_on(tmp_path, after, whole, code):
@@ -307,10 +317,64 @@ def test_his_answer_in_a_sessions_own_dialog_writes_no_message_and_reads_as_befo
     assert state_of(ctx) == ("resolved_elsewhere", None, "answered_in_pane")
 
 
-def test_a_hold_whose_goal_went_on_at_once_is_no_item(tmp_path):
+def test_a_hold_whose_goal_went_on_at_once_is_an_item_while_that_turn_runs_and_after_it(tmp_path):
+    """CC-274, John's J281: about half of the requests of a week had such a turn after them before he wrote, which may
+    run for an hour, and a remote is read every 30 seconds."""
     ctx, engine = engine_of(tmp_path)
     tick(ctx, engine, T0, judge(record([*HELD, GOES_ON]), whole=True))
-    assert get_item(ctx.db, ID) is None
+    assert state_of(ctx, ID) == ("open", "blocking", None)
+    first = get_item(ctx.db, ID)
+    tick(ctx, engine, T0 + 5, judge(record([*HELD, GOES_ON, calls(call("g1", command="make"))]), whole=True))
+    assert get_item(ctx.db, ID)["rev"] == first["rev"]
+    tick(ctx, engine, T0 + 10, judge(record([*HELD, GOES_ON, says("Nothing to do.")]), whole=True))
+    assert state_of(ctx, ID) == ("open", "blocking", None)
+
+
+def test_a_box_of_the_sessions_own_takes_the_place_of_a_standing_hold_until_it_is_cancelled(tmp_path):
+    from tests.test_standing import boxed
+    ctx, engine = engine_of(tmp_path)
+    tick(ctx, engine, T0, judge(record(HELD), whole=True))
+    asks, cancelled = boxed(True)
+    tick(ctx, engine, T0 + 10, judge(record([*HELD, asks]), whole=True))
+    assert state_of(ctx, ID) == ("resolved_elsewhere", None, "superseded")
+    tick(ctx, engine, T0 + 20, judge(record([*HELD, asks, cancelled, says("It was cancelled.")]), whole=True))
+    assert state_of(ctx, ID) == ("open", "blocking", None)
+
+
+def test_a_card_of_a_turn_that_runs_is_shown_beside_the_request_that_stands(tmp_path):
+    """No copy of the request, as one at the prompt is: the turn has opened a dialog of its own."""
+    from tests.test_piasks import card
+    ctx, engine = engine_of(tmp_path)
+    running = judge(record([*HELD, GOES_ON, calls(call("g1", command="make"))]), whole=True)
+    tick(ctx, engine, T0, running)
+    card(ctx)
+    tick(ctx, engine, T0 + 5, running)
+    assert state_of(ctx, "qna:00000000aaaa")[1] is not None and state_of(ctx, ID) == ("open", "blocking", None)
+
+
+def test_a_dialog_read_from_the_pane_takes_the_place_of_a_standing_request_until_it_is_answered(tmp_path):
+    """Its reading is made of the pane (`carried`): the request comes back after it, as after a box of the record's."""
+    from agent_inbox.readers.pinative import carried
+    from tests.test_piasks import ASKED as BOX
+    ctx, engine = engine_of(tmp_path)
+    running = judge(record([*HELD, GOES_ON, calls(call("g1", command="make"))]), whole=True)
+    tick(ctx, engine, T0, running)
+    tick(ctx, engine, T0 + 10, carried(pending(BOX), running))
+    assert state_of(ctx, ID) == ("resolved_elsewhere", None, "superseded")
+    tick(ctx, engine, T0 + 20, running)
+    assert state_of(ctx, ID) == ("open", "blocking", None)
+
+
+def test_turns_that_begin_by_themselves_neither_close_nor_change_the_item(tmp_path):
+    ctx, engine = engine_of(tmp_path)
+    tick(ctx, engine, T0, judge(record(HELD), whole=True))
+    first, entries = get_item(ctx.db, ID), list(HELD)
+    for place in range(3):
+        for one in (GOES_ON, calls(call(f"g{place}", name="get_goal")), ran(f"g{place}", tool="get_goal"),
+                    says("Still waiting.")):
+            entries.append(one)
+            tick(ctx, engine, T0 + 10 + place, judge(record(entries), whole=True))
+            assert get_item(ctx.db, ID)["rev"] == first["rev"], one
 
 
 def test_no_word_of_a_hold_is_in_the_log(tmp_path, caplog):

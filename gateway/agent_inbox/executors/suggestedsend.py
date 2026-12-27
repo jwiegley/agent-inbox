@@ -13,10 +13,12 @@ every answer to such an item on here. The send waits for the session's lock, and
 (`send`'s `before`), in this order, the first failure ending the answer with nothing sent:
 
 1. **The answer is still wanted**: the item holds it in `sending` still.
-2. **The session's own record is read afresh** (`executors.native.read_now`). The message must be its newest still,
+2. **The session's own record is read afresh** (`executors.native.read_now`). The message must stand there still,
    suggesting what it did: a record that shows it no more, John having answered at the terminal or the session having
-   gone on, ends the answer as `changed`, the item `Answered at the terminal`; a record that cannot be read sends
-   nothing.
+   gone on, ends the answer as `changed`, the item `Answered at the terminal`, or `Session moved on` where the record
+   shows that nobody answered; a record that cannot be read sends nothing. While a turn that began by itself runs in a
+   Pi session, the request stands and the answer waits, `working`, for the session's prompt (`readers.standing`;
+   CC-274).
 3. **The poll is the one that the item shows**, as its shaper shapes it now, word for word: he chose what he read.
 4. **The text is the reply of the option that he chose**, the record's own at its place, or his own words.
 5. **The audit's `calling` record** is written, as before any key of a native answer.
@@ -24,7 +26,8 @@ every answer to such an item on here. The send waits for the session's lock, and
 Then the direct route sends the message once, by its own rules and with its own guards, the listing's `running`
 refusing nothing of this op, since the record read under the lock showed the turn over (`conductor._own_way`). The
 record confirms it: the first message after the asking one is the user's, beginning with the text sent
-(`followed`, read by the session's tool; `goalresume.delivered`), within `native.CONFIRM_S`; else the answer is
+(`followed`, read by the session's tool; `goalresume.delivered`), or, in a Pi session, one of the user's newer than the
+newest before the send does (`goalresume.taken`), within `native.CONFIRM_S`; else the answer is
 `uncertain`, never a success. A reply that is `/goal-resume` alone is offered only while the session's goal is paused
 or blocked (`piasks`), goes no sooner than `goalresume.SETTLE_S` after the message's own time (else not sent, kept
 and tried again), and is known by a new continuation event of the goal's, as the gateway's own is
@@ -46,6 +49,7 @@ Auto-approve's is never tried again.
 """
 import asyncio
 
+from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
 from agent_inbox.executors import goalresume, native
 from agent_inbox.executors.conductor import send
@@ -60,6 +64,7 @@ from agent_inbox.vocab import NATIVE_NOT_SENT
 
 STAYED = "stayed"  # the receipt's code of Stay blocked (`vocab.RECEIPTS`)
 _GONE_CODE = "gone"  # `before`'s code for a message that stands no more
+_MOVED_CODE = "moved_on"  # and for one that nobody answered, its session having gone on by itself
 _SETTLED = "settled"  # and for an answer that something else settled while it waited
 
 
@@ -91,9 +96,11 @@ def _stands(ctx: Context, item: dict, session: Session, reading: pinative.Readin
     if reading.state == "unknown":
         return "no_record"
     asked = reading.asked
+    if reading.standing is not None and native_id(session.id, reading.standing.call_id) == item["id"]:
+        return "working"
     if reading.state != "pending" or not isinstance(asked, Suggested) \
             or native_id(session.id, asked.call_id) != item["id"]:
-        return _GONE_CODE
+        return _MOVED_CODE if reading.went_on_from(parse_ts(item["since"])) else _GONE_CODE
     if not _shown(ctx, item, session, asked):
         return "changed"
     if answer.get("text") is None:
@@ -106,25 +113,10 @@ def _stands(ctx: Context, item: dict, session: Session, reading: pinative.Readin
 
 
 def followed(lines: list, tool: str, message_id: str) -> str | None:
-    """What followed the message `message_id` in a session's record, `lines` its lines in order, by the record's
-    tool: the text of the user's message, where the first message of the conversation after it is the user's; the
-    empty text where it is the agent's; None while nothing follows it, and where the lines do not hold it."""
-    if tool == "claude":
-        return _followed_claude(lines, message_id)
-    if tool == "codex":
-        return _followed_codex(lines, message_id)
-    found = False
-    for line in lines:
-        entry = pinative._entry(line)
-        message = entry.get("message") if entry is not None and entry.get("type") == "message" else None
-        if not isinstance(message, dict):
-            continue
-        # Neither the results of its own calls follow it, nor the system prompt that Pi writes again right before the
-        # user's message wherever that has changed since the last request (CC-250)
-        if found and message.get("role") in ("user", "assistant"):
-            return wardenheld._text(message.get("content")) if message["role"] == "user" else ""
-        found = found or entry.get("id") == message_id
-    return None
+    """What followed the message `message_id` in a Claude or a Codex session's record, `lines` its lines in order, by
+    the record's tool: the text of the user's message, where the first message of the conversation after it is the
+    user's; the empty text where it is the agent's; None while nothing follows it, and where the lines do not hold it."""
+    return (_followed_codex if tool == "codex" else _followed_claude)(lines, message_id)
 
 
 def _followed_claude(lines: list, message_id: str) -> str | None:
@@ -169,10 +161,11 @@ def _followed_codex(lines: list, turn_id: str) -> str | None:
     return None
 
 
-async def _delivered(ctx: Context, session: Session, destination: str | None, asked: Suggested, text: str) -> bool:
+async def _delivered(ctx: Context, session: Session, destination: str | None, asked: Suggested, text: str,
+                     before: str | None) -> bool:
     """After a send that typed: whether the session's record shows, as the message that followed the asking one, the
-    user's with the text `text`, within `native.CONFIRM_S`, read every `native.CONFIRM_EVERY_S`,
-    `native.CONFIRM_READS_MOST` times at the most and twice at the least. Any other message there is no."""
+    user's with the text `text`, or a Pi session's as one after the user's of the id `before`, within
+    `native.CONFIRM_S`, read every `native.CONFIRM_EVERY_S`, `native.CONFIRM_READS_MOST` times at the most and twice at the least. Any other message there is no."""
     loop = asyncio.get_running_loop()
     began = loop.time()
     message_id = asked.call_id[len(REPLY_CALL):]
@@ -182,9 +175,13 @@ async def _delivered(ctx: Context, session: Session, destination: str | None, as
                 break
             await asyncio.sleep(native.CONFIRM_EVERY_S)
         _, lines = await read_now(ctx, session, destination)
-        said = followed(lines, asked.tool, message_id)
-        if said is not None:
-            return goalresume.delivered(said, text)
+        if asked.tool == "pi":
+            taken = goalresume.taken(lines, before, text)
+        else:
+            said = followed(lines, asked.tool, message_id)
+            taken = None if said is None else goalresume.delivered(said, text)
+        if taken is not None:
+            return taken
     return False
 
 
@@ -219,7 +216,7 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
             return _SETTLED
         if not native._calling(ctx, item_id, answer):
             return "unbegun"
-        called.append((reading.asked, goalresume.resumable(ctx, current, reading), reading.event))
+        called.append((reading.asked, goalresume.resumable(ctx, current, reading), reading.event, reading.said_id))
         return None
 
     sent = await send(ctx, session, text, chat_id=f"chat:{session.id}", op=SEND_OP, item_id=item_id,
@@ -230,14 +227,14 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
             log_event("native.settled_elsewhere", target=item_id, answer=answer["answer_id"])
             return native._kept(ctx.db, answer["device_id"], answer["answer_id"])
         return _stopped(ctx, item_id, answer, sent["code"], called=bool(called))
-    asked, goal, since = called[0]
+    asked, goal, since, before_id = called[0]
     if text == RESUME:  # the command alone, known by the goal's own event
         known = await goalresume.resumed(ctx, session, destination, since)
     else:
         # the goal resumed once this reply's turn has ended, where it was paused or blocked; kept before the look, so
         # that a gateway stopped meanwhile finds it again
         goalresume.keep(ctx, item_id, session, text, goal, since, ctx.clock.now())
-        known = await _delivered(ctx, session, destination, asked, text)
+        known = await _delivered(ctx, session, destination, asked, text, before_id)
         if known:
             goalresume.shown(ctx, item_id, session, ctx.clock.now())
     if not known:
@@ -251,8 +248,8 @@ def _stopped(ctx: Context, item_id: str, answer: dict, code: str | None, *, call
     """The outcome of an answer that sent nothing, by the code that stopped it, `before`'s or the direct route's: the
     message gone, `changed`; else `not_sent` under that code where the answers' lines know it, and as stopped before
     any key where they do not."""
-    outcome = _GONE if code == _GONE_CODE else _NOT_SENT
-    why = None if outcome == _GONE else code if code in NATIVE_NOT_SENT else "unbegun"
+    outcome = _GONE if code in (_GONE_CODE, _MOVED_CODE) else _NOT_SENT
+    why = (None if code == _GONE_CODE else code) if outcome == _GONE else code if code in NATIVE_NOT_SENT else "unbegun"
     log_event("native.stopped", target=item_id, answer=answer["answer_id"], outcome=outcome, cause=why, arrows=0)
     return native._write(ctx, item_id, answer, outcome, ctx.clock.now(), why=why, digits=0 if called else None)
 

@@ -94,6 +94,16 @@ that did not go (`conductor.not_resumed`).
 Pressed while a turn runs, it types nothing (CC-235): the entry is one as after a reply, with no `item` and an empty
 `after`, for the end of whatever turn runs. Any end will do, as for one that was typed, but his breaking it off since.
 
+**Words from a box** (`say`; CC-274, John's J281). A box of `ask_user` may tell him to type words in the chat, which none
+of its options can send; its item offers them, `Send: <words>` (`questionbridge.chat_words`). A tap answers the box, so
+that the agent ends its turn, and once the record has proved that, the words are the session's entry, `words`, with
+`before`, the user's newest message then. They are typed once, at the prompt of the first turn that ends, whoever began
+it, SAY_S after its end, and never into a turn that runs, where pi-warden may not count them. The record that shows them
+makes the entry the one of any reply, and `/goal-resume` follows where the goal was paused or blocked. The entry goes in
+silence where he writes something else, answers another box, which may say no, breaks the turn off or flags the session;
+and with `RESUME_NOT_DONE`'s `words` on the box's item after SAY_FOR_S, or where they were typed and are not in the
+record a minute later.
+
 **Limits**, known and left: `/goal-resume` goes even where the agent ends the turn with a question in its own prose,
 after a suggested reply, an approval or a label, since J264 asks for it at once, and after any other answer where that
 question comes into the Inbox only later, by the scanner's pass; and with two open goals and none focused it opens
@@ -112,12 +122,13 @@ import asyncio
 import json
 import re
 
+from agent_inbox import questionbridge
 from agent_inbox.clock import zoned_seconds
 from agent_inbox.context import Context
 from agent_inbox.executors import conductor
 from agent_inbox.lifecycle import close
 from agent_inbox.logrule import log_event
-from agent_inbox.readers import goalstate, pinative
+from agent_inbox.readers import goalstate, pinative, wardenheld
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.scanstate import HERA
 from agent_inbox.receipts import GATEWAY_DEVICE
@@ -134,6 +145,8 @@ CONFIRM_S = 30.0  # how long the record is read for the goal's continuation afte
 AGAIN_S = 30.0  # and how long after a try the next may go
 EVERY_S = 1.0
 LAST_S = 6 * 3600.0  # how long an entry is kept at the most
+SAY_S = 2.0  # how long after a turn's end words from a box may go: a goal's checkpoint comes within half a second
+SAY_FOR_S = 600.0  # and how long they are kept
 _TO_RESUME = re.compile(r"\bresume\b", re.I)  # a question whether to resume, `/goal-resume` in it as well
 GOES, WAITS = "goes", "waits"
 _TASKS: dict[str, asyncio.Task] = {}
@@ -167,12 +180,25 @@ def seen(ctx: Context, session: Session, reading: pinative.Reading) -> dict | No
                                       "wrote": reading.said_id, "at": ctx.clock.now()}
 
 
-def answered(ctx: Context, item: dict, session: Session, was: dict | None) -> None:
+def answered(ctx: Context, item: dict, session: Session, was: dict | None, answer: dict | None = None) -> None:
     """An answer to a call of the session's own, his or Auto-approve's, had its effect (`executors.native._write`): the
     entry for the end of the call's turn, `was` what the record said as the answer went (`seen`). Nothing after an
     answer to a draft or a questionnaire of pi-goal-x's own, by the bridge, in its dialog or under a script's call (a
     draft's own dialog stands only while the record says that the draft is open, `resumable`); nor after one whose
-    executor keeps an entry itself, or none (`executors.wardensteer`, `executors.suggestedsend`)."""
+    executor keeps an entry itself, or none (`executors.wardensteer`, `executors.suggestedsend`). But an `answer` that is
+    a tap on words for the chat makes the entry of those (`say`), whatever the goal; and any other answer there while
+    such an entry waits, which may be to go no further, ends it."""
+    direct, choice = item.get("direct"), (answer or {}).get("choice")
+    words = questionbridge.words_of(direct, choice) if direct and choice is not None else None
+    if words is not None:
+        read = ctx.pinative.readings().get(session.id) if was is None else None  # (no goal: nothing was kept of it)
+        before = was["wrote"] if was is not None else None if read is None else read[0].said_id
+        return say(ctx, item["id"], session, words, before, answer.get("given_at"))
+    waits = next((one for one in _kept(ctx.db) if one["session"] == session.id and one.get("words")), None)
+    if waits is not None:
+        if waits["item"] == item["id"]:
+            return
+        _changed(ctx.db, waits)
     owner = ((item.get("direct") or {}).get("spec") or {}).get("owner")
     if was is None or owner in ("propose_goal_draft", "goal_questionnaire") or goalask.is_quest(item) \
             or item["risk"]["rule"] == selectdialog.GOAL_RULE or wardenhold.is_hold(item) \
@@ -186,11 +212,80 @@ def answered(ctx: Context, item: dict, session: Session, was: dict | None) -> No
             _changed(ctx.db, entry, wrote=was["wrote"])
 
 
+def say(ctx: Context, item_id: str, session: Session, words: str, before: str | None, given_at: object) -> None:
+    """The entry of `words` that he had sent into the chat from the box of the item `item_id` (the module's "Words from
+    a box"): `before` is the id of the user's newest message as he did, at `given_at`."""
+    now = ctx.clock.now()
+    given = zoned_seconds(given_at) if isinstance(given_at, str) else None
+    _put(ctx.db, session.id, {"item": item_id, "session": session.id, "host": session.host, "after": "", "words": words,
+                              "before": before, "at": now, "tries": 0, "typed_at": None, "seen": None, "event": None,
+                              "goal": None, "message": None, "kept": now if given is None else min(now, given)})
+
+
+def saying(db, session_id: object) -> str | None:
+    """The words that the session's entry is to send, or has just sent, from a box; None for none."""
+    return next((entry["words"] for entry in _kept(db) if entry["session"] == session_id and entry.get("words")), None)
+
+
+def _to_say(entry: dict, session: Session, read: tuple[pinative.Reading | None, float], now: float) -> str | None:
+    """`judged` of an entry of words from a box: GOES where he wrote something else, answered a later box, broke the
+    turn off or the session is over; None at the prompt, once SAY_S have passed since the turn's end."""
+    reading, at = read
+    if halted(session) or session.archived:
+        return GOES
+    if reading is None or reading.state == "unknown" or at < entry["at"]:
+        return WAITS
+    if _newer(entry, entry["before"], reading.said_id, reading.said_at) \
+            or (reading.boxed is not None and questionbridge.TELLS not in reading.boxed) \
+            or (reading.aborted and (reading.stopped or 0.0) > entry["at"]):
+        return GOES
+    over = reading.stopped if reading.ended is None else reading.ended
+    boxed = reading.state == "pending" and not isinstance(reading.asked, conductor.AT_PROMPT)
+    if boxed or reading.opening is not None or reading.waiting or reading.standing is not None or over is None \
+            or now - over < SAY_S:
+        return WAITS
+    return None
+
+
+def _said(ctx: Context, entry: dict, reading: pinative.Reading | None, at: float) -> bool:
+    """Whether the words of `entry`, typed, are in the session's record: the entry is then the one of any reply, for the
+    goal that was paused or blocked as they went, or gone where none was."""
+    if not entry["tries"] or reading is None or at < entry["typed_at"] or reading.said_id == entry["before"] \
+            or not delivered(reading.said, entry["words"]):
+        return False
+    if entry["goal"] is None:
+        _changed(ctx.db, entry)
+    else:
+        _changed(ctx.db, entry, after=entry["words"], words=None, seen=at, tries=0, typed_at=None, kept=at,
+                 goal=entry["goal"][0])
+    return True
+
+
 def delivered(said: str | None, text: str) -> bool:
     """Whether `said`, a message of the user's in the record, is `text` as delivered: it begins with it, both
     stripped (Pi trims the outer spaces of a line, and pi-dynamic-workflows adds to one that names a workflow), or it
     is what a Pi session makes of it besides (`conductor.same_words`)."""
     return said is not None and (said.strip().startswith(text.strip()) or conductor.same_words(said, text, "pi"))
+
+
+def taken(lines: list, before: str | None, text: str) -> bool | None:
+    """Whether a Pi session's record, `lines` its lines in order, shows `text` as a message of the user's after the one
+    of the id `before`, the newest before the send, whatever else came between (CC-274): True where one after it begins
+    with it (`delivered`); False where another came and none does; None while none has come, and where the lines do not
+    hold `before`, so that an older one may be seen for new. How a reply and an answer to a hold are known."""
+    said, found = [], False
+    for line in lines:
+        entry = pinative._entry(line)
+        message = entry.get("message") if entry is not None and entry.get("type") == "message" else None
+        if not isinstance(message, dict) or message.get("role") != "user":
+            continue
+        if before is not None and entry.get("id") == before:
+            said, found = [], True
+        else:
+            said.append(wardenheld._text(message.get("content")))
+    if any(delivered(one, text) for one in said):
+        return True
+    return False if found and said else None
 
 
 def keep(ctx: Context, item_id: str | None, session: Session, after: str, goal: object, event: str | None,
@@ -385,6 +480,23 @@ def due(ctx: Context, native: dict, sessions: dict, now: float) -> list[asyncio.
                 and delivered(reading.said, entry["after"]):
             _changed(ctx.db, entry, seen=at)
             entry = {**entry, "seen": at}
+        if entry.get("words"):
+            if _said(ctx, entry, reading, at):
+                continue
+            why = _to_say(entry, session, (reading, at), now) if session is not None else \
+                WAITS if _away(ctx, entry["host"]) else GOES
+            if entry["tries"]:  # typed, and not in the record: never twice
+                over = now - entry["typed_at"] >= CONFIRM_S * 2
+            else:
+                over = now - entry["kept"] >= SAY_FOR_S
+            if why == GOES or over:
+                _changed(ctx.db, entry)
+                if over:
+                    not_done(ctx, entry["item"], "words", now)
+            elif why is None and not entry["tries"] and (entry["typed_at"] is None
+                                                         or now - entry["typed_at"] >= AGAIN_S):
+                tasks.append(_begin(ctx, entry))
+            continue
         goal = None if session is None or reading is None else goal_of(ctx, session, reading)
         if session is None:
             why = WAITS if _away(ctx, entry["host"]) else GOES
@@ -409,15 +521,21 @@ def due(ctx: Context, native: dict, sessions: dict, now: float) -> list[asyncio.
                 not_done(ctx, entry["item"], why, now)
         elif why is None and entry["tries"] < TRIES and (entry["typed_at"] is None
                                                          or now - entry["typed_at"] >= AGAIN_S):
-            task = _TASKS[session_id] = ctx.drain.carry(_try(ctx, entry))
-            task.add_done_callback(lambda _done, one=session_id: _TASKS.pop(one, None))
-            tasks.append(task)
+            tasks.append(_begin(ctx, entry))
     return tasks
+
+
+def _begin(ctx: Context, entry: dict) -> asyncio.Task:
+    session_id = entry["session"]
+    task = _TASKS[session_id] = ctx.drain.carry(_try(ctx, entry))
+    task.add_done_callback(lambda _done: _TASKS.pop(session_id, None))
+    return task
 
 
 async def _try(ctx: Context, entry: dict) -> None:
     """One send of the entry's `/goal-resume`, with the look again under the session's lock (`judged`), and its
-    proof (`resumed`)."""
+    proof (`resumed`); or of its words from a box (`_to_say`), whose proof the ticks look for (`_said`)."""
+    words = entry.get("words")
     try:
         session = None if ctx.catalog is None else ctx.catalog.session(entry["session"])
         if session is None:
@@ -427,6 +545,14 @@ async def _try(ctx: Context, entry: dict) -> None:
         async def before(current: Session) -> str | None:
             reading, _ = await read_now(ctx, current, destination)
             now = ctx.clock.now()
+            if words:
+                if _to_say(entry, current, (reading, now), now) is not None:
+                    return "changed"
+                goal = resumable(ctx, current, reading)
+                since.append(reading.event)
+                _changed(ctx.db, entry, tries=1, typed_at=now, event=reading.event,
+                         goal=[goal.since] if getattr(goal, "state", None) in RESUMABLE else None)
+                return None
             if judged(entry, current, (reading, now), goal_of(ctx, current, reading), now) is not None \
                     or _polled(ctx.db, current.id) or _asks_again(ctx.db, entry):
                 return "changed"
@@ -434,13 +560,15 @@ async def _try(ctx: Context, entry: dict) -> None:
             _changed(ctx.db, entry, tries=entry["tries"] + 1, typed_at=now)  # so that a restart now finds it counted
             return None
 
-        sent = await conductor.send(ctx, session, RESUME, chat_id=f"chat:{session.id}", op=SEND_OP,
+        sent = await conductor.send(ctx, session, words or RESUME, chat_id=f"chat:{session.id}", op=SEND_OP,
                                     item_id=entry["item"], device_id=GATEWAY_DEVICE, before=before,
                                     wanted=lambda db: _stands(db, entry))  # he may drop it until it is typed
         if sent["state"] == "refused" or not since:  # nothing typed: not counted
             _changed(ctx.db, entry, tries=entry["tries"], typed_at=ctx.clock.now())
             return
         _changed(ctx.db, entry, typed_at=ctx.clock.now())
+        if words:
+            return
         if await resumed(ctx, session, destination, since[0]):
             _changed(ctx.db, entry)  # known: nothing more, and nothing said
     except Exception as error:

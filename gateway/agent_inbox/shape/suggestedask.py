@@ -25,24 +25,15 @@ nothing comes back for that message (`piasks.NativeAsks._suggestion`). What is i
 Every word of it is the session's, cleaned as pane text is, and the item is Positron's as its session is (C1.6). The
 replies are offered only where the cleaning changes none of them (`suggested`), so that what is typed is what he read.
 """
-import re
-
 from agent_inbox.readers.catalog import Session
-from agent_inbox.shape.piask import no_terminal, served, shape_native
+from agent_inbox.shape.piask import SEND, no_terminal, served, shape_native
 from agent_inbox.shape.risk import assess
-from agent_inbox.suggested import REPLY_CALL, Suggested
+from agent_inbox.suggested import REPLY_CALL, Suggested, holds_code, lets_go_on
 
 RULE = "suggested-reply"  # C1.2's rule of the risk that stands on this item's own floor
 ONE = "Send the reply that the agent asks for?"
 SEVERAL = "Send one of the replies that the agent suggests?"
-SEND = "Send: "  # the head of each reply's label, before the reply itself
 STAY = "Stay blocked"
-# What a reply that Auto-approve sends begins with, past a `Yes,` or an `I` (`only_reply`): it approves, or it only
-# tells the agent to go on (John's J267), `go` alone as the whole reply. `done`, `applied`, `switch` and the like say
-# that he did or chose something, and are none.
-_LETS_GO_ON = re.compile(r"(?:approve|authori[sz]e|allow|permit|proceed|go\s+ahead|yes|continue|resume|retry|restart|"
-                         r"go\s+on|keep\s+going|/goal-resume)\b|go[.!]?\Z", re.IGNORECASE)
-_PAST = re.compile(r"(?:yes,\s*)?(?:i\b\s*)?", re.IGNORECASE)
 
 
 def is_suggested(item: dict) -> bool:
@@ -62,9 +53,10 @@ def reply_of(item: dict, choice: object) -> str | None:
 
 def only_reply(item: dict) -> str | None:
     """The key of the one reply that `item` offers, where it offers exactly one, enabled, and Stay blocked after it,
-    and that reply approves or only tells the agent to go on (_LETS_GO_ON, past a `Yes,` or an `I`). The option that
+    and that reply approves or only tells the agent to go on (`suggested.lets_go_on`; John's J267). The option that
     Auto-approve takes (`executors.ownsubmit.approve_only`; J265: "Auto-approve sends a suggested reply ONLY when the
-    message offers exactly ONE"). None for an item of two replies or three, which is his choice, for any other
+    message offers exactly ONE"). None for an item of two replies or three, which is his choice, for one with
+    a code that may be pi-warden's, whose held call only he releases (`suggested.holds_code`; CC-274), for any other
     reply, and for an item out of that form."""
     options = item["options"] or []
     if len(options) != 2 or [one["key"] for one in options] != ["1", "2"]:
@@ -74,7 +66,7 @@ def only_reply(item: dict) -> str | None:
             and len(reply["label"]) > len(SEND) and stay["label"] == STAY):
         return None
     text = reply["label"][len(SEND):].strip()
-    return reply["key"] if _LETS_GO_ON.match(_PAST.sub("", text, count=1) if _PAST.match(text) else text) else None
+    return reply["key"] if lets_go_on(text) and not holds_code(text) else None
 
 
 def stays(item: dict, choice: object) -> bool:

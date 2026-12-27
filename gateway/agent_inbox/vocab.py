@@ -237,6 +237,7 @@ GOAL_NOT_DONE = {
 RESUME_NOT_DONE = {
     "tries": "/goal-resume went three times and the goal did not go on; look at the session",
     "expired": "the goal was not resumed within six hours; look at the session",
+    "words": "the words were not sent; look at the session",  # of a box's `Send: <words>` (CC-274)
 }
 # C8.29, C11.2: the three values of `review_finished`'s `{what}`: how a task list's review that the gateway's walk
 # found answered at the terminal ended, by its call's own result; `ended` where the record has none, or another's.

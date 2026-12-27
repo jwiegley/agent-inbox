@@ -8,7 +8,8 @@ of a first one, under the same checks: the record read anew, the same call, the 
 
 - **`keep`** is what an executor, an applier or the hold manager calls where it would have put the item back: it
   keeps the answer for another try, DELAYS_S after each of the first failures and EVERY_S after each later one,
-  while the next try would begin within WINDOW_S of the first failure. Past that, and at once for a cause that no
+  while the next try would begin within WINDOW_S of the first failure, or STANDS_S for an answer
+  that goes as a message and waits for the end of a turn. Past that, and at once for a cause that no
   waiting mends (`vocab.NOT_DELIVERED_FINAL`), the tries end: the item is `undelivered`, with the reason
   `not_delivered`, and ONE notice is raised, `pipe:not-delivered:<n>`, whose `notice_action` is `undelivered`.
 - **`Redelivery.tick`** begins each try that is due, by the sender of the answer's op (`SENDERS`, which the
@@ -58,10 +59,12 @@ from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.lifecycle import close, delivering, reopen, stream_of
 from agent_inbox.logrule import log_event
 from agent_inbox.receipts import forget_words, holds_answer, new_receipt, record_receipt, with_receipt
+from agent_inbox.readers.wardenheld import HOLD_CALL
 from agent_inbox.shape import escapes
 from agent_inbox.model import answer_key, answers_whole, broker_owned
 from agent_inbox.shape.pages import shape_pipe
 from agent_inbox.store import get_item, meta_get, meta_set, put_item, session_flags, txn
+from agent_inbox.suggested import REPLY_CALL
 from agent_inbox.vocab import (FORM_KEY, FORM_LINES, NOT_DELIVERED, NOT_DELIVERED_FINAL, NOT_DELIVERED_PLAIN,
                                NOT_DELIVERED_UNTITLED, NOTICE_ASKS, RECEIPTS, TEXT_KEY, GatewayError, line)
 
@@ -72,6 +75,8 @@ WAITS = "answer_waits"  # meta's key: by item id, what `_wait` makes, oldest fir
 DELAYS_S = (5.0, 15.0, 30.0)  # how long after each of the first failed tries the next one begins
 EVERY_S = 30.0  # and after each later one
 WINDOW_S = 600.0  # no try begins later than this after the first failure
+# But for a message of his that a turn which began by itself holds back (CC-274): it goes at that turn's end
+STANDS_S = 6 * 3600.0
 POLL_S = 1.0  # `run` looks for tries due this often
 # How long the notice of a session's own call waits, once its tries ended, where the reader still reads the
 # call pending: the question itself comes back within a tick of the engine's, and then no notice is raised
@@ -164,7 +169,9 @@ def keep(ctx: "Context", item: dict, answer: dict, cause: str, now: float, *, n:
     wait = {"device_id": device_id, "answer_id": answer_id, "hold_id": answer.get("hold_id"), "op": _op(item),
             "tries": tries, "first_at": first, "next_at": now + delay, "cause": cause, "reason": reason,
             "notice": None}
-    ended = cause in NOT_DELIVERED_FINAL or now + delay > first + WINDOW_S
+    typed = str(item["native"].get("tool_use_id")).startswith((HOLD_CALL, REPLY_CALL))
+    window = STANDS_S if typed and cause == "working" else WINDOW_S
+    ended = cause in NOT_DELIVERED_FINAL or now + delay > first + window
     if broker_owned(item) and (ended or cause != "no_record"):
         # The direct owner never accepts a renewed window from a notice.
         # Refusal is terminal for this answer, not for the live question.

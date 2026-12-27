@@ -137,6 +137,19 @@ def test_an_answer_is_followed_by_one_goal_resume_ten_seconds_after_its_turns_la
     assert deck.sent == [RESUME] and get_item(ctx.db, item["id"])["reason"] == done["reason"]  # success says nothing
 
 
+def test_a_mails_turn_after_the_answers_own_holds_goal_resume_back_till_it_ends(tmp_path):
+    """CC-274: between a notice and the agent's first words the session is not at rest."""
+    from tests.test_standing import by_itself
+    ctx, deck, _ = asked(tmp_path, [header(), paused(), user("Go on."), CALL])
+    answer(ctx, get_item(ctx.db, native_id(SID, "call_1")), "2")
+    deck.goes_on(at(ctx, said_pi("Postgres it is.")), at(ctx, by_itself(), 1))
+    tick(ctx, 60)
+    assert deck.sent == [] and len(kept(ctx)) == 1
+    deck.goes_on(at(ctx, said_pi("The mail is read.")))
+    tick(ctx, 10)
+    assert deck.sent == [RESUME]
+
+
 def test_auto_approves_answer_is_followed_as_his_is(tmp_path):
     yes = [{"title": "Approve"}, {"title": "Decline"}]
     ctx, deck, item = asked(tmp_path, [*ASKED[:-1], assistant(ask_user("call_1", question=QUESTION, options=yes))],
@@ -577,6 +590,149 @@ def test_an_answer_through_the_bridge_his_words_or_a_skip_is_followed(tmp_path, 
     pane.add(at(ctx, said_pi("Noted."), -20))
     turn(ctx, 1)
     assert pane.sent == [RESUME] and kept(ctx) == []
+
+
+# Words that a box tells him to type in the chat (CC-274, John's J281).
+
+class Told(Bridge):
+    """The bridge's session, which takes his words as the user's message; `lost` loses them."""
+    lost = False
+
+    async def run(self, argv, *, stdin=None, **more):
+        if "send" not in argv or stdin == RESUME:
+            return await super().run(argv, stdin=stdin, **more)
+        self.sent.append(stdin)
+        if not self.lost:
+            self.add(at(self.ctx, user(stdin)))
+        return RunResult(0, {"success": True, "tagged": False, "submitted": False, "delivery": "unverified"}, 1, "", False)
+
+
+def told(tmp_path, monkeypatch, **more):
+    """`(ctx, pane, item)`: the box's words tapped, and its call answered."""
+    monkeypatch.setitem(globals(), "Bridge", Told)
+    ctx, pane, item = bridged(tmp_path, spec=tap.spec_of("ask_user", tap.telling()), **more)
+    pane.ctx = ctx
+    tap.tap(ctx, item, "3")
+    assert get_item(ctx.db, item["id"])["state"] == "answered" and pane.sent == []
+    return ctx, pane, item
+
+
+def ends(ctx, pane, text="Waiting for it.", dt=0.0):
+    pane.add(at(ctx, said_pi(text), dt))
+
+
+def test_words_from_a_box_go_once_at_the_turns_end_and_then_the_goals_resume(tmp_path, monkeypatch):
+    ctx, pane, item = told(tmp_path, monkeypatch)
+    turn(ctx, 60)
+    assert pane.sent == []  # the turn goes on after the call's result
+    ends(ctx, pane)
+    turn(ctx, 1)
+    assert pane.sent == []  # a goal's checkpoint may follow at once
+    turn(ctx, 5)
+    assert pane.sent == [tap.WORDS]
+    turn(ctx, 5)
+    turn(ctx, 60)
+    assert pane.sent == [tap.WORDS]  # the turn of his words runs
+    ends(ctx, pane, "It is pushed.")
+    turn(ctx, 15)
+    assert pane.sent == [tap.WORDS, RESUME] and kept(ctx) == []
+    assert get_item(ctx.db, item["id"])["reason"]["code"] == "answered"
+
+
+def test_they_wait_for_the_end_of_a_turn_that_began_by_itself(tmp_path, monkeypatch):
+    from tests.test_standing import by_itself
+    ctx, pane, _ = told(tmp_path, monkeypatch)
+    ends(ctx, pane)
+    pane.add(at(ctx, by_itself(), 0.3))
+    turn(ctx, 30)
+    assert pane.sent == []
+    ends(ctx, pane, "The mail is read.")
+    turn(ctx, 5)
+    assert pane.sent == [tap.WORDS]
+
+
+def test_they_go_where_no_goal_was_stopped_and_nothing_follows_them(tmp_path, monkeypatch):
+    ctx, pane, _ = told(tmp_path, monkeypatch, before=())
+    ends(ctx, pane)
+    turn(ctx, 5)
+    turn(ctx, 5)
+    ends(ctx, pane, "It is pushed.")
+    turn(ctx, 60)
+    assert pane.sent == [tap.WORDS] and kept(ctx) == []
+
+
+def test_what_he_writes_himself_takes_their_place_in_silence(tmp_path, monkeypatch):
+    ctx, pane, item = told(tmp_path, monkeypatch)
+    pane.add(at(ctx, user("Not that one.")))
+    ends(ctx, pane)
+    turn(ctx, 5)
+    assert pane.sent == [] and kept(ctx) == [] and get_item(ctx.db, item["id"])["reason"]["code"] == "answered"
+
+
+@pytest.mark.parametrize("lost", [True, False])
+def test_words_that_do_not_arrive_are_never_typed_twice_and_the_question_says_so(tmp_path, monkeypatch, lost):
+    ctx, pane, item = told(tmp_path, monkeypatch)
+    pane.lost = lost
+    if lost:  # typed, and never in the record
+        ends(ctx, pane)
+        turn(ctx, 5)
+        assert pane.sent == [tap.WORDS]
+    turn(ctx, 610)  # else the turn never ended
+    turn(ctx, 610)
+    assert pane.sent == ([tap.WORDS] if lost else []) and kept(ctx) == []
+    assert get_item(ctx.db, item["id"])["reason"]["text"].startswith(
+        "Not done: the words were not sent; look at the session")
+
+
+@pytest.mark.parametrize("terminal", [False, True])
+def test_a_later_box_that_he_answers_takes_them_back(tmp_path, monkeypatch, terminal):
+    """`Continue, or cancel the push?`, answered `Cancel`: no approval goes after that."""
+    ctx, pane, item = told(tmp_path, monkeypatch)
+    if terminal:
+        pane.add(at(ctx, assistant(ask_user("call_2"))))
+        pane.add(at(ctx, hold.entry({"role": "toolResult", "toolCallId": "call_2", "toolName": "ask_user",
+                                "isError": False, "content": [{"type": "text", "text": "User answered: Cancel"}],
+                                "details": {"cancelled": False}})))
+    else:
+        was = {"state": "paused", "since": 1.0, "event": None, "wrote": None, "at": ctx.clock.now()}
+        goalresume.answered(ctx, {**item, "id": "page:another", "direct": None}, PI, was, {"choice": "1"})
+    ends(ctx, pane, "The push is cancelled.")
+    turn(ctx, 5)
+    turn(ctx, 5)
+    assert tap.WORDS not in pane.sent and not any(one.get("words") for one in kept(ctx))
+
+
+def test_the_late_proof_of_their_own_box_takes_nothing_from_them(tmp_path, monkeypatch):
+    ctx, pane, item = told(tmp_path, monkeypatch)
+    goalresume.answered(ctx, item, PI, None, {"choice": "1"})
+    ends(ctx, pane)
+    turn(ctx, 5)
+    assert pane.sent == [tap.WORDS]
+
+
+def test_a_flag_drops_them_and_a_restart_does_not(tmp_path, monkeypatch):
+    from agent_inbox import flags
+    ctx, pane, _ = told(tmp_path / "flag", monkeypatch)
+    flags.flag(ctx, SID, at=ctx.clock.now(), by=None, host="hera", now=ctx.clock.now())
+    ends(ctx, pane)
+    turn(ctx, 5)
+    assert pane.sent == [] and kept(ctx) == []
+    ctx, pane, _ = told(tmp_path / "restart", monkeypatch)
+    goalresume._TASKS.clear()
+    ctx.engine = type(ctx.engine)(ctx, ctx.sources)
+    ends(ctx, pane)
+    turn(ctx, 5)
+    assert pane.sent == [tap.WORDS]
+
+
+def test_the_same_words_asked_for_again_as_prose_make_no_second_row(tmp_path, monkeypatch):
+    ctx, pane, item = told(tmp_path, monkeypatch)
+    ends(ctx, pane, "Please send this as a chat message:\n\n" + tap.WORDS)
+    turn(ctx, 1)
+    rows = [row["id"] for row in ctx.db.execute("SELECT id FROM items WHERE stream IS NOT NULL")]
+    assert rows == [] and pane.sent == []
+    turn(ctx, 5)
+    assert pane.sent == [tap.WORDS]
 
 
 @pytest.mark.parametrize("owner, auto", [("ask_user", False), ("warden", False), ("warden", True)])

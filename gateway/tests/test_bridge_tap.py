@@ -743,3 +743,50 @@ def test_a_goal_draft_of_other_titles_or_another_shape_is_shown_as_it_comes(spec
     item = shaped(spec)
     assert item["direct"]["spec"] == spec  # every question is his to answer, one after another (CC-245)
     assert [one["ask"] for one in item["form"]["questions"]] == [one["question"] for one in spec["questions"]]
+
+
+# A box that tells him to type words in the chat (CC-274, John's J281).
+
+TOLD = "To proceed, dismiss this dialog and type: I approve the made-up push of `main`."
+WORDS = "I approve the made-up push of `main`."
+
+
+def telling(context=TOLD, options=("I will type it in the chat", "Pause"), **over):
+    return {**question("How would you like to release the hold?", options, **{"allowFreeform": True, **over}),
+            "context": context}
+
+
+def test_a_box_that_tells_words_for_the_chat_offers_them_after_its_own_options():
+    item = shaped(spec_of("ask_user", telling()))
+    assert [(one["key"], one["label"], one["enabled"]) for one in item["options"]] == [
+        ("1", "I will type it in the chat", True), ("2", "Pause", True), ("3", "Send: " + WORDS, True)]
+    direct = {"spec": spec_of("ask_user", telling()), "opening": OPENING}
+    assert [bridge.words_of(direct, key) for key in ("1", "2", "3", "4", "0", None)] == [None, None, WORDS, None, None,
+                                                                                       None]
+    several = telling("Reply `yes, both of them`, or `only the first one`.")
+    assert [one["label"] for one in shaped(spec_of("ask_user", several))["options"]][2:] == [
+        "Send: yes, both of them", "Send: only the first one"]
+
+
+@pytest.mark.parametrize("spec", [
+    spec_of("ask_user", telling(allowFreeform=False)), spec_of("ask_user", telling("Pick one.")),
+    spec_of("ask_user", telling(options=(WORDS, "Pause"))), spec_of("ask_user", telling("Then type `/goal-resume`.")),
+    spec_of("ask_user", telling(allowMultiple=True)), spec_of("ask_user", telling(), question("Another")),
+    spec_of("warden", telling(), review="{}")])
+def test_no_other_question_offers_such_words(spec):
+    item = shaped(spec)
+    assert not any(one["label"].startswith("Send: ") for one in item["options"])
+
+
+def test_a_tap_on_such_words_answers_the_box_with_what_comes_next(tmp_path):
+    ctx, pane, item = made(tmp_path, spec=spec_of("ask_user", telling()))
+    status, said = tap(ctx, item, "3")
+    assert status == 202 and said["settled"]["state"] == "recorded"
+    assert pane.submitted == [[{"text": bridge.TELLS}]] and pane.result() == "User answered: " + bridge.TELLS
+
+
+def test_auto_approve_judges_such_a_box_as_if_the_words_were_not_there(tmp_path):
+    from agent_inbox.executors import ownsubmit
+    item = {**shaped(spec_of("ask_user", telling(options=("Approve", "Decline")))), "state": "open",
+            "stream": "blocking"}
+    assert len(item["options"]) == 3 and ownsubmit.approve_only(item, protected=True) == "1"

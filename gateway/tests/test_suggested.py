@@ -7,7 +7,7 @@ import pytest
 
 from agent_inbox import suggested
 from agent_inbox.clock import zoned_seconds
-from agent_inbox.executors import suggestedsend
+from agent_inbox.executors import goalresume, suggestedsend
 from agent_inbox.readers import claudenative, codexnative
 from agent_inbox.suggested import LINE, REPLY_CALL, REPLY_MOST, RESUME, TAIL, Suggested, replies
 from tests import codexrecords
@@ -259,9 +259,76 @@ def goal_event(status="active"):
             "details": {"goalId": "g1", "status": status}}
 
 
-def test_a_pi_goal_that_goes_on_by_itself_after_the_message_asks_nobody():
+@pytest.mark.parametrize("said, found", [
+    # A: more words before the colon that a quote stands under
+    ("Send this as a normal chat message, and then run `/goal-resume` again:\n\n> I approve the made-up push",
+     ("I approve the made-up push",)),
+    # B: a list's `Send:` over an approval in double quotes is no field's label
+    ('To continue:\n1. Run `/goal-resume`.\n2. Send: **"Yes, delete the made-up folder"**',
+     ("Yes, delete the made-up folder",)),
+    ('- Send: "I approve the made-up push."', ("I approve the made-up push.",)),
+    ('- Send: "the made-up header"', None), ('- Type: "yes, a string"', None),
+    # C: words with no quote at all
+    ("Please send this as a separate chat message:\n\nI approve the made-up push from `0a1b2c` to main.",
+     ("I approve the made-up push from `0a1b2c` to main.",)),
+    ("Please reply: I approve the made-up push.", ("I approve the made-up push.",)),
+    ("Please reply here:\nYes, delete\nthe made-up folder.", ("Yes, delete the made-up folder.",)),
+    ("Please reply: I approve the push. I then go on.", None), ("Please reply: the name of the folder.", None),
+    ("Please send this file:\n\nThe report of the week, in two parts.", None),
+    ("Please reply:\n\nI approve the push. It is made up.", None), ("Please reply:\n\n## Approve", None),
+    ("Please reply: approve which of the two?", None),
+    ("To undo it, reply: I approve the made-up revert.", None),
+    # D: the goal's command with an approval after it
+    ("Recheck first. Resume with /goal-resume I approve the made-up push. Then recheck.",
+     ("I approve the made-up push.",)),
+    ("Enter this command:\n\n```text\n/goal-resume I authorize you to go on. Stop at the list.\n```",
+     ("I authorize you to go on. Stop at the list.",)),
+    ("/goal-resume confirm 0a1b2c", ("confirm 0a1b2c",)),
+    ("Then run /goal-resume. I approve nothing.", None), ("Run /goal-resume when the key is there.", None),
+    ("Run /goal-resume confirm it", None), ("```sh\necho /goal-resume yes\n```", None),
+    ("The help says `/goal-resume approve` is refused.", None), ("> /goal-resume I approve it", None),
+    # and every other one beside it, since one missed would let Auto-approve make the choice
+    ('1. Send: "Approve the deletion"\n2. Send: "Keep the file"', ("Approve the deletion", "Keep the file")),
+    ('1. Send: "Approve the deletion"\n2. Send: keep it', None),
+    ("/goal-resume I approve the push\n/goal-resume keep it local", ("I approve the push", "keep it local")),
+    ("1. `/goal-resume I approve it`\n2. `/goal-resume keep it local`", ("I approve it", "keep it local")),
+    # narration is no reply
+    ("Once you run /goal-resume I continue with the push.", None), ("After /goal-resume approve nothing.", None),
+    ("After /goal-resume continue with the build.", None),
+    ("Run /goal-resume approve or decline is up to you.", None),
+    ("When ready, resume with /goal-resume I approve the push. Then go.", ("I approve the push.",)),
+    # E: words of his own in code, after the verbs that elsewhere lead to a command
+    ("Please type `I approve the made-up push`.", ("I approve the made-up push",)),
+    ("Please send `I approve the made-up push` as a chat message.", ("I approve the made-up push",)),
+    ("Please type `confirm 0a1b2c 00ff00` in chat.", ("confirm 0a1b2c 00ff00",)),
+    ("To continue, type `commit 0a1b2c`.", ("commit 0a1b2c",)),
+    ("Send `/goal-resume I approve the made-up push`.", ("I approve the made-up push",)),
+    ("Run `/goal-resume I approve the made-up push` to go on.", ("I approve the made-up push",)),
+    ("Do not run `/goal-resume I approve it`.", None), ("Type `npm run x`.", None), ("Type `yes | head`.", None),
+    ("Type `commit the files`.", None), ("Type `restart nginx`.", None),
+    # F: a code with no quote, and one that a line says is missing
+    ("Please reply commit 0a1b2c.", ("commit 0a1b2c",)), ("Please type: approve 0a1b2c", ("approve 0a1b2c",)),
+    ("The push still needs `confirm 0a1b2c` in chat.", ("confirm 0a1b2c",)),
+    ("The push no longer needs `confirm 0a1b2c`.", None), ("If you want it, it needs `confirm 0a1b2c`.", None),
+    ("The push of `commit 0a1b2c` went.", None),
+    # G: `confirm` over a quote, and a typed reply that is needed
+    ('Please confirm explicitly: **"Publish the made-up page"**', ("Publish the made-up page",)),
+    ("Please confirm:\n\n> Publish the made-up page.", ("Publish the made-up page.",)),
+    ('Please confirm: "main" is the branch?', None), ('- Confirm: "yes, a string"', None),
+    ("The suite needs a typed chat reply because it is guarded:\n\n`I approve the made-up suite`",
+     ("I approve the made-up suite",)),
+    ("The suite needs a typed reply:\n\n`make the suite`", None),
+])
+def test_the_shapes_of_cc_274_and_what_stands_nearest_to_each(said, found):
+    assert replies(said) == found
+
+
+def test_a_pi_goal_that_goes_on_by_itself_after_the_message_leaves_the_request_standing():
+    """CC-274, John's J281; but one for the goal's going on is done with that."""
     asking = said_pi(VENDOR_HASH)
-    assert pi.judged(pi.header(), asking, goal_event()).state == "none"
+    at_work = pi.judged(pi.header(), asking, goal_event())
+    assert at_work.state == "none" and at_work.standing.replies == (VENDOR_REPLY,)
+    assert pi.judged(pi.header(), said_pi("Please reply `/goal-resume`."), goal_event()).standing is None
     assert pi.judged(pi.header(), goal_event(), pi.user("Go on."), asking).state == "pending"  # one before it
     assert pi.judged(pi.header(), asking, goal_event("paused")).state == "pending"
 
@@ -285,7 +352,7 @@ def test_a_request_beside_the_goals_own_call_that_ended_the_turn_is_read(status)
     assert reading.asked == Suggested(REPLY_CALL + asking["id"], zoned_seconds(pi.AT), VENDOR_HASH, (VENDOR_REPLY,),
                                       "pi")
     lines = pi.lines(pi.header(), asking, result, pi.user(VENDOR_REPLY))
-    assert suggestedsend.followed(lines, "pi", asking["id"]) == VENDOR_REPLY  # its call's result is none of his
+    assert goalresume.taken(lines, None, VENDOR_REPLY) is True  # its call's result is none of his
 
 
 def test_the_system_prompt_that_pi_writes_again_before_the_reply_is_no_message_that_followed():
@@ -293,11 +360,10 @@ def test_the_system_prompt_that_pi_writes_again_before_the_reply_is_no_message_t
     # prompt has changed since the last request: in 211 of the turns that began by a message, in a week of hera's records
     asking = said_pi(VENDOR_HASH)
     again = pi.entry({"role": "system", "sections": [{"id": "s1", "text": "The date."}], "timestamp": 1796419011940})
-    lines = pi.lines(pi.header(), asking, again, pi.user(VENDOR_REPLY))
-    assert suggestedsend.followed(lines, "pi", asking["id"]) == VENDOR_REPLY
-    assert suggestedsend.followed(lines[:3], "pi", asking["id"]) is None  # the reply may still come
-    own = pi.lines(pi.header(), asking, again, said_pi("I go on."), pi.user(VENDOR_REPLY))
-    assert suggestedsend.followed(own, "pi", asking["id"]) == ""  # the agent went on by itself
+    before, reply = {**pi.user("Go on."), "id": "u0000001"}, pi.user(VENDOR_REPLY)
+    lines = pi.lines(pi.header(), before, asking, again, reply)
+    assert goalresume.taken(lines, "u0000001", VENDOR_REPLY) is True
+    assert goalresume.taken(lines[:4], "u0000001", VENDOR_REPLY) is None  # the reply may still come
 
 
 def test_a_goal_call_that_left_the_goal_active_or_had_another_beside_it_ends_no_turn():

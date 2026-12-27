@@ -14,8 +14,11 @@ sent:
 2. **The session's own record is read afresh** (`executors.native.read_now`), never from what the background
    reader keeps. The hold must stand there still, the same one by its id: a record that shows it no more, the
    user having answered at the terminal or the session having gone on, ends the answer as `changed`, the item
-   `Answered at the terminal`, or `Session moved on` where nobody answered, as after a goal that went on by
-   itself (CC-256); a record that cannot be read sends nothing.
+   `Answered at the terminal`, or `Session moved on` where nobody answered; a record that cannot be read sends
+   nothing. While a turn that began by itself runs, the goal's checkpoint, a mail, a background command's end, the hold
+   stands and the answer waits, `working`, for the session's prompt (CC-274): pi-warden does not count the first message
+   typed into such a turn (its `beforeAgentStartFired`). So does one to a hold with a ticket for SETTLE_S after the
+   turn's end, since a goal's checkpoint follows within half a second.
 3. **The hold is the question that the item shows**, as its shaper shapes it now, its ask, its command, its
    context and its options word for word: he approved what he read.
 4. **The message is one that may be typed**: what the option that he chose says it sends, which must be the
@@ -30,19 +33,20 @@ that the session works: the turn is over by the record, and its last hooks may r
 never sent again by this executor; an answer that was not sent is John's still, kept and tried again as any
 answer of his that could not be delivered (C8.21).
 
-**The record confirms it.** After a send that typed, the session's record is read until it shows the message
-that followed the hold (`readers.wardenheld.reply_to`): the user's, beginning with the text that was sent
-(`executors.goalresume.delivered`), is `recorded`, the item `answered`; any other message there, or none within
+**The record confirms it.** After a send that typed, the session's record is read until it shows a newer message of
+the user's than the newest before the send (`executors.goalresume.taken`): one that begins with the text that was sent
+(`executors.goalresume.delivered`) is `recorded`, the item `answered`; any other, or none within
 `native.HOOKS_S`, since Pi takes it only once the turn's last hooks have run, is `uncertain`, never a success. What
 pi-warden then makes of the reply is the session's to say, in its chat: an approval releases one held call when the
-agent retries it. After any answer that the record showed, a Decline too since John's J271 (CC-247), a goal of the
-session's that the record said was paused or blocked is resumed once that turn has ended
+agent retries it, or holds it at its next gate, whose code Approve then sends with this one's
+(`readers.standing`, "A call of two gates"). After any answer that the record showed, a Decline too since John's J271
+(CC-247), a goal of the session's that the record said was paused or blocked is resumed once that turn has ended
 (`executors.goalresume.keep`; CC-234). The reply to the answer is the agent's turn as any other is, a row only where
 it asks (`currency.johns_write`).
 
 | What happened | Receipt | Item |
 |---|---|---|
-| the record shows the message after the hold | `recorded` | `answered` |
+| the record shows the message | `recorded` | `answered` |
 | the hold stood no more, nothing sent | `refused`, `changed` | `resolved_elsewhere`, `Answered at the terminal` or `Session moved on` |
 | nothing was sent | `refused`, `not_sent`, and why | kept for another try (C8.21) |
 | the message was typed and the record does not confirm it | `uncertain` | `uncertain` |
@@ -60,12 +64,13 @@ from agent_inbox.executors.native import _ANSWERED, _GONE, _NOT_SENT, _UNCERTAIN
 from agent_inbox.logrule import log_event
 from agent_inbox.readers import pinative
 from agent_inbox.readers.catalog import Session
-from agent_inbox.readers.wardenheld import SEND_OP, WardenHeld, reply_to
+from agent_inbox.readers.wardenheld import SEND_OP, WardenHeld
 from agent_inbox.shape.piask import native_id
 from agent_inbox.shape.wardenhold import sent_by, shape_warden_hold, text_of
 from agent_inbox.vocab import NATIVE_NOT_SENT
 
 COMMANDS = ("!", "/")  # what begins a line that Pi's composer takes for a command, and that is never typed
+SETTLE_S = 2.0  # how long after a turn's end the answer to a hold with a ticket may go
 _GONE_CODE = "gone"  # `before`'s code for a hold that stands no more
 _MOVED_CODE = "moved_on"  # and for one that nobody answered, its session having gone on by itself (CC-256)
 _SETTLED = "settled"  # and for an answer that something else settled while it waited
@@ -100,6 +105,8 @@ def _stands(ctx: Context, item: dict, session: Session, reading: pinative.Readin
     if reading.state == "unknown":
         return "no_record"
     asked = reading.asked
+    if reading.standing is not None and native_id(session.id, reading.standing.call_id) == item["id"]:
+        return "working"
     if reading.state != "pending" or not isinstance(asked, WardenHeld) \
             or native_id(session.id, asked.call_id) != item["id"]:
         return _MOVED_CODE if reading.went_on_from(parse_ts(item["since"])) else _GONE_CODE
@@ -107,13 +114,16 @@ def _stands(ctx: Context, item: dict, session: Session, reading: pinative.Readin
         return "changed"
     if answer.get("text") is None and text != text_of(asked, int(answer["choice"])):
         return "changed"  # an option's message is the shaper's own fixed text of this hold, and no other
+    over = reading.stopped if reading.ended is None else reading.ended
+    if over is not None and abs(ctx.clock.now() - over) < SETTLE_S and any(call.ticket for call in asked.calls):
+        return "working"
     return None
 
 
-async def _delivered(ctx: Context, session: Session, destination: str | None, call_id: str, text: str) -> bool:
-    """After a send that typed: whether the session's record shows, as the message that followed the hold
-    `call_id`, the user's with the text `text`, within `native.HOOKS_S`, read every `native.CONFIRM_EVERY_S`,
-    six times `native.CONFIRM_READS_MOST` at the most and twice at the least. Any other message there is no."""
+async def _delivered(ctx: Context, session: Session, destination: str | None, before: str | None, text: str) -> bool:
+    """After a send that typed: whether the session's record shows the text `text` as a message of the user's after the
+    one of the id `before`, within `native.HOOKS_S`, read every `native.CONFIRM_EVERY_S`, six times
+    `native.CONFIRM_READS_MOST` at the most and twice at the least. Any other message of the user's there is no."""
     loop = asyncio.get_running_loop()
     began = loop.time()
     for read in range(native.CONFIRM_READS_MOST * 6):
@@ -122,9 +132,9 @@ async def _delivered(ctx: Context, session: Session, destination: str | None, ca
                 break
             await asyncio.sleep(native.CONFIRM_EVERY_S)
         _, lines = await read_now(ctx, session, destination)
-        said = reply_to((pinative._entry(line) for line in lines), call_id)
-        if said is not None:
-            return goalresume.delivered(said, text)
+        taken = goalresume.taken(lines, before, text)
+        if taken is not None:
+            return taken
     return False
 
 
@@ -156,7 +166,7 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
             return _SETTLED
         if not native._calling(ctx, item_id, answer):
             return "unbegun"
-        called.append((reading.asked.call_id, goalresume.resumable(ctx, current, reading), reading.event))
+        called.append((reading.said_id, goalresume.resumable(ctx, current, reading), reading.event))
         return None
 
     sent = await send(ctx, session, text, chat_id=f"chat:{session.id}", op=SEND_OP, item_id=item_id,
@@ -167,8 +177,8 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
             log_event("native.settled_elsewhere", target=item_id, answer=answer["answer_id"])
             return native._kept(ctx.db, answer["device_id"], answer["answer_id"])
         return _stopped(ctx, item_id, answer, sent["code"], called=bool(called))
-    call_id, goal, event = called[0]
-    outcome = _ANSWERED if await _delivered(ctx, session, destination, call_id, text) else _UNCERTAIN
+    before_id, goal, event = called[0]
+    outcome = _ANSWERED if await _delivered(ctx, session, destination, before_id, text) else _UNCERTAIN
     if outcome != _ANSWERED:
         log_event("native.stopped", target=item_id, answer=answer["answer_id"], outcome=outcome, cause=None, arrows=0)
     else:

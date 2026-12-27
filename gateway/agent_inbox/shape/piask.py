@@ -29,7 +29,7 @@ from agent_inbox.clock import ts
 from agent_inbox.ids import TMUX_NAME
 from agent_inbox.model import SELECT_MANY, blank_item, option
 from agent_inbox.formsteps import QUESTIONS_MOST, Progress, fit
-from agent_inbox.questionbridge import one_tap, shown
+from agent_inbox.questionbridge import chat_words, one_tap, shown
 from agent_inbox.readers.catalog import Session, is_positron
 from agent_inbox.readers.pinative import Asked, call_key
 from agent_inbox.sanitize import exact_line, sanitize, strip_ansi
@@ -252,6 +252,7 @@ def shape_pi_ask(session: Session, asked: Asked, *, positron_hosts: tuple[str, .
                         many=not asked.batch and asked.multiple)
 
 
+SEND = "Send: "  # the head of the label of an option that sends words into the chat, before the words themselves
 # The level of risk that a question of Pi's question bridge has by its owner, and the rule that says so.
 _BRIDGE_FLOORS = {"warden": ("protected", "warden-confirm"), "propose_goal_draft": ("risky", "goal-draft"),
                   "set_goal_tasks": ("risky", "goal-task-list")}
@@ -265,7 +266,9 @@ def _shape_direct(session: Session, asked: Asked, *, positron_hosts: tuple[str, 
     of one choice whatever else it allows) its options are the item's own: keyed `1` to `n` in the specification's
     order, each labelled with its title and described by its description, every one enabled, the box's limit of
     nine digits being no limit of the bridge's; a tap on one is answered as any option is (`api.writes`) and
-    delivered as the editor's whole answer of that one choice (`questionbridge.tapped`, `executors.direct`). The
+    delivered as the editor's whole answer of that one choice (`questionbridge.tapped`, `executors.direct`). After
+    them comes one more, `Send: <words>`, for each reply that a box tells him to type in the chat instead
+    (`questionbridge.chat_words`; CC-274, John's J281). The
     question that such an item asks is the one that it shows (`questionbridge.shown`): of pi-goal-x's goal-draft
     confirmation, the question beside its Completion auditor, which the gateway answers Enabled itself (CC-226,
     John's J254); its risk is assessed over every question all the same.
@@ -296,6 +299,8 @@ def _shape_direct(session: Session, asked: Asked, *, positron_hosts: tuple[str, 
     if one_tap(spec):
         only = shown(spec)[0]
         item = shaped(heading or only["question"], only.get("context"), only, questions)
+        item["options"] += [option(str(number), SEND + words, None)
+                            for number, words in enumerate(chat_words(spec), len(item["options"]) + 1)]
     else:
         def step(one: dict) -> dict:
             context = "\n\n".join(filter(None, (heading, one.get("context")))) or None

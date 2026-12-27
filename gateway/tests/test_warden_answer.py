@@ -11,14 +11,15 @@ import json
 import pytest
 
 from agent_inbox.api.app import build_app
+from agent_inbox.clock import ts
 from agent_inbox.engine import Engine
-from agent_inbox.executors import conductor, native, wardensteer
+from agent_inbox.executors import conductor, goalresume, native, wardensteer
 from agent_inbox.executors.conductor import send_argv
 from agent_inbox.executors.native import REMOTE_STEP, look_argv, target_of
 from agent_inbox.readers import pinative
 from agent_inbox.readers.pinative import PiNative
 from agent_inbox.readers.run import RunResult, TextResult
-from agent_inbox.readers.wardenheld import HOLD_CALL, SEND_OP, reply_to
+from agent_inbox.readers.wardenheld import HOLD_CALL, SEND_OP
 from agent_inbox.shape.piask import native_id
 from agent_inbox.shape.wardenhold import is_hold
 from agent_inbox.store import get_item
@@ -32,10 +33,14 @@ from tests.test_piasks import PI, SID, WORK
 from tests.test_pinative import ask as ask_user
 from tests.test_pinative import assistant, entry
 from tests.test_pinative import write as write_file
+from tests.test_redelivery import turn
 from tests.test_warden_item import APPROVE, DECLINE
 from tests.test_warden_reading import CALL, HELD, call, calls, held, release, says
 
 ID = native_id(SID, HOLD_CALL + CALL)
+TICKETED = [*HELD, entry({"role": "user", "content": [{"type": "text", "text": "try again"}]}),
+            calls(call("c8", name="bg_run", command="git push")),
+            held("c8", toolName="bg_run", why=release("0a1b2c")), says()]
 NAME = PI.tmux_session
 CLIO = dataclasses.replace(PI, host="clio", remote="clio")
 
@@ -199,9 +204,7 @@ def test_approve_of_several_held_calls_sends_its_fixed_message_and_no_word_of_wh
 
 def test_approve_of_a_ticketed_hold_sends_confirm_and_its_code(tmp_path):
     """CC-274, John's J281: `Yes, approved ...` never released such a call."""
-    ticketed = [*HELD, typed("try again"), calls(call("c8", name="bg_run", command="git push")),
-                held("c8", toolName="bg_run", why=release("0a1b2c")), says()]
-    ctx, deck, _ = made(tmp_path, entries=ticketed)
+    ctx, deck, _ = made(tmp_path, entries=TICKETED)
     status, _ = answer(ctx, get_item(ctx.db, native_id(SID, HOLD_CALL + "c8")), "1")
     assert status == 202 and deck.sent == ["confirm 0a1b2c"] and receipt(ctx)["state"] == "recorded"
 
@@ -382,16 +385,36 @@ def test_an_answer_goes_while_the_last_hooks_of_the_turn_run(tmp_path):
 
 
 @pytest.mark.parametrize("status", ["running", "waiting"])
-def test_a_session_whose_goal_went_on_after_the_hold_takes_no_message_and_the_item_says_so(tmp_path, status):
-    """CC-256: no later try could find the hold, which the goal ended."""
+def test_an_answer_waits_for_the_end_of_a_turn_that_began_by_itself_and_goes_once(tmp_path, status):
+    """CC-274: the hold stands, and pi-warden does not count the first message typed into such a turn."""
     before = json.loads(json.dumps(HELD).replace("2026-12-04T21", "2026-11-04T21"))  # older than this gateway's clock
     ctx, deck, item = made(tmp_path, session=dataclasses.replace(PI, status=status), entries=before)
     deck.entries.append({"type": "custom_message", "customType": "pi-goal-event", "id": "ev000001", "content": "Go on.",
                          "timestamp": deck.entries[-1]["timestamp"], "details": {"goalId": GOAL, "status": "active"}})
     deck.save()
     answer(ctx, item, "1")
-    assert deck.sent == [] and (receipt(ctx)["state"], receipt(ctx)["code"]) == ("refused", "changed")
-    assert state(ctx) == ("resolved_elsewhere", None, "moved_on") and records(ctx) == []
+    stopped(ctx, deck, "working")
+    turn(ctx, 5)
+    stopped(ctx, deck, "working")                                    # the turn runs still
+    deck.entries.append(says("Nothing new to report.", at="2026-11-04T21:20:00.000Z"))
+    deck.save()
+    turn(ctx, 15)
+    assert deck.sent == [APPROVE] and state(ctx) == ("answered", None, "answered")
+    turn(ctx, 60)
+    assert deck.sent == [APPROVE]
+
+
+@pytest.mark.parametrize("ahead", [0.5, -0.5])
+def test_an_answer_with_a_code_waits_two_seconds_after_the_turns_end(tmp_path, ahead):
+    """CC-274: a goal's checkpoint comes within half a second, and the code typed into its turn would not count."""
+    ctx, deck, _ = made(tmp_path, entries=TICKETED)
+    item_id = native_id(SID, HOLD_CALL + "c8")
+    deck.entries[-1]["timestamp"] = ts(ctx.clock.now() - ahead)
+    deck.save()
+    answer(ctx, get_item(ctx.db, item_id), "1")
+    assert deck.sent == [] and state(ctx, item_id) == kept_as(receipt(ctx), "working")
+    turn(ctx, 5)
+    assert deck.sent == ["confirm 0a1b2c"] and state(ctx, item_id)[0] == "answered"
 
 
 def test_an_idle_dialog_that_stands_in_the_pane_takes_no_message(tmp_path):
@@ -428,19 +451,19 @@ def test_another_message_than_the_one_sent_after_the_hold_is_no_confirmation(tmp
     assert state(ctx) == ("uncertain", "blocking", "uncertain")   # his to look at, as any uncertain answer is
 
 
-def test_the_reply_after_a_hold_is_read_of_the_first_message_that_follows_it():
-    record = [json.loads(json.dumps(one)) for one in HELD]
-    call_id = HOLD_CALL + CALL
-    assert reply_to(record, call_id) is None                         # the hold stands: nothing follows it
-    assert reply_to([*record, typed(APPROVE)], call_id) == APPROVE
-    assert reply_to([*record, typed(APPROVE), typed("and more")], call_id) == APPROVE
-    assert reply_to([*record, says("I went on.")], call_id) == ""    # the session went on by itself
-    assert reply_to([*record, None, typed(APPROVE)], call_id) == ""  # a line that proves nothing
-    assert reply_to([*record, {"type": "custom", "data": 1}, typed(APPROVE)], call_id) == APPROVE
-    assert reply_to([*record, typed(APPROVE)], HOLD_CALL + "other") is None
-    assert reply_to(record[:-1], call_id) is None and reply_to([], call_id) is None
-    assert reply_to([*record[:5], None, *record[5:], typed(APPROVE)], call_id) == APPROVE   # before its call: no matter
-    assert reply_to([*record[:6], None, *record[6:], typed(APPROVE)], call_id) is None      # between call and result
+def test_an_answer_is_known_by_a_newer_message_of_the_users_whatever_came_between():
+    """CC-274: a turn that began by itself may run between the question and the answer."""
+    def told(*entries):
+        return [json.dumps(one) for one in entries]
+    before = {**typed("Go on."), "id": "u0000001"}
+    record = [HELD[0], before, *(one for one in HELD[1:] if (one.get("message") or {}).get("role") != "user")]
+    assert goalresume.taken(told(*record), "u0000001", APPROVE) is None
+    for between in ([], [says("The mail is read.")], [{"type": "custom", "data": 1}], [typed("and this")]):
+        assert goalresume.taken(told(*record, *between, typed(APPROVE)), "u0000001", APPROVE) is True
+    assert goalresume.taken([*told(*record), b"{not json", *told(typed(APPROVE + " please"))], "u0000001", APPROVE) is True
+    assert goalresume.taken(told(*record, typed("and this")), "u0000001", APPROVE) is False  # another took its place
+    assert goalresume.taken(told({**typed(APPROVE), "id": "u0000001"}), "u0000001", APPROVE) is None  # an old one
+    assert goalresume.taken(told(typed("and this")), "u0000001", APPROVE) is None  # which may be older than the send
 
 
 def test_a_message_of_johns_is_not_refused_as_a_menu_while_a_hold_stands_and_is_while_a_box_does(tmp_path):

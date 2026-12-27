@@ -14,8 +14,9 @@ two tools' calls hold different things. The names here, and the store's key, are
 
 **What is registered.** The reader keeps, in the background, a reading of each listed Pi session, with the time of
 its read; a tick takes them as they stand and never waits for a read. A session whose reading is `pending` has the
-call's item (`shape.piask.shape_pi_ask`), in the blocking run, unless the box has a row already (below). A reading of
-`none`, one of `unknown`, and no reading at all open nothing.
+call's item (`shape.piask.shape_pi_ask`), in the blocking run, unless the box has a row already (below); and so
+has a reading of `none` with a request of the agent's that stands while a turn which began by itself runs (`_shown`;
+CC-274). Any other reading of `none`, one of `unknown`, and no reading at all open nothing.
 
 **One row, not two.** While a session is stopped inside `ask_user` it shows one box, so an open router card of that
 session, a `qna:` item whose asker is the session, in the stream or with its answer on its way, is that same box as
@@ -62,8 +63,9 @@ that the answer's own key has since left (`_review_forms`, `_form_waits`). The r
 the one form that the screen then calls for.
 
 **What withdraws it** (rule 13). A reading that shows the item's call pending no more, `none`, or `pending` with
-another call, closes it `Answered at the terminal`: the call's result is in the file, an answer or a cancel, or the
-session has gone on. A reading of `unknown`, and none, close nothing. An item that left so comes back when a later
+another call, and the item's no request that stands still (`Reading.standing`; CC-274), closes it
+`Answered at the terminal`: the call's result is in the file, an answer or a cancel, or the session has gone on. A
+reading of `unknown`, and none, close nothing. An item that left so comes back when a later
 read shows the same call pending again, which only a read that was wrong can be followed by (`_BACK_FROM`). A
 session that is gone takes its item by rule 9,
 and gives it back while the call still stands (`Withdrawal._held_open`, which reads `held` here). Rules 10 to 12
@@ -102,6 +104,7 @@ pages that were a call's box, without which one pass begun before an answer may 
 import copy
 import json
 import re
+from dataclasses import replace
 
 from agent_inbox import redelivery
 from agent_inbox.clock import parse_ts
@@ -212,6 +215,15 @@ def _shaped(session: Session, asked: object, *, positron_hosts: tuple[str, ...],
 
 
 shaped = _shaped  # for the executor, which shapes a form anew at the step that its answer left it at
+
+
+def _shown(reading: Reading) -> Reading:
+    """`reading` as an item is made of it: pending with the request that stands while a turn which began by itself runs
+    (`Reading.standing`; CC-274), so that he has its buttons then too, since such a turn follows most requests at once
+    and may run for an hour; any other as it is. For the item alone: a card of that session's is no copy of it."""
+    if reading.state != "none" or reading.standing is None or reading.opening is not None:
+        return reading
+    return replace(reading, state="pending", asked=reading.standing, stood=True)
 
 
 def _cards(items: list[dict]) -> dict[str, list[dict]]:
@@ -358,14 +370,15 @@ class NativeAsks:
         return reading is not None and reading.state != "unknown" and at > since
 
     def _calls_shaped(self, snap: Snapshot) -> dict[str, dict]:
-        """This tick's pending calls' items as they are shaped, by session id, for the sessions that the catalog
-        lists; made once a tick, by whoever asks first, a card's registration or the calls' own."""
+        """This tick's pending calls' items as they are shaped, by session id, and those of the requests that stand
+        while a turn runs (`_shown`), for the sessions that the catalog lists; made once a tick, by whoever asks first,
+        a card's registration or the calls' own."""
         if self._shaped_calls is not None:
             return self._shaped_calls
         shaped: dict[str, dict] = {}
         forms = None  # where each form stands (C8.18), read once, and only where a call is pending
         for session_id, (reading, _) in self._native.items():
-            session = snap.sessions.get(session_id)
+            session, reading = snap.sessions.get(session_id), _shown(reading)
             if session is None or reading.state != "pending" or self._suggestion(session_id, reading) in (INERT, LATER):
                 continue
             try:
@@ -384,7 +397,7 @@ class NativeAsks:
         is shaped now, is the row before the card (`_card_is_row`). Such a card is stored closed, `superseded`,
         and is never in the stream, though the call's item is stored only later in the same tick (J91)."""
         if session is None or not self._settled_since(session, since) or self._pending(session.id) is None:
-            return False
+            return False  # (nor where a turn runs: the card is a dialog of that turn's; CC-274)
         native = self._calls_shaped(snap).get(session.id)
         return native is not None and not _card_is_row(native, [card])
 
@@ -436,7 +449,8 @@ class NativeAsks:
         among those): the message's ask is over, no poll comes back for it, Mark read's return neither
         (`_native_held`), and no chat row (`_acted_on`). LATER where a message that asks for `/goal-resume` alone comes
         while the gateway is about to send that by itself, after his reply or his own (`executors.goalresume`; CC-244):
-        no poll and no chat row while that is so, and its poll once it has failed. STANDS otherwise. None for any
+        no poll and no chat row while that is so, and its poll once it has failed; and where one comes that asks for the
+        words which he has just had sent from a box (`goalresume.say`; CC-274). STANDS otherwise. None for any
         other reading. A newer message makes its own."""
         if not isinstance(reading.asked, Suggested):
             return None
@@ -448,9 +462,10 @@ class NativeAsks:
             return ACTED  # first of all: it holds though the session was halted since
         if self._over(item_id) or (resume_only and getattr(goal, "state", None) not in RESUMABLE):
             return INERT
-        if resume_only and stored is None:
+        if stored is None:
             from agent_inbox.executors import goalresume  # which builds on this module
-            if goalresume.on_its_way(self.ctx.db, session_id):
+            if goalresume.on_its_way(self.ctx.db, session_id) if resume_only \
+                    else goalresume.saying(self.ctx.db, session_id) in reading.asked.replies:
                 return LATER
         db, now, asked = self.ctx.db, self.ctx.clock.now(), reading.asked.asked_at
         if db.execute("SELECT 1 FROM items WHERE session_id = ? AND id >= 'ask:' AND id < 'ask;' AND (stream IS NOT "
@@ -463,9 +478,9 @@ class NativeAsks:
         """Whether this tick's reading of the session shows a message whose poll he acted on, or is not to see yet
         (`_suggestion`, ACTED and LATER):
         its chat stays out of the stream while that message is the session's newest
-        (`currency.Currency._under_question`)."""
+        (`currency.Currency._under_question`), and not where a later one of the agent's says something else."""
         reading, _ = self._native.get(session_id, (None, 0.0))
-        return reading is not None and reading.state == "pending" \
+        return reading is not None and reading.state == "pending" and not reading.stood \
             and self._suggestion(session_id, reading) in (ACTED, LATER)
 
     def _review_forms(self, session_id: str, item: dict) -> list[dict]:
@@ -508,8 +523,8 @@ class NativeAsks:
         session's chat holds the same question whatever brought its newest message there
         (`currency.Currency._under_question`)."""
         reading, _ = self._native.get(session_id, (None, 0.0))
-        if reading is None or reading.state != "pending":
-            return False
+        if reading is None or reading.state != "pending" or reading.stood:
+            return False  # (nor where the session's newest words are not the question's; CC-274)
         return (isinstance(reading.asked, WardenHeld)
                 or self._suggestion(session_id, reading) in (ACTED, LATER, STANDS))
 
@@ -578,7 +593,7 @@ class NativeAsks:
                 del self._card_gone_at[session_id]  # nothing left to tell apart, or the call's item is the row now
             elif self._card_gone_at[session_id] is None:
                 self._card_gone_at[session_id] = snap.now
-        standing = set()
+        standing = set()  # (not one whose turn runs: a card or a page of it is another question; `_shown`)
         for session_id, item in shaped.items():
             try:
                 if session_id in carded:
@@ -620,6 +635,7 @@ class NativeAsks:
                 standing.add(session_id)
             except Exception as error:
                 log_event("shape.failed", item=f"pi-ask:{session_id}", error=type(error).__name__.lower())
+        standing = {session_id for session_id in standing if self._native[session_id][0].state == "pending"}
         for item in items:
             try:
                 if (item["stream"] is None or item["state"] != "open"
@@ -712,8 +728,9 @@ class NativeAsks:
         """Rule 13: each call's item that is `open` in the stream, or whose answer is kept for another try or
         was not delivered (`delivering`, `undelivered`; C8.21), closed `Answered at the terminal`, with the pane as
         its winner, once this tick's reading of its session shows its call pending no more, or `Session moved on`, with
-        none, for a call that pi-warden held where the record shows that nobody answered; closed `superseded`
-        while its call is pending and a router card is the row of its session's box (`_card_is_row`); and closed
+        none, for what is answered by a message of the user's where the record shows that nobody answered; closed
+        `superseded` while its call is pending and a router card is the row of its session's box (`_card_is_row`), or
+        another box of the session's own stands before the request that it is (`Reading.standing`); and closed
         `Session ended`, whatever
         the reading, once its session was seen halted (`_note_halted`). A reading of `unknown`, and none, say
         nothing else. Each item is judged in a guard of its own."""
@@ -736,7 +753,13 @@ class NativeAsks:
                 if reading is None or reading.state == "unknown":
                     continue
                 if reading.state != "pending" or native_id(session_id, reading.asked.call_id) != item["id"]:
-                    if is_hold(item) and reading.went_on_from(parse_ts(item["since"])):  # nobody answered it (CC-256)
+                    if reading.standing is not None \
+                            and native_id(session_id, reading.standing.call_id) == item["id"]:
+                        if reading.state == "pending":  # a box of the session's own stands before it
+                            self._close(item, "resolved_elsewhere", "superseded", snap.now, None)
+                        continue  # a turn that began by itself runs, and answers nothing (CC-274)
+                    if (is_hold(item) or is_suggested(item)) and reading.went_on_from(parse_ts(item["since"])):
+                        # nobody answered it (CC-256)
                         self._close(item, "resolved_elsewhere", "moved_on", snap.now, None)
                         continue
                     self._close(item, "resolved_elsewhere", "answered_in_pane", snap.now,
@@ -773,4 +796,5 @@ class NativeAsks:
         reading, _ = self._native.get(session_id, (None, 0.0))
         if reading is None or reading.state == "unknown":
             return None
+        reading = _shown(reading)
         return reading.state == "pending" and native_id(session_id, reading.asked.call_id) == item["id"]

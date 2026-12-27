@@ -267,7 +267,7 @@ def test_a_reading_that_turns_from_a_question_wakes_nothing(tmp_path):
     holds(pane)
     run(ctx.pinative.refresh_local())
     woken = wakes(ctx)
-    work(pane, calling(call("c9")), ran("c9"), says("Went on."))
+    work(pane, *(one for n in range(11) for one in (calling(call(f"g{n}")), ran(f"g{n}"))), says("Went on."))
     run(ctx.pinative.refresh_local())
     assert kept(ctx).state == "none" and woken == []
 
