@@ -781,16 +781,16 @@ export class SyncEngine {
     if (resyncFirst) await this.#resync(signal);
     else if (await this.#fresh()) {
       // The round has begun, as the delay's end says it: the resync is made from `syncing`.
-      this.#enter({ name: "syncing" });
+      this.#enter({ name: "syncing" }, signal);
       await this.#resync(signal);
     }
-    this.#enter({ name: "syncing" });
+    this.#enter({ name: "syncing" }, signal);
     await this.#catchUp(signal);
     await this.#settleOwed(signal);
     this.#streaming = true;
-    this.#enter({ name: "connecting" });
+    this.#enter({ name: "connecting" }, signal);
     const after = (await this.#place()).cursor;
-    const end = await followStream(this.#streamDeps, after, () => this.#opened(), (output) => this.#output(output, signal), signal);
+    const end = await followStream(this.#streamDeps, after, () => this.#opened(signal), (output) => this.#output(output, signal), signal);
     if (!end.opened) throw end.error;
     if (end.reason === "handler" && !signal.aborted) {
       if (end.error instanceof CacheMoved || end.error instanceof CacheUnreadable) throw end.error;
@@ -801,12 +801,12 @@ export class SyncEngine {
   }
 
   // A stream has opened: a fault that the stream's half set is over, and the state is `live`.
-  #opened(): void {
+  #opened(signal: AbortSignal): void {
     if (this.#faults.stream !== null) {
       this.#faults.stream = null;
       this.#connect({ fault: this.#faults.sync });
     }
-    this.#enter({ name: "live" });
+    this.#enter({ name: "live" }, signal);
   }
 
   // The engine's place in the cache: the one it keeps, or, where it was given
@@ -1051,7 +1051,7 @@ export class SyncEngine {
   // from the stored cursor.
   async #resync(signal: AbortSignal): Promise<void> {
     this.#resynced = true;
-    this.#enter({ name: "resyncing" });
+    this.#enter({ name: "resyncing" }, signal);
     const at = await this.#place();
     const open = await this.#client.call(openItems(), signal);
     const items = open.items.filter((item): item is Item => item !== null);
@@ -1331,8 +1331,12 @@ export class SyncEngine {
     }
   }
 
-  // Takes one of the states that carry nothing, unless the machine stands there already.
-  #enter(next: Exclude<SyncState, { name: "backoff" }>): void {
+  // Takes one of a round's states, unless the machine stands there already.
+  // A round whose loop was aborted takes none, and ends here: the page may
+  // have been hidden while the round read the cache, and the state is then
+  // `hidden` until the page is shown again.
+  #enter(next: Exclude<SyncState, { name: "backoff" }>, signal: AbortSignal): void {
+    signal.throwIfAborted();
     if (this.state.get().name !== next.name) this.state.set(next);
   }
 

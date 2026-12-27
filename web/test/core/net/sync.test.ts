@@ -381,6 +381,39 @@ describe("the machine (7.4)", () => {
     expect([states, asked().length, clock.pending]).toEqual([["syncing", "hidden"], 1, 0]);
   });
 
+  it("aPageHiddenWhileTheRoundReadsTheCacheStaysHiddenAndSyncsWhenItIsShown", async () => {
+    // The round reads the cache before it takes `syncing`, and again, once its sync has reached head, before it takes
+    // `connecting`: a page hidden during either read is hidden, and no state of that round comes after it.
+    for (const read of ["owed", "syncedAt"]) {
+      await setUp();
+      let hides = true;
+      const hideAt = (at: string): void => {
+        if (!hides || at !== read) return;
+        hides = false;
+        engine.setVisible(false);
+      };
+      class HidingCache extends Cache {
+        override syncedAt(): Promise<number | null> {
+          hideAt("syncedAt");
+          return super.syncedAt();
+        }
+        override owed(): Promise<string[]> {
+          hideAt("owed");
+          return super.owed();
+        }
+      }
+      makeEngine({ cache: new HidingCache(db) });
+      f.on("GET", "/v1/sync", page({ next: 0, head: 0 }));
+      engine.setVisible(true);
+      await settle();
+      expect([states, engine.state.get(), clock.pending], read).toEqual([["syncing", "hidden"], { name: "hidden" }, 0]);
+      expect(f.requests.filter((r) => r.path === "/v1/stream"), read).toEqual([]);
+      engine.setVisible(true);
+      await settle();
+      expect(states.slice(2), read).toEqual(["syncing", "connecting", "live"]);
+    }
+  });
+
   it("stop ends everything, leaves the state as it is, and the engine does nothing more", async () => {
     await goLive();
     const [connection, reported] = [engine.connection.get(), changes.length];
