@@ -22,8 +22,7 @@
 // takes the keys of the History's route (frontOf's fifth argument),
 // each effect of a key going to the hand of what the list already does
 // (historyKey). Health and Settings have no key of their own but Z
-// (rootTaker), and the router review, pushed over Health, takes Escape as
-// its way back beside it (reviewTaker). And the keys that work on every screen are the page's and no
+// (rootTaker). And the keys that work on every screen are the page's and no
 // screen's (PageKeys): the listener reads every press through the one reader
 // that holds `G` then a letter, takes the palette, the key map, search and
 // the three lists itself (appKey), hands the key map's sheet and the palette
@@ -267,39 +266,20 @@ export interface SideTakers { fleet: KeyTaker | null; top: KeyTaker | null; scre
 
 // What the root hands frontOf of the roots that have a screen of their own
 // beside the stream's and the Fleet's: the taker of the History's list,
-// null while its screen does not stand; Health's and Settings', each null
-// or left out where the root hands none; and the router review's, which is
-// pushed over Health, null or left out while the review is not in front.
-export interface RootTakers { history: KeyTaker | null; health?: KeyTaker | null; settings?: KeyTaker | null; review?: KeyTaker | null }
+// null while its screen does not stand; and Health's and Settings', each null
+// or left out where the root hands none.
+export interface RootTakers { history: KeyTaker | null; health?: KeyTaker | null; settings?: KeyTaker | null }
 
 // The taker of a root that has no key of its own (section 8): Health's and
 // Settings', on each of which the key map has Z alone, which undoes, by
 // `undo`. Every other action is not taken, Escape among them: such a root
 // has nothing of its own to close and no way back. It says of no sheet that
-// it is open: a question that stands over such a root, the reload's or the
-// approval's, is a modal dialog of the page that the listener reads off the
+// it is open: a question that stands over such a root, the reload's, is a modal dialog of the page that the listener reads off the
 // page itself (PageKeys' `modal`).
 export function rootTaker(undo: () => void): KeyTaker {
   return { sheetOpen: () => false, armed: () => false, act: (action) => {
     if (action.type !== "undo") return false;
     undo();
-    return true;
-  } };
-}
-
-// The taker of the router review (S12.1; section 8): the one screen pushed
-// over a root of this kind, Health, with a Back of its own. Escape goes
-// back, by `back`, as it does from every other pushed screen, and Z undoes,
-// by `undo`; every other action is not taken. It says of no sheet that it
-// is open and of no answer that it is armed: the approval's question is a
-// modal dialog of the page that the listener reads off the page itself
-// (PageKeys' `modal`), under which no key is handed here, Escape being the
-// question's own cancel.
-export function reviewTaker(undo: () => void, back: () => void): KeyTaker {
-  return { sheetOpen: () => false, armed: () => false, act: (action) => {
-    if (action.type === "escape") back();
-    else if (action.type === "undo") undo();
-    else return false;
     return true;
   } };
 }
@@ -361,9 +341,7 @@ function besideASideScreen(list: KeyTaker | null, top: KeyTaker): KeyTaker {
 // nothing, and handed nothing of it the History's route takes no key.
 // Health and Settings are each in front on their own route, under the key
 // map's name for them, where the root hands their taker (rootTaker): nothing
-// of the page stands beside either that takes a key. While the router review
-// is in front, which is pushed over Health on Health's route, its own taker
-// (reviewTaker) is in front there in Health's place, under the same name.
+// of the page stands beside either that takes a key.
 export function frontOf(route: string, list: KeyTaker | null, detail: KeyTaker | null, side?: SideTakers, roots?: RootTakers): KeyFronted | null {
   const historyList = route === "history" ? roots?.history ?? null : null;
   if (side !== undefined) {
@@ -386,7 +364,7 @@ export function frontOf(route: string, list: KeyTaker | null, detail: KeyTaker |
   if (route === "stream") return list === null ? null : { screen: "stream", taker: list };
   if (route === "history") return historyList === null ? null : { screen: "history", taker: historyList };
   if (route === "health" || route === "settings") {
-    const taker = (route === "health" ? roots?.review : null) ?? roots?.[route] ?? null;
+    const taker = roots?.[route] ?? null;
     return taker === null ? null : { screen: route, taker };
   }
   if (route !== "item") return null;
@@ -416,7 +394,7 @@ export function inspectorKey(inspector: InspectorSwitch): boolean {
 // and one pushed over either, has a way back (itemKey, chatKey, sideKey);
 // and from a screen pushed over another on any other route (pushedOver of
 // core/app/routes.ts), a session's detail, a steward's, a topic or a pane
-// over the Fleet's list, and the router review over Health. From a root it
+// over the Fleet's list. From a root it
 // goes nowhere: Escape is not the stream's, the Fleet's list's, the
 // History's, Health's or Settings' to take (W5's fix wave, X15). The palette
 // lists Back by this (offeredOn of core/app/palette.ts), so that it offers

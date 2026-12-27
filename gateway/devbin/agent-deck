@@ -2,7 +2,7 @@
 # The development gateway's agent-deck: the fixture fleet's stand-in, agent_inbox/devfleet/fake_cli.py, which answers
 # from <state>/fleet/fleet.json and types into the fleet's own tmux server alone. It runs nothing without TMUX_TMPDIR,
 # for its tmux would then reach the live server; and unless AGENT_INBOX_STATE names the state directory, it takes
-# TMUX_TMPDIR's parent, since the gateway and the router copy give each call TMUX_TMPDIR=<state>/tmux.
+# TMUX_TMPDIR's parent, since the gateway gives each call TMUX_TMPDIR=<state>/tmux.
 if [ -z "${TMUX_TMPDIR:-}" ]; then
     echo "agent-deck (development fleet): TMUX_TMPDIR is unset, and tmux would reach the live server: nothing run" >&2
     exit 2

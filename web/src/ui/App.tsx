@@ -37,9 +37,7 @@
 // listener that list's taker. On Health's route it draws Health's screen,
 // for the frame to place; it hands the navigation the count of the device's
 // alarms that stand, which the Health entry's badge carries; and on a paired
-// page it follows a click on the freshness line to Health. And it draws the
-// router review while the entry in front names it over Health, for the
-// frame to give the detail to. On Settings' route it draws Settings' screen,
+// page it follows a click on the freshness line to Health. On Settings' route it draws Settings' screen,
 // for the frame to place, and hands it the theme's controller. The keys that
 // work on every screen are the page's own (section 8): the listener reads
 // every press through one reader, which holds `G` then a letter, and the
@@ -83,7 +81,6 @@ import { cleanHistoryState, listStep, parseRoute, passAt, passOwed, passStep, po
 import type { HistoryState, PassAt, Route } from "../core/app/routes";
 import { takeEntry } from "../core/app/sheets";
 import type { ThemeController } from "../core/app/theme";
-import { reviewInFront } from "../core/health/reviewScreen";
 import { typeSizeFor } from "../core/item/answerBar";
 import type { TypeSize } from "../core/item/answerBar";
 import type { NoticeBoard } from "../core/notice";
@@ -101,11 +98,10 @@ import { Icon } from "./Icon";
 import { Nav, NavToggle } from "./Nav";
 import { signalOf } from "./cells";
 import { HealthScreen } from "./health/HealthScreen";
-import { ReviewScreen } from "./health/ReviewScreen";
 import { HistoryScreen } from "./history/HistoryScreen";
 import { ItemScreen } from "./item/ItemScreen";
 import { actedOffTheStrip, Strip } from "./item/Strip";
-import { actOn, backGoes, frontOf, inFrontOf, keyEvent, passCounted, reviewTaker, rootTaker, saidUnder, sheetStands, typedIntoNothing, undoTaker } from "./keys";
+import { actOn, backGoes, frontOf, inFrontOf, keyEvent, passCounted, rootTaker, saidUnder, sheetStands, typedIntoNothing, undoTaker } from "./keys";
 import type { InspectorSwitch, KeyFronted, KeyTaker, PageKeys, PaletteTaker, SaidUnder } from "./keys";
 import { KeyMapSheet } from "./keys/KeyMapSheet";
 import { Palette } from "./keys/Palette";
@@ -287,9 +283,8 @@ export function App({ app, theme, nav, notices, screen, now, timeZone, icon }: A
   // history entry at the root's path, whose state holds nothing yet, and no
   // load of the page. Whether one is written is core's to say (rootStep of
   // nav.ts): the root already shown gets no second entry, unless a screen
-  // pushed over it is in front, a session's detail, a steward's, a topic, a
-  // pane or the router review over Health, from which the press returns to
-  // the root's own screen, with Back the way to that screen again.
+  // pushed over it is in front, a session's detail, a steward's, a topic or
+  // a pane, from which the press returns to the root's own screen, with Back the way to that screen again.
   const navigate = (root: Root): void => {
     if (rootStep(route.value.name, root, entry.value).entry) pushRoute(history, { name: root });
     stand({ name: root }, false);
@@ -431,18 +426,11 @@ export function App({ app, theme, nav, notices, screen, now, timeZone, icon }: A
   // frame does, as the taker of every screen the frame draws.
   const plain = useMemo(() => rootTaker(() => void app.session.get()?.flow.undo()), [app]);
   const plainKeys = useRef<KeyTaker | null>(null);
-  // The router review's taker, which is pushed over Health: Escape is its
-  // way back, the page's own, and Z the strip's Undo. Made once; it stands
-  // where the listener looks only while the review is drawn (below).
-  const backNow = useRef(back);
-  backNow.current = back;
-  const reviewing = useMemo(() => reviewTaker(() => void app.session.get()?.flow.undo(), () => backNow.current()), [app]);
-  const reviewKeys = useRef<KeyTaker | null>(null);
   // The screen in front, which takes the keys, under the key map's name for
   // it; null where none does (frontOf).
   const inFrontNow = (): KeyFronted | null => frontOf(route.value.name, streamKeys.current, itemKeys.current,
     { fleet: fleetKeys.current, top: sideKeys.current, screen: sideScreenOf(entry.value), layout: layout.value },
-    { history: historyKeys.current, health: plainKeys.current, settings: plainKeys.current, review: reviewKeys.current });
+    { history: historyKeys.current, health: plainKeys.current, settings: plainKeys.current });
   // The inspector's switch (S11; section 8): off at first, and a tab's own,
   // which no store, URL or entry of the history keeps. The key I and the
   // button in the detail's bar turn it, wherever the inspector is offered:
@@ -1044,19 +1032,10 @@ export function App({ app, theme, nav, notices, screen, now, timeZone, icon }: A
   );
   // Health's screen, which the frame places in the detail on Health's
   // route. It reads the app's own cells, and is drawn with or without a
-  // session; its `Review router` pushes the review over it.
+  // session.
   const healthDetail = framed && shown === "health" && (
-    <HealthScreen app={app} session={session} hidden={covered.value} now={now} timeZone={timeZone} push={push} />
+    <HealthScreen app={app} session={session} hidden={covered.value} now={now} timeZone={timeZone} />
   );
-  // The router review (S12.1), while the entry in front names it over Health
-  // (reviewInFront of core): the frame gives it the detail, in Health's
-  // place, around what is pinned under its bar. Its Back is the way back to
-  // Health, the entry it was pushed over.
-  const reviewOver = framed && session !== null && reviewInFront(shown, entry.value) && ((pinned: ComponentChildren) => (
-    <ReviewScreen session={session} hidden={covered.value} now={now} timeZone={timeZone} onBack={back} pinned={pinned} />
-  ));
-  // Its taker is in front for the keys while it is drawn, and Health's plain one otherwise (frontOf).
-  reviewKeys.current = reviewOver === false ? null : reviewing;
   // Settings' screen, which the frame places in the detail on Settings'
   // route. It reads the app's own cells and the theme's, and is drawn with
   // or without a session, whose settings and time log its other parts are of.
@@ -1096,7 +1075,7 @@ export function App({ app, theme, nav, notices, screen, now, timeZone, icon }: A
   return (
     <div class="app" data-testid="app" data-phase={phase} data-layout={layout.value} data-route={shown} data-covered={covered.value ? "true" : undefined} data-type={type.value} data-inspector={inspector === false ? undefined : "true"} data-nav={framed && navHidden ? "hidden" : undefined} data-full={(framed ? fullPane(layout.value, route.value.name, typeof side === "function") : null) ?? undefined} data-pushed={pushed ? "true" : undefined}>
       {framed && <Nav current={rootOf(shown)} badges={session === null ? badges(counts, signalOf(app.alarms).value.length) : { ...badges(counts, signalOf(app.alarms).value.length), stream: streamListed ?? 0 }} onGo={go} />}
-      {framed && <Frame notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} strip={strip} stream={stream} beside={beside} streamTitle={streamTitle} history={historyList} health={healthDetail} review={reviewOver} settings={settingsDetail} item={item} side={side} fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} navToggle={navToggle} />}
+      {framed && <Frame notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} strip={strip} stream={stream} beside={beside} streamTitle={streamTitle} history={historyList} health={healthDetail} settings={settingsDetail} item={item} side={side} fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} navToggle={navToggle} />}
       {/* A pairing screen has no pane: it is a scroller of its own, which takes the whole of the root. */}
       {pairing && <PairScreen app={app} freshness={freshness} />}
       {standing?.sheet === "keys" && <KeyMapSheet flags={session?.local.get().flags === true} opener={standing.opener} onClose={() => void over?.shut()} />}

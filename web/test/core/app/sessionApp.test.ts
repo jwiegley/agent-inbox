@@ -972,7 +972,7 @@ describe("what a reload would lose (9.3; Review Focus 2)", () => {
   });
 });
 
-describe("the history and the router review of a pairing (S5.4, S12.1; 7.3)", () => {
+describe("the history of a pairing (S5.4; 7.3)", () => {
   // What `b`'s history shows: each day's title with the ids of its items.
   const days = (b: Bench): [string, string[]][] => b.session.history.view.get().days.map((day) => [day.title, day.items.map((one) => one.id)]);
   // The poll once John's answer took it out of the stream, at 22:20:06Z.
@@ -1213,44 +1213,16 @@ describe("the history and the router review of a pairing (S5.4, S12.1; 7.3)", ()
     expect(days(b)).toEqual([["Yesterday", [POLL, ANSWERED]]]);
   });
 
-  it("theReviewIsReadThroughTheSessionAndForgottenAtAPurgeAndWhenThePairingEnds", async () => {
-    const b = await following();
-    const router: unknown = JSON.parse(fixture("router"));
-    b.f.on("GET", "/v1/router", { status: 200, json: router });
-    await b.session.review.load();
-    expect(b.session.review.view.get()).toMatchObject({ loaded: true, head: "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d", approved: "5c7dd70579944159c140abf02bf4e6a3dbaa33d7",
-      line: null });
-    b.session.purge();
-    expect(b.session.review.view.get()).toMatchObject({ loaded: false, commits: [], files: [], head: null });
-    // A read that got no answer shows the session's own line for the connection, and hera's refusal hers.
-    b.f.on("GET", "/v1/router", { fail: true });
-    await b.session.review.load();
-    expect(b.session.review.view.get().line).toBe("Offline \u00B7 last synced 22:20");
-    b.f.on("GET", "/v1/router", { status: 429, json: refusal("rate_limited", "Too many requests: wait 5 s.") });
-    await b.session.review.load();
-    expect(b.session.review.view.get().line).toBe("Too many requests: wait 5 s.");
-    b.f.on("GET", "/v1/router", { status: 200, json: router });
-    await b.session.review.load();
-    expect(b.session.review.view.get().loaded).toBe(true);
-    await b.session.close();
-    expect(b.session.review.view.get()).toMatchObject({ loaded: false, line: null });
-  });
-
-  // The pre-flight's entry for this task: the two are forgotten under the session's guard.
-  it("aListenerOfTheHistoryOrTheReviewThatThrowsStopsNoPurge", async () => {
+  // The pre-flight's entry for this task: the history is forgotten under the session's guard.
+  it("aListenerOfTheHistoryThatThrowsStopsNoPurge", async () => {
     const b = await following();
     await b.session.changed(frame(answered()));
-    b.f.on("GET", "/v1/router", { status: 200, json: JSON.parse(fixture("router")) as unknown });
-    await b.session.review.load();
     const thrown = new Error("a listener of the page's own");
     b.session.history.view.subscribe(() => {
       throw thrown;
     });
-    b.session.review.view.subscribe(() => {
-      throw thrown;
-    });
     const purges = b.session.purges.get();
     b.session.purge();
-    expect([b.session.history.view.get().days, b.session.review.view.get().loaded, b.session.purges.get(), b.faults]).toEqual([[], false, purges + 1, [thrown, thrown]]);
+    expect([b.session.history.view.get().days, b.session.purges.get(), b.faults]).toEqual([[], purges + 1, [thrown]]);
   });
 });

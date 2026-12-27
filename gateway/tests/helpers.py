@@ -1,10 +1,8 @@
 """Helpers the test modules share. Each name is added by the task that first needs it and reused, never redefined."""
-import ast
 import asyncio
 import atexit
 import base64
 import contextlib
-import copy
 import dataclasses
 import hashlib
 import io
@@ -15,20 +13,16 @@ import re
 import shutil
 import socket
 import sqlite3
-import subprocess
 import sys
 import tempfile
 import textwrap
 import threading
 import time
-import warnings
 import weakref
 from collections.abc import Awaitable, Callable
-from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
-from urllib.parse import quote
 
 import pytest
 from aiohttp import ClientResponse, web
@@ -39,7 +33,6 @@ from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from yarl import URL
 
-from agent_inbox import copycaps, routercopy
 from agent_inbox.api.writes import binding_sha256
 from agent_inbox.clock import Clock, FakeClock, parse_ts, ts
 from agent_inbox.config import Config, HaConfig, load_config, new_vapid_key_text, parse_webhook, vapid_key_of
@@ -48,10 +41,8 @@ from agent_inbox.devfleet import fake_cli, fakepush, fleet
 from agent_inbox.executors import conductor
 from agent_inbox.executors.discussion import delivery, turn_key
 from agent_inbox.fleet import FleetCollector
-from agent_inbox.gitrepo import run_git
 from agent_inbox.holds import Holds
 from agent_inbox.ids import new_token, new_uuid
-from agent_inbox.launch import LAUNCHER, data_dir
 from agent_inbox.lifecycle import stream_of
 from agent_inbox.limits import AddressLimiter, Switches
 from agent_inbox.model import blank_item, blank_message
@@ -65,16 +56,12 @@ from agent_inbox.readers.catalog import Catalog, HostState
 from agent_inbox.readers.run import RunResult, TextResult, run_json
 from agent_inbox.readers.scanstate import StateView
 from agent_inbox.executors.lastsaid import last_said
-from agent_inbox.readers.transcripts import LAUNCHER_FAILED
 from agent_inbox.receipts import HA_DEVICE, new_receipt
-from agent_inbox.routercopy import COPY_FILES, COPY_KEY, STORES, CopyInfo, approve, current
-from agent_inbox.server import build_context
 from agent_inbox.shape.chats import shape_session_chat
 from agent_inbox.sigs import content_digest, signature_base
 from agent_inbox.sources import LiveSources, Output, Snapshot
-from agent_inbox.store import (get_item, meta_get, meta_set, open_items, open_ro, open_store, put_item,
+from agent_inbox.store import (get_item, meta_set, open_items, open_store, put_item,
                                put_message, txn)
-from launcher import STAND_IN_SETTINGS
 from tests.fakes import FIXTURES, FakeSources
 
 
@@ -126,7 +113,7 @@ def client_for(app: web.Application) -> TestClient:
 _NAMES_A_WRITE = {
     "POST": re.compile(r"/v1/(?:items/read|items/[^/]+/(?:more|drop|read|chat|flag)|sessions/[^/]+/flag|chats|"
                        r"chats/[^/]+/done|"
-                       r"stewards/[^/]+/digest|decisions/[^/]+/[^/]+/undo|router/approve|push/test|"
+                       r"stewards/[^/]+/digest|decisions/[^/]+/[^/]+/undo|push/test|"
                        r"settings/auto-approve(?:-protected)?)"),
     "PUT": re.compile(r"/v1/push/subscription"),
     "DELETE": re.compile(r"/v1/(?:holds/[^/]+|push/subscription)")}
@@ -168,34 +155,6 @@ def signed(client: TestClient, method: str, path: str, *, keyid: str, scalar: in
     return client.request(method, target, data=body, headers=headers)
 
 
-# The director's two stores as its own code makes them: the scripts of connect() in discord_qna.py:89-99 and
-# direct_threads.py:26-40, copied verbatim (the conductor repository at 5c7dd70; the same bytes at 9ee41da).
-ROUTER_DDL = """
-        CREATE TABLE IF NOT EXISTS questions (
-          id TEXT PRIMARY KEY, location TEXT, identity TEXT, snapshot TEXT,
-          fingerprint TEXT, status TEXT, created REAL, reply TEXT, result TEXT);
-        CREATE TABLE IF NOT EXISTS messages (
-          message TEXT PRIMARY KEY, question TEXT, channel TEXT);
-        CREATE INDEX IF NOT EXISTS question_location ON questions(location);
-        CREATE TABLE IF NOT EXISTS presentation (question TEXT PRIMARY KEY, status TEXT);
-        CREATE TABLE IF NOT EXISTS submissions (
-          question TEXT PRIMARY KEY, choice INTEGER, enter_sent INTEGER);
-    """
-DISCUSSION_DDL = '''
-    CREATE TABLE IF NOT EXISTS discussions (
-      id TEXT PRIMARY KEY, location TEXT, identity TEXT, context TEXT,
-      state TEXT, thread TEXT UNIQUE, created REAL, error TEXT);
-    CREATE TABLE IF NOT EXISTS turns (
-      event TEXT PRIMARY KEY, discussion TEXT, body TEXT, prompt TEXT,
-      state TEXT, baseline TEXT, send TEXT, created REAL, result TEXT);
-    CREATE TABLE IF NOT EXISTS posts (
-      key TEXT PRIMARY KEY, channel TEXT, body TEXT, state TEXT,
-      message TEXT, attempted REAL, error TEXT);
-    CREATE TABLE IF NOT EXISTS request_owners (
-      discussion TEXT PRIMARY KEY, request TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS turn_requests (
-      event TEXT PRIMARY KEY, request TEXT NOT NULL);
-    '''
 
 # A real Claude menu pane, the director's own test fixture: director/test_discord_qna.py:20-33, verbatim (the plan
 # cites :21-33; the assignment spans :20-33 in the live tree and at 9ee41da, byte for byte).
@@ -214,80 +173,6 @@ MENU = """Private transcript must not be posted
 Enter to select · ↑/↓ to navigate · Esc to cancel
 """
 
-# What discord_qna.parse() gives for MENU (director/test_discord_qna.py:20-33) asked "Which policy should be used for
-# this evaluation?", worked by hand from discord_qna.py:401-436: the body is the menu from its boxed question down to
-# the line above "Enter to select", each line trimmed, the box's │ and the rule dropped; the fingerprint is the
-# SHA-256 of those lines without the blank one.
-_MENU_SNAPSHOT = {
-    "body": "Which policy should be used for this\nevaluation?\n\n1. Strict (Recommended)\nReject skipped lanes.\n"
-            "2. Permissive\nReport skipped lanes.\n3. Type something.\n4. Chat about this",
-    "question": "Which policy should be used for this evaluation?",
-    "options": {"1": "Strict (Recommended)", "2": "Permissive", "3": "Type something.", "4": "Chat about this"},
-    "selected": 1,
-    "fingerprint": "20a2305e9e8d16aa448b531c013fe6263a7d72d9fd6b0b3f09c886508c10c3fe",
-}
-_ROUTER_IDENTITY = {"session": "0a1b2c3d-1794000000", "target": "ares-pipeline",
-                    "thread": "11111111-2222-4333-8444-555555555555", "host": None, "remote": "local",
-                    "pane": "%1:4242:$1"}
-
-
-def router_row(*, id: str = "2b3b5c56de32", location: str = "local/ares-pipeline", identity: dict | None = None,
-               snapshot: dict | None = None, fingerprint: str | None = None, status: str = "pending",
-               created: float = 1794089290.0, reply: str | None = None, result: str | None = None,
-               choice: int | None = None) -> dict:
-    """A router row as a dict of its columns, for `make_router_db`. A field not named is a pending card for MENU at
-    local/ares-pipeline; `identity` and `snapshot` are fresh copies at each call, and `fingerprint` is the
-    snapshot's unless named."""
-    identity = copy.deepcopy(_ROUTER_IDENTITY if identity is None else identity)
-    snapshot = copy.deepcopy(_MENU_SNAPSHOT if snapshot is None else snapshot)
-    return {"id": id, "location": location, "identity": identity, "snapshot": snapshot,
-            "fingerprint": snapshot.get("fingerprint") if fingerprint is None else fingerprint, "status": status,
-            "created": created, "reply": reply, "result": result, "choice": choice}
-
-
-def make_router_db(path: Path, rows: list[dict]) -> Path:
-    """A router store at `path`, made by ROUTER_DDL and holding `rows` (router_row's dicts) as the router writes
-    them: `identity` and `snapshot` as JSON (discord_qna.py:547, :559), and a `choice` as its row of `submissions`,
-    keyed and Enter sent (:776, :780). Closed before it returns."""
-    with closing(sqlite3.connect(path)) as db, db:
-        db.executescript(ROUTER_DDL)
-        for row in rows:
-            db.execute("INSERT INTO questions VALUES (?,?,?,?,?,?,?,?,?)",
-                       (row["id"], row["location"], json.dumps(row["identity"], sort_keys=True),
-                        json.dumps(row["snapshot"]), row["fingerprint"], row["status"], row["created"], row["reply"],
-                        row["result"]))
-            if row["choice"] is not None:
-                db.execute("INSERT INTO submissions VALUES (?,?,1)", (row["id"], row["choice"]))
-    return path
-
-
-def make_discussion_db(path: Path, discussions: list[dict], turns: list[dict], r2: bool = False) -> Path:
-    """A discussion store at `path`, made by DISCUSSION_DDL, with R2's four turn columns added when `r2`, as R2's
-    migration adds them (C8.4). Each discussion and turn is a dict of its columns, any it leaves out NULL; a
-    discussion's `identity` is stored as JSON, as direct_threads.save() stores it, and a `request` goes to
-    `request_owners` or `turn_requests`. Closed before it returns."""
-    with closing(sqlite3.connect(path)) as db, db:
-        db.executescript(DISCUSSION_DDL)
-        if r2:
-            for name, declared in (("wait", "TEXT"), ("wait_at", "REAL"), ("sent_at", "REAL"), ("hold", "TEXT")):
-                db.execute(f"ALTER TABLE turns ADD COLUMN {name} {declared}")
-        for discussion in discussions:
-            columns = {**discussion, "identity": json.dumps(discussion["identity"])}
-            if (request := columns.pop("request", None)) is not None:
-                db.execute("INSERT INTO request_owners VALUES (?,?)", (discussion["id"], request))
-            _insert(db, "discussions", columns)
-        for turn in turns:
-            columns = dict(turn)
-            if (request := columns.pop("request", None)) is not None:
-                db.execute("INSERT INTO turn_requests VALUES (?,?)", (turn["event"], request))
-            _insert(db, "turns", columns)
-    return path
-
-
-def _insert(db: sqlite3.Connection, table: str, columns: dict) -> None:
-    """One row of `table` with `columns` named, every other column NULL."""
-    db.execute(f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))})",
-               tuple(columns.values()))
 
 
 def before_native_kind(item: dict) -> dict:
@@ -295,10 +180,13 @@ def before_native_kind(item: dict) -> dict:
     return {**item, "native": {name: value for name, value in item["native"].items() if name != "kind"}}
 
 
+POLL = "a scripted poll"  # the first word of the call by which a test's runner answers a poll (`scripted_poll`)
+
+
 def fake_runner(replies: dict, calls: list) -> Callable[..., Awaitable[RunResult]]:
     """An async stand-in for `run_json` that appends each call to `calls` as `(argv, stdin)` and answers it as a
-    program that exits 0 and prints its reply as JSON, `data` a fresh copy each time. A call to the launcher is
-    answered by `replies[<its subcommand>]`, the last word of its command line; any other, to agent-deck, by the
+    program that exits 0 and prints its reply as JSON, `data` a fresh copy each time. A poll that a test scripts (`scripted_poll`) is
+    answered by `replies["transcript"]`; any other, to agent-deck, by the
     longest key of `replies` that is a prefix of the tuple of its words after the program that do not begin with `-`,
     so `("session", "output")` answers any session. A reply given as a RunResult is given back as it is: an exit other
     than 0, a timeout or a program never started. A call that no key answers is a KeyError: the test's mistake, never
@@ -309,7 +197,7 @@ def fake_runner(replies: dict, calls: list) -> Callable[..., Awaitable[RunResult
     async def fake(argv: list[str], *, stdin: str | None = None, timeout: float,
                    env: dict[str, str] | None = None, max_stdout: int | None = None) -> RunResult:
         calls.append((list(argv), stdin))
-        if str(LAUNCHER) in argv:
+        if argv[0] == POLL:
             key = argv[-1]
         else:
             words = tuple(word for word in argv[1:] if not word.startswith("-"))
@@ -342,10 +230,10 @@ async def scripted_poll(ctx: Context, row: sqlite3.Row) -> dict:
     each: a call `transcript`, its stdin the row's baseline and its prompt, answered with the poll's outcome (`pending`,
     `completed`, `held`), a program that failed being a poll that failed. The poll itself: tests/test_own_way.py."""
     baseline = json.loads(row["baseline"])
-    got = await ctx.run([sys.executable, str(LAUNCHER), "transcript"], timeout=30.0, stdin=json.dumps(
+    got = await ctx.run([POLL, "transcript"], timeout=30.0, stdin=json.dumps(
         {"identity": baseline["identity"],
          "request": {"op": "poll", "state": baseline["state"], "prompt": row["prompt"]}}))
-    return got.data if got.code == 0 and isinstance(got.data, dict) else dict(LAUNCHER_FAILED)
+    return got.data if got.code == 0 and isinstance(got.data, dict) else dict(conductor.UNREAD)
 
 
 @pytest.fixture(autouse=True)
@@ -385,48 +273,6 @@ def fake_text_runner(replies: dict[str, str | TextResult], calls: list) -> Calla
 # stand at.
 CTX_NOW = 1794090010.0
 
-# The router copy that `make_ctx` records as approved (Task 30; the rulings S2130-05, self3140-16 and F-9): a commit of
-# C0.5's form, whose six files are not vendored, since nothing runs them.
-APPROVED_COPY = "0123456789abcdef0123456789abcdef01234567"
-
-
-class ApprovedCopy:
-    """The router copy's guard as `make_ctx` gives it: the copy in `meta.router_copy` approved, its files intact and
-    its stores read against it with no drift, so that no write path is paused. Each check is defined whole and none runs
-    a program, so a test whose every `ctx.run` raises can check the copy (Tasks 36 and 38)."""
-
-    def check_files(self, now: float) -> bool:
-        return True
-
-    async def check_stores(self, now: float) -> list[str]:
-        return []
-
-    def status(self) -> dict:
-        """C10.1's `router_copy`: the approved commit, nothing committed since, no drift, and the slice-1 copy's
-        capabilities, R1 and R2."""
-        return {"commit": APPROVED_COPY, "approved_at": ts(CTX_NOW), "commits_since": 0, "files_changed": 0,
-                "drift": False, "capabilities": copycaps.NONE.as_json() | {"r1": True, "r2": True}}
-
-
-def approve_copy(ctx: Context) -> None:
-    """Record APPROVED_COPY in `meta.router_copy` in `routercopy`'s own format, so that `routercopy.current` returns it,
-    its directory under the state directory's `router/`, with the slice-1 copy's markers, R1 and R2 (C8.9), so that
-    a context serves slice 1's cards as before; a test that needs R6 or R8 sets them (`set_capabilities`). No audit
-    record is written, as `approve` would write one, so that the store's audit stays the test's own: its `audit_seq`
-    is 0, before any record."""
-    record = {"commit": APPROVED_COPY, "sha256": {name: hashlib.sha256(b"").hexdigest() for name in COPY_FILES},
-              "approved_at": ts(CTX_NOW), "approved_by": "terminal", "audit_seq": 0,
-              "capabilities": copycaps.NONE.as_json() | {"r1": True, "r2": True}}
-    with txn(ctx.db):
-        meta_set(ctx.db, COPY_KEY, json.dumps(record, separators=(",", ":")))
-
-
-def set_capabilities(ctx: Context, caps: copycaps.Capabilities) -> None:
-    """Rewrite the capabilities that `meta.router_copy` keeps for the approved copy (C8.9), as a test that needs R6
-    or R8 does; the rest of the record stays as it is."""
-    record = json.loads(meta_get(ctx.db, COPY_KEY))
-    with txn(ctx.db):
-        meta_set(ctx.db, COPY_KEY, json.dumps({**record, "capabilities": caps.as_json()}, separators=(",", ":")))
 
 
 # The stores of contexts that the collector freed in a thread other than the one that opened them, each with that
@@ -456,27 +302,11 @@ def _close_left_open() -> None:
 atexit.register(_close_left_open)
 
 
-def discussion_store_of(cfg: Config, tmp_path: Path) -> Path:
-    """The discussion store that a test's sources read (`_test_director`)."""
-    return _test_director(cfg, tmp_path) / STORES["discussion"]
-
-
-def _test_director(cfg: Config, tmp_path: Path) -> Path:
-    """The director directory whose store a context under `tmp_path` reads: `launch.data_dir` while that lies under
-    `tmp_path` (the fixture fleet's, which `with_fixture_fleet` makes the conductor, or a development context's), else
-    `tmp_path / "conductor" / "director"`, the place the fixture fleet's would be, which holds none. A production
-    context without the fleet keeps the default `conductor_dir`, the live conductor's on hera, whose store no test may
-    read."""
-    director = data_dir(cfg)
-    return director if director.is_relative_to(tmp_path) else tmp_path / "conductor" / "director"
-
-
 def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = False) -> Context:
     """A context in `env` over a fresh store, its state directory `tmp_path`, made if need be: a `gateway.toml`
     of the web mode's keys (`web_toml`), production's origin in production and development's own loopback origin in
     development, a FakeClock at CTX_NOW, the test tag key, and the holds, which no engine is
-    attached to: a test that runs one attaches it (`Holds.attach`). It holds the approved router copy, recorded in
-    the store (`approve_copy`) and guarded by `ApprovedCopy`. The store is closed when the context is
+    attached to: a test that runs one attaches it (`Holds.attach`). The store is closed when the context is
     collected, at the latest when the interpreter exits, and always in the thread that opened it (`_close_store`), so a
     test that drops the context leaves no connection for the garbage collector to warn about under `-W error`, as the
     `store` fixture leaves none; a test keeps the context, not only its `db`, for as long as it uses the store.
@@ -488,7 +318,7 @@ def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = Fa
     that the engine would read (`fixture_sources`), through which the fleet reads the stewards' files.
 
     Its runner, `ctx.run`, refuses every program, as `fixture_sources` does (a call is a KeyError), so that no path of
-    the gateway reaches agent-deck by PATH, the launcher or the live conductor's python by default: a test that runs a
+    the gateway reaches agent-deck by PATH by default: a test that runs a
     program through the context opts in, with `fake_runner`'s replies or the real `run_json`.
     Its text runner, `ctx.run_text`, refuses every program likewise, so that
     none reaches agent-mail, hera's own, by PATH: a test opts in with `fake_text_runner`'s replies.
@@ -511,8 +341,6 @@ def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = Fa
     weakref.finalize(ctx, _close_store, db, threading.get_ident())
     ctx.holds = Holds(ctx)
     ctx.fleet = FleetCollector(ctx)
-    approve_copy(ctx)
-    ctx.copy = ApprovedCopy()
     if with_fixture_fleet:
         ctx.catalog = fixture_catalog(cfg, ctx.clock)
         ctx.sources = fixture_sources(ctx)
@@ -522,58 +350,13 @@ def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = Fa
 def fixture_sources(ctx: Context) -> LiveSources:
     """The LiveSources of `ctx`'s configuration and catalog, as Task 38 makes them for the engine and the context. No
     program is ever run through them: a call is a KeyError (`fake_runner` with no replies), so that none reaches the
-    live agent-deck or the launcher. Their spool of declared questions is `declarations` under the context's state
+    live agent-deck. Their spool of declared questions is `declarations` under the context's state
     directory, whatever its environment, so that a production context's engine never lists the one under the home
     (phase 2D, Task 7a)."""
     refuse = fake_runner({}, [])
     return LiveSources(ctx.cfg, ctx.catalog, functools.partial(last_said, ctx), run=refuse, spool=ctx.cfg.state_dir / "declarations")
 
 
-# The approved copy as a stub that answers each executor's call through the real launcher as the director answers it
-# (the whole-branch review's M61): R1 with C8.2's `recorded`, R2 with C8.4's `saved`, the launcher's `identity` with
-# C8.3's identity of the one row that its listing, a stand-in that runs nothing, holds, the steward's conductor session
-# of the fixture fleet; and a transcript read with a state, as the conductor route's baseline takes it.
-STUB_COPY = {
-    "monitor_sessions.py": textwrap.dedent("""\
-        from pathlib import Path
-        CWD = Path(__file__).resolve().parent
-        STATE = CWD / "state.json"
-        LOG = CWD / "task-log.md"
-        def load_json_cmd(argv):
-            assert argv == ["agent-deck", "list", "--json"], argv
-            return [{"id": "5e6f7a8b-1794003600", "title": "conductor-nix-steward", "tool": "claude"}]
-        def listify(rows):
-            return rows
-        def id_of(row):
-            return row["id"]
-        """),
-    "discord_qna.py": textwrap.dedent("""\
-        import json, sys
-        from pathlib import Path
-        ROOT = Path(__file__).resolve().parent
-        DB = ROOT / "q.sqlite3"
-        def main():
-            event = json.load(sys.stdin)
-            print(json.dumps({"handled": True, "principal": event["principal"], "question_id": event["question_id"],
-                              "status": "recorded", "reason": None, "row_status": "recorded", "winner": None,
-                              "replayed": False, "enter_sent": True,
-                              "response": f"Q:{event['question_id']}: selected {event['text']}. The menu advanced."}))
-        """),
-    "direct_threads.py": textwrap.dedent("""\
-        import json, sys
-        from pathlib import Path
-        ROOT = Path(__file__).resolve().parent
-        DB = ROOT / "d.sqlite3"
-        def submit_main():
-            event = json.load(sys.stdin)
-            print(json.dumps({"status": "saved", "reason": None, "event_id": event["event_id"],
-                              "discussion_id": event["discussion_id"], "state": "received"}))
-        def identity_for(where, row):
-            return {"session": row["id"], "where": where, "tool": row["tool"]}
-        def transcript(identity, request):
-            return {"outcome": "pending", "state": {"cursor": 1}}
-        """),
-}
 # agent-deck's stand-in for those calls: each call's argv and stdin noted, one JSON line in `<its name>.calls`, and a
 # send answered as agent-deck 1.16.38 answers one that it typed and submitted; what a session last said, answered and
 # not noted; any other call exits 2, as a flag it
@@ -593,21 +376,15 @@ STUB_AGENT_DECK = textwrap.dedent("""\
     """)
 
 
-def real_launcher(ctx: Context, tmp_path: Path) -> Path:
-    """`ctx`, a context of the fixture fleet under `tmp_path`, made to carry each write through the real launcher (the
-    whole-branch review's M61): the copy that `make_ctx` approved laid out as STUB_COPY, the conductor venv's python
-    this interpreter, `ctx.run` the real `run_json`, and agent-deck STUB_AGENT_DECK under `tmp_path`, whose calls'
-    file is returned. The live data is the fixture fleet's, so that nothing reaches the live conductor."""
-    assert ctx.cfg.conductor_dir.is_relative_to(tmp_path), "the real launcher runs against the fixture fleet only"
-    copy_dir = tmp_path / "router" / APPROVED_COPY / "director"
-    copy_dir.mkdir(parents=True)
-    for name, text in STUB_COPY.items():
-        (copy_dir / name).write_text(text)
+def real_sends(ctx: Context, tmp_path: Path) -> Path:
+    """`ctx`, a context of the fixture fleet under `tmp_path`, made to carry each write through the real `run_json` to
+    an agent-deck that is STUB_AGENT_DECK under `tmp_path`, whose calls' file is returned (the whole-branch review's
+    M61)."""
     stub = tmp_path / "bin" / "agent-deck"
     stub.parent.mkdir()
     stub.write_text(f"#!{sys.executable} -I\n" + STUB_AGENT_DECK)
     stub.chmod(0o755)
-    ctx.cfg = dataclasses.replace(ctx.cfg, conductor_python=Path(sys.executable), agent_deck=str(stub))
+    ctx.cfg = dataclasses.replace(ctx.cfg, agent_deck=str(stub))
     ctx.run = run_json
     return stub.with_suffix(".calls")
 
@@ -817,70 +594,22 @@ def open_ids(ctx: Context) -> list[str]:
     return [item["id"] for item in open_items(ctx.db)]
 
 
-def approved_copy(cfg: Config | None = None) -> CopyInfo:
-    """The router copy approved in the production store (Task 39), or in `cfg`'s when given, `routercopy.current` read
-    through a connection that writes nothing and makes nothing beside the store, so that nothing of production's is
-    made or changed (the coordinator's ruling on Task 39, in 40d): `immutable=1` while no `inbox.sqlite3-wal` stands
-    beside the store, since no writer then holds it open and SQLite gives a store read so no sidecar file, and `mode=ro`
-    otherwise (`store.open_ro`), its sidecar files there already. The test is skipped, by a reason that says which,
-    while there is no production configuration, no store, a store that cannot be read, or no copy approved in it."""
-    if cfg is None:
-        try:
-            cfg = load_config("prod")
-        except (OSError, ValueError) as error:
-            pytest.skip(f"no production configuration to read the approved router copy from ({type(error).__name__})")
-    path = cfg.store_path
-    if not path.exists():
-        pytest.skip(f"no production store at {path}")
-    try:
-        with closing(_reader_making_nothing(path)) as db:
-            approved = current(db, cfg)
-    except (OSError, ValueError, sqlite3.Error) as error:
-        pytest.skip(f"the production store at {path} cannot be read ({type(error).__name__})")
-    if approved is None:
-        pytest.skip("no router copy is approved in the production store")
-    return approved
-
-
-def _reader_making_nothing(path: Path) -> sqlite3.Connection:
-    """A connection to the store at `path` that makes nothing beside it: immutable while it has no `-wal` file, and
-    `store.open_ro`'s once its sidecar files are there, as `approved_copy` reads production's."""
-    if path.with_name(path.name + "-wal").exists():
-        return open_ro(path)
-    db = sqlite3.connect(f"file:{quote(str(path))}?immutable=1", uri=True, isolation_level=None)
-    db.row_factory = sqlite3.Row
-    return db
-
-
-def dev_config(tmp_path: Path, commit: str | None = None) -> Config:
+def dev_config(tmp_path: Path) -> Config:
     """A development configuration whose state directory is `tmp_path`, for the tests on hera's fixture fleet (Tasks 39
-    and 40): a gateway.toml, `lan` and `wg` both `127.0.0.1`, whose `conductor_dir` is the real one, production's, or
-    the one production takes by default while it has no gateway.toml, whose git objects the router copy is taken from;
-    and in its own store `commit`, or with none given the commit John approved in the production store
-    (`approved_copy`, which skips a test that has none to take), approved as the terminal approves one
-    (`routercopy.approve(..., "terminal", listed_only=False)`), so that `routercopy.current` finds it (the
-    coordinator's ruling on Task 39, in 40d). The fixture fleet's tmux directory is kept short enough for its socket
-    (`short_tmux_dir`)."""
-    if commit is None:
-        commit = approved_copy().commit
+    and 40). Its `conductor_dir` is one under it, never the live one, and the fixture fleet's tmux directory is kept
+    short enough for its socket (`short_tmux_dir`)."""
     tmp_path.mkdir(parents=True, exist_ok=True)
-    settings = web_toml(tmp_path, origin=False)
-    try:  # a JSON string is a TOML basic string
-        settings += f"conductor_dir = {json.dumps(str(load_config('prod').conductor_dir))}\n"
-    except OSError:  # no production gateway.toml: the conductor_dir that it would take, the default
-        pass
-    (tmp_path / "gateway.toml").write_text(settings)
+    settings = web_toml(tmp_path, origin=False) + f"conductor_dir = {json.dumps(str(tmp_path / 'conductor'))}\n"
+    (tmp_path / "gateway.toml").write_text(settings)  # a JSON string is a TOML basic string
     cfg = load_config("dev", state_dir=tmp_path)
     short_tmux_dir(cfg)
-    with closing(open_store(cfg.store_path)) as db:
-        approve(db, cfg, commit, "terminal", time.time(), listed_only=False)
     return cfg
 
 
 def dev_state(tmp_path: Path) -> Config:
     """A development configuration over `tmp_path`, `lan` and `wg` both `127.0.0.1`, with the fixture fleet's files
     written (`fleet.write_fleet`), for the tests that read the fleet as its stand-ins answer from it (Task 12a of the
-    dashboard plan): no tmux server, no approved copy and no store."""
+    dashboard plan): no tmux server, no store."""
     (tmp_path / "gateway.toml").write_text(web_toml(tmp_path, origin=False))
     cfg = load_config("dev", state_dir=tmp_path)
     fleet.write_fleet(cfg)
@@ -911,112 +640,19 @@ def stand_in_runner(cfg: Config) -> Callable[..., Awaitable[RunResult]]:
     return stand_in
 
 
-# The variable that names the director's commit that the dialog's end-to-end tests run on, by its full id: R1 and
-# R2's, or the director plan's R6 and R8 commit. A test that needs it is skipped while it is unset (`dialog_config`).
-DIALOG_COMMIT_ENV = "AGENT_INBOX_DIALOG_COMMIT"
 
 
-def dialog_config(tmp_path: Path) -> tuple[Config, copycaps.Capabilities]:
-    """A development configuration over `tmp_path` whose store approves the director's commit that
-    AGENT_INBOX_DIALOG_COMMIT names (`dev_config`), with the fixture fleet up (`fleet.up`), and the capabilities of that
-    copy (C8.9) as the store keeps them once they are read again with the fleet up (`copycaps.refresh`, `copycaps.of`):
-    `dev_config`'s approval ran the launcher before `<state>/tmux` was there, which in development runs nothing and
-    records NONE (Task 2). The test is skipped while the variable is unset. The fleet is brought down again when
-    anything here fails; once this returns, the caller brings it down (`fleet.down`) in its own `finally`."""
-    commit = os.environ.get(DIALOG_COMMIT_ENV)
-    if not commit:
-        pytest.skip(f"{DIALOG_COMMIT_ENV} names no director commit for the dialog paths")
-    cfg = dev_config(tmp_path, commit=commit)
+def dialog_config(tmp_path: Path) -> Config:
+    """A development configuration over `tmp_path` (`dev_config`) with the fixture fleet up (`fleet.up`). The fleet is
+    brought down again when that fails; once this returns, the caller brings it down (`fleet.down`) in its own
+    `finally`."""
+    cfg = dev_config(tmp_path)
     try:
         fleet.up(cfg)
-        ctx = build_context(cfg)
-        try:
-            run(copycaps.refresh(ctx))
-            caps = copycaps.of(ctx.db)
-        finally:
-            ctx.db.close()  # the store build_context opened, which the collector would close under a warning
     except BaseException:
         fleet.down(cfg)
         raise
-    return cfg, caps
-
-
-def copy_imports_outside_it(repo: Path, commit: str) -> list[tuple[str, str]]:
-    """Each import of the router copy's files at `commit` that the copy cannot serve: (the copied file, the module),
-    in the order of the copy's files, for every `import X` and `from X import` anywhere in a file of the copy whose
-    `X`, by its first name, is a module of the director's at that commit, `director/X.py` or a directory
-    `director/X`, and is not itself among the copy's files, the six and each optional one the commit holds
-    (`routercopy.COPY_FILES`, `OPTIONAL_COPY_FILES`). The launcher puts the copy's `director/` first on `sys.path`
-    and nothing else of the director's (C8.7), so each such import ends the copy at its first line, as
-    `import heartbeat_wake` did at 041c845. Everything is read from `repo`'s git objects, by `git ls-tree` and
-    `git show` alone, and nothing of its working tree; a relative import names no module of the directory, which is
-    no package, and a module named only in a string, as `importlib.import_module` takes one, is not read."""
-    def git(*args: str) -> bytes:
-        done = run_git(repo, *args)
-        assert done.returncode == 0, f"git {args[0]} failed at {commit}: {done.stderr.decode(errors='replace')}"
-        return done.stdout
-
-    files, modules = set(), set()  # the director's files, and its modules by the name an import takes
-    for line in git("ls-tree", commit, "director/").decode().splitlines():  # <mode> <type> <id>\t<path>
-        entry, path = line.split("\t", 1)
-        name = path.removeprefix("director/")
-        if entry.split()[1] == "tree":
-            modules.add(name)
-        elif name.endswith(".py"):
-            files.add(name)
-            modules.add(name.removesuffix(".py"))
-    copied = [name for name in routercopy.COPY_FILES + routercopy.OPTIONAL_COPY_FILES if name in files]
-    held = {name.removesuffix(".py") for name in copied}
-    outside = []
-    for name in copied:
-        with warnings.catch_warnings():  # the director's source may warn, of an escape say, which -W error raises
-            warnings.simplefilter("ignore")
-            tree = ast.parse(git("show", f"{commit}:director/{name}"), filename=name)
-        named = []
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                named += [alias.name.split(".")[0] for alias in node.names]
-            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-                named.append(node.module.split(".")[0])
-        outside += [(name, module) for module in dict.fromkeys(named) if module in modules and module not in held]
-    return outside
-
-
-def nothing_posted(cfg: Config) -> None:
-    """Assert that the fixture fleet's director stores hold nothing bound for Discord: no row of the router store's
-    `messages`, which the copy writes for each question it publishes there; no row of the discussion store's `posts`,
-    its queue of what it posts; and no discussion with a thread. It holds for a fleet whose discussions are threads'
-    without a thread, as `dev-fleet bind` with no flag leaves one: the copy posts nothing for such a discussion, by
-    its own rules, and a copy that began to post from `dev-scan` or `dev-tick` would leave one of these. It does not
-    hold once a discussion has a main-channel surface (`dev-fleet bind --channel`): that discussion's posts are the
-    stand-in's, which the launcher answers for Discord under every development subcommand (C8.7), and the check
-    for them is `only_the_stand_in_posted`."""
-    director = data_dir(cfg)
-    with closing(open_ro(director / "discord-qna.sqlite3")) as db:
-        assert db.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 0, "the copy published a question"
-    with closing(open_ro(director / "direct-threads.sqlite3")) as db:
-        assert db.execute("SELECT COUNT(*) FROM posts").fetchone()[0] == 0, "the copy queued a post"
-        assert db.execute("SELECT COUNT(*) FROM discussions WHERE thread IS NOT NULL").fetchone()[0] == 0, (
-            "a discussion has a thread")
-
-
-def only_the_stand_in_posted(cfg: Config) -> None:
-    """Assert that everything the fixture fleet's director stores hold as posted went to the launcher's stand-in for
-    Discord (C8.7), for a fleet with a main-channel discussion, where `nothing_posted` cannot hold: no row of the
-    router store's `messages`; every row of the discussion store's `posts` in the stand-in's channel, `100`
-    (`launcher.STAND_IN_SETTINGS`), `done`, under a message id of digits, as the stand-in answers a post; and no
-    discussion with a thread, which the stand-in makes none of. A failure names the keys of the posts that are not
-    so, and nothing of their text."""
-    director = data_dir(cfg)
-    with closing(open_ro(director / "discord-qna.sqlite3")) as db:
-        assert db.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 0, "the copy published a question"
-    with closing(open_ro(director / "direct-threads.sqlite3")) as db:
-        strays = [row["key"] for row in db.execute("SELECT key, channel, state, message FROM posts")
-                  if not (row["channel"] == STAND_IN_SETTINGS["channel_id"] and row["state"] == "done"
-                          and isinstance(row["message"], str) and re.fullmatch(r"[0-9]+", row["message"]))]
-        assert not strays, f"a post is not the stand-in's, done in its channel under an id of digits: {strays}"
-        assert db.execute("SELECT COUNT(*) FROM discussions WHERE thread IS NOT NULL").fetchone()[0] == 0, (
-            "a discussion has a thread")
+    return cfg
 
 
 # The receipts of a write still on its way: an answer's `held` and `sending`, a chat message's `in_hold` and `sending`.
@@ -1076,11 +712,8 @@ def ha_ctx(tmp_path: Path, env: str = "dev", **over: object) -> tuple[Context, l
     decoded, to the list and accepts it. Nothing is posted anywhere: a test that wants a failure gives
     `ctx.notifier.ha.post` a coroutine of its own.
 
-    In development `<tmp_path>/tmux` is made, a plain directory, since `launch.call_launcher` runs nothing in
-    development while it is absent, and a test's fake launcher would then never be called; no tmux server is started
-    there, the context's runner being `fake_runner`'s. A test on `ha_ctx` never calls `copycaps.refresh` and reads no
-    transcript, the two launcher calls that take `run_json` itself: one that needs the copy's capabilities sets them
-    (`set_capabilities`)."""
+    In development `<tmp_path>/tmux` is made, a plain directory; no tmux server is started there, the context's runner
+    being `fake_runner`'s."""
     ctx = make_ctx(tmp_path, env, with_fixture_fleet=True)
     ha = HaConfig(host="127.0.0.1", secret_sha256=HA_SECRET_SHA256, user_id="devuser", watch_id="dev-watch",
                   iphone=enrol(ctx), webhook_pin=None, webhook_http=True)
@@ -1404,57 +1037,6 @@ def declare(spool: Path, argv: list[str], *, tmux_session: str = "agentdeck_ares
     record = tool.build_record(argv, tmux_session, now)
     tool.write_record(record, spool)
     return record
-
-
-# Phase 2E's handover (C8.7): the launcher stands Discord in for its development subcommands. A test that runs one
-# against a copy that holds `notify_discord.py` runs it under a HOME of its own, whose settings file is a canary, and
-# under a recorder that writes what the launcher's process opened and which sockets it tried.
-
-def fake_home(tmp_path: Path) -> tuple[Path, Path]:
-    """A HOME under `tmp_path` and the canary in it, `(home, canary)`: a Discord settings file where the copy's
-    `notify_discord` looks for John's, `~/.config/agent-deck/config.toml`, so that a stand-in that failed could open
-    the canary alone, and a recorder would name it."""
-    home = tmp_path / "home"
-    canary = home / ".config" / "agent-deck" / "config.toml"
-    canary.parent.mkdir(parents=True)
-    canary.write_text('[conductor.discord]\nchannel_id = "999"\nuser_id = "998"\nbot_token = "canary"\n')
-    return home, canary
-
-
-# A program for `python -I -B -c`: `<log> <script> <the script's arguments>`. It appends to `<log>` one JSON line,
-# `[event, str(args[0]) if args else None]`, for each `open` audit event and each event of the `socket` module, then
-# runs `<script>` as `__main__` with its arguments. Its hook is added first, so it sees an event before a hook of the
-# script's own refuses it. The hook keeps the log and `json.dumps` as its own defaults, and writes nothing once the
-# log is closed, so that it raises nothing while the interpreter ends.
-RECORDER = textwrap.dedent("""\
-    import json, runpy, sys
-    log = open(sys.argv[1], "a", buffering=1)
-    def record(event, args, log=log, dumps=json.dumps):
-        if (event == "open" or event.startswith("socket.")) and not log.closed:
-            log.write(dumps([event, str(args[0]) if args else None]) + "\\n")
-    sys.addaudithook(record)
-    sys.argv = sys.argv[2:]
-    runpy.run_path(sys.argv[0], run_name="__main__")
-    """)
-
-
-def recorded(python: Path | str, code: Path, data: Path, sub: str, payload: dict | None, home: Path,
-             env: dict | None = None) -> tuple[subprocess.CompletedProcess, list[list]]:
-    """The launcher's `sub` run by `python` under RECORDER, from the copy at `code` on `data`, with `payload` as JSON
-    on its stdin (an empty stdin when None) and HOME at `home`, over `env`, else over this process's environment: the
-    finished process, and the events the recorder wrote, each `[event, first argument as a text or None]`. It adds
-    nothing but HOME: a caller that runs a real copy gives, as `env`, the development gateway's whole launch
-    environment, `development_env(cfg)` and the development PATH as `launch.call_launcher` makes it, so that the
-    copy's `agent-deck` is the fleet's stand-in; a stub copy that calls no `agent-deck` takes the test's own. The
-    log is kept in a directory of its own beside `home`, gone when this returns."""
-    with tempfile.TemporaryDirectory(dir=home.parent) as scratch:
-        log = Path(scratch) / "events.jsonl"
-        out = subprocess.run([str(python), "-I", "-B", "-c", RECORDER, str(log), str(LAUNCHER), "--code", str(code),
-                              "--data", str(data), sub], input="" if payload is None else json.dumps(payload),
-                             capture_output=True, text=True, timeout=60,
-                             env={**(os.environ if env is None else env), "HOME": str(home)})
-        events = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
-    return out, events
 
 
 def kept_as(receipt: dict, why: str, n: int | None = None) -> tuple:

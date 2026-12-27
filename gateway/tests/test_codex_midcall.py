@@ -50,7 +50,7 @@ def session_with(tmp_path, *lines, session=CODEX, reader=True):
         if not quiet:
             ctx.tmux.append(list(argv))
         return TextResult(1, "", False)
-    carried = answering(ctx.calls, identity={"session": SID, "tool": "codex", "thread": "native-1"})
+    carried = answering(ctx.calls)
 
     async def runner(argv, *, stdin=None, timeout, env=None, max_stdout=None):
         if ["session", "output"] in (argv[1:3], argv[3:5]):

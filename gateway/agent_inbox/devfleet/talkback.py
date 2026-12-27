@@ -1,6 +1,6 @@
 """The fixture fleet's talking back (Task 11; the coordinator's ruling 9 of phase 2): what a fixture session says and
 does once John writes to it, kept where agent-deck's stand-in (`fake_cli`) answers from, so that the development
-gateway reads the session as agent-deck and the copy's transcript reader would read a real one.
+gateway reads the session as agent-deck and its own reader of transcripts would read a real one.
 
 - Each session's live state, `<state>/fleet/live/<id>.json`: its `status`, `substate`, `last_activity_at` and last
   `response`, each merged over its row of fleet.json, which stays as `fleet.write_fleet` wrote it or as `dev-fleet

@@ -33,11 +33,11 @@ from tests import test_steward_answers as stewards
 from tests.fakes import FakeSources
 from tests.helpers import client_for, run
 from tests.helpers import scripted_polls  # noqa: F401  (autouse: this file scripts what a poll answers)
-from tests.test_conductor_route import (IDENTITY, LISTED, MID, NOW, SID, STATUS, STEWARD_CHAT, STQ, answering,
+from tests.test_conductor_route import (LISTED, MID, NOW, SID, STATUS, STEWARD_CHAT, STQ, answering,
                                         answers_row, completed, conductor_row, failed, messages, polls, relisted,
                                         result, rows, sent_message, steward_session, ticked_at)
 
-FAILED = {"outcome": "held", "reason": "launcher_failed"}
+FAILED = {"outcome": "held", "reason": "unread"}
 GONE_LINE = "Session stopped 14:20; sent; no reply"  # NOW + 10 in the context's zone: the first listing that lacked it
 
 
@@ -325,7 +325,7 @@ def test_a_positron_chats_message_is_withheld_in_the_event_of_its_let_go(tmp_pat
     run(relisted(ctx, conductors=[conductor_row("director", positron)],
                  others={positron: {"conductor_name": "director"}}))
     chat_id = f"chat:{positron}"
-    ctx.run = answering(ctx.calls, identity={**IDENTITY, "session": positron})
+    ctx.run = answering(ctx.calls)
 
     async def go():
         async with client_for(build_app(ctx)) as c:

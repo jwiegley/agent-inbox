@@ -167,8 +167,8 @@ def test_a_device_refused_by_the_breaker_is_told_of_the_terminals_reset(tmp_path
         for _ in range(3):
             ctx.switches.note_ha_refusal(ctx.clock.now())
         async with client_for(build_app(ctx)) as c:
-            r = await signed(c, "POST", "/v1/router/approve", keyid=device + ".sig", scalar=1, created=NOW,
-                             body=json.dumps({"commit": "a" * 40}).encode())
+            r = await signed(c, "POST", "/v1/stewards/nix-steward/digest", keyid=device + ".sig", scalar=1, created=NOW,
+                             body=json.dumps({"hold_ms": 3000}).encode())
             return r.status, (await r.json())["error"]
     ctx = make_ctx(tmp_path / "web")
     assert run(refresh(ctx, enrol_web(ctx))) == (503, {"code": "breaker_tripped", "reason": web_line, "args": {},

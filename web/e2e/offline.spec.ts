@@ -6,8 +6,7 @@
 // when hera answers; each screen says what it can of what the device keeps,
 // and that hera is not heard; and the screens of this phase go under the
 // cover, a search's words with them, where the page draws no row of the
-// History and no commit or diff of the review, which is read from hera anew
-// once the page is shown.
+// History, which is read from hera anew once the page is shown.
 //
 // The network is taken from the whole context (`wholeOffline`): its
 // navigations and its worker's requests fail as on a device with no
@@ -72,8 +71,6 @@ const WORD = "zebra";
 const NO_HOLD = 0;
 // A test pairs a browser, waits for the fleet and for a page that finds hera again, and the first ends once a pane holds its answer.
 const OFFLINE_TEST_MS = 300_000;
-// How long hera has to answer the review's read, which runs git (the time e2e/review.spec.ts gives it).
-const REVIEW_WAIT_MS = 30_000;
 
 // A device of the test's own, at the stream, live, with no hold, its page under its worker.
 async function ownDevice(fresh: BrowserContext): Promise<{ page: Page; deviceId: string }> {
@@ -116,19 +113,8 @@ function historyReads(page: Page): () => string[] {
   return () => [...asked];
 }
 
-// Every read of the router review that `page` makes from now on: how many so far.
-function reviewReads(page: Page): () => number {
-  let asked = 0;
-  page.on("request", (request) => {
-    const url = request.url();
-    if (request.method() === "GET" && URL.canParse(url) && new URL(url).pathname === "/v1/router") asked += 1;
-  });
-  return () => asked;
-}
-
-// What hera served that a purge takes from the page (the design, 7.3): the rows of the History, and the commits
-// and the files, with their diffs, of the router review. Each by its test id.
-const PURGED: readonly string[] = ["history-row", "review-commit", "review-file"];
+// What hera served that a purge takes from the page (the design, 7.3): the rows of the History. Each by its test id.
+const PURGED: readonly string[] = ["history-row"];
 
 // How many of each of PURGED the page draws now, in that order.
 function drawnOfHeras(page: Page): Promise<number[]> {
@@ -136,7 +122,7 @@ function drawnOfHeras(page: Page): Promise<number[]> {
 }
 
 // The page is told that it is hidden, and its cover stands over the screen `screen`: under it the page draws no
-// row of the History and no commit and no file of the review, whatever it drew of them before, which is given
+// row of the History, whatever it drew of them before, which is given
 // back, in PURGED's order.
 async function putAway(page: Page, screen: string): Promise<number[]> {
   const cover = page.getByTestId("cover");
@@ -258,14 +244,6 @@ test("whatEachScreenShowsOffline", async ({ fresh, guard, browserName }) => {
     expect(STORAGE_LINES).toContain(await device.getByTestId("device-storage").textContent());
     await expect(device.getByTestId("device-bundle")).toHaveText(env.bundle);
 
-    // The review is hera's to serve: its read fails, and the screen says the connection's line.
-    await page.getByTestId("review-open").click();
-    await expect(page.getByTestId("review")).toBeVisible();
-    await expect(page.getByTestId("review-line")).toHaveText(OFFLINE, { timeout: ACT_WAIT_MS });
-    await expect(page.getByTestId("review-commit")).toHaveCount(0);
-    await page.getByTestId("review-back").click();
-    await expect(page.getByTestId("health")).toBeVisible();
-
     // Settings, whole: every setting is the device's own. Web push alone asks hera: where the browser has it, its
     // choice among the notifications' waits under the connection's line, beside `Off`, which does not wait (J238).
     // Elsewhere the block holds the two choices that browser has, `Off` and the page's own, which ask hera nothing,
@@ -326,7 +304,7 @@ test("whatEachScreenShowsOffline", async ({ fresh, guard, browserName }) => {
 test("theNewScreensGoUnderTheCoverAndASearchsWordsGoWithIt", async ({ fresh, guard, browserName }) => {
   test.setTimeout(OFFLINE_TEST_MS);
   const { page } = await ownDevice(fresh);
-  const reads = historyReads(page), reviews = reviewReads(page);
+  const reads = historyReads(page);
   // What the page drew of hera's before each time it was put away, which is noted with the test: a count of none
   // there says that the purge had nothing to take, and the check under the cover nothing to find.
   const drew: string[] = [];
@@ -363,32 +341,10 @@ test("theNewScreensGoUnderTheCoverAndASearchsWordsGoWithIt", async ({ fresh, gua
   expect(reads().slice(asked).filter((query) => query.includes("q=")), "the searches asked after the page was shown again").toEqual([]);
   expect(await dump(page), "what the page keeps, after a search").not.toContain(WORD);
 
-  // Health, the review over it, and Settings.
+  // Health, and Settings.
   await openHealth(page);
   await away("health");
   await shownAgain(page, "health");
-  // The review, once hera has answered its read, which runs git: under the cover its commits and its diffs are
-  // gone from the page, and shown again it is read from hera anew, once.
-  const answered = page.waitForResponse((answer) => answer.request().method() === "GET" && new URL(answer.url()).pathname === "/v1/router", { timeout: REVIEW_WAIT_MS });
-  await page.getByTestId("review-open").click();
-  await expect(page.getByTestId("review")).toBeVisible();
-  const served = await answered;
-  expect(served.status(), "hera's answer to the review's read").toBe(200);
-  // As many commits and files as hera served are drawn, as e2e/review.spec.ts holds: what the cover is to take.
-  const review: unknown = await served.json(), commits: unknown = member(review, "commits"), files: unknown = member(review, "files");
-  if (!Array.isArray(commits) || !Array.isArray(files)) throw new Error("hera's review lists no commits or no files");
-  // The count has a floor: with no file served the cover would have nothing of the review to take, and the check
-  // under it nothing to find.
-  expect(files.length, "the files of hera's review, which the cover is to take").toBeGreaterThan(0);
-  await expect(page.getByTestId("review-commit")).toHaveCount(commits.length, { timeout: ACT_WAIT_MS });
-  await expect(page.getByTestId("review-file")).toHaveCount(files.length);
-  await expect(page.getByTestId("review-line")).toHaveCount(0);
-  const read = reviews();
-  await away("review");
-  expect(reviews(), "the review's reads while the page was hidden").toBe(read);
-  await shownAgain(page, "review");
-  await expect.poll(reviews, { message: "the review is read again once the page is shown", timeout: REVIEW_WAIT_MS }).toBe(read + 1);
-  await page.getByTestId("review-back").click();
   await openSettings(page);
   await away("settings");
   await shownAgain(page, "settings");

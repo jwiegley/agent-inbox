@@ -280,7 +280,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
                 self.ctx.bus.notify()
 
     async def _tick(self) -> TickReport:
-        """One pass: the router copy's check of the stores; then one snapshot, the stored chats made to follow its
+        """One pass: one snapshot, the stored chats made to follow its
         catalog (`_follow_chats`), and the snapshot registered source by source: the declared questions that wait
         judged first (`Declared._judge_declarations`, C8.12), the pages of a pass whenever
         `state.json` changed and again while one of them waits for its host's first listing (`_pages_wait`), then the
@@ -300,7 +300,6 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         once every item of the tick is written. Every write of the tick, a matched reply's, a settle's and a
         notice's included, moves the head, so `tick` wakes the streams for it."""
         self._report = Counter()
-        await self._check_stores(self.ctx.clock.now())
         snap = await self.sources.snapshot(self.ctx.clock.now())
         self._routes = route.read(self.ctx)
         self._read_reach(snap)
@@ -400,18 +399,6 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
             self.ctx.fleet.feed(snap)
         except Exception as error:
             log_event("engine.fleet_failed", error=type(error).__name__.lower())
-
-    async def _check_stores(self, now: float) -> None:
-        """The router copy's check of the live stores against its schema, once a tick, so that a refresh approved at the
-        terminal resumes the paused paths without a restart (the coordinator's ruling on Task 18). The guard keeps the
-        schema and the counts while HEAD and the copy stand still. A check that fails, a store the settle found locked
-        (`sqlite3.OperationalError`) among them, is logged, and the tick goes on."""
-        if self.ctx.copy is None:
-            return
-        try:
-            await self.ctx.copy.check_stores(now)
-        except Exception as error:
-            log_event("engine.copy_check_failed", error=type(error).__name__.lower())
 
     async def _match_replies(self, now: float) -> None:
         """The conductor route's replies, matched into their chats (`match_replies`): writes of the tick like any

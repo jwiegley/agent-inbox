@@ -19,22 +19,20 @@ from agent_inbox.vocab import (REFUSALS, RECEIPTS, GatewayError, error_body, lin
 TZ = "America/Los_Angeles"
 
 def test_refusal_table_is_c11_1():
-    # `store_busy` is gone: the Task 33 ruling keeps a store-busy message sending, so nothing says it. Amended for the
-    # whole-branch review's finding on gitrepo.py:79 and M36 (the coordinator's rulings): `review_altered` and
-    # `review_stale`, the phone's two refusals of an approval whose review it may not approve; phase 2A's `one_line`
+    # `store_busy` is gone: the Task 33 ruling keeps a store-busy message sending, so nothing says it. Amended for
+    # phase 2A's `one_line`
     # and `placeholder_text`; phase 2B's `session_not_listed`; phase 2C's nine of the notification answer intake; web
     # push's three
-    assert len(REFUSALS) == 83  # CC-179: page_outdated; CC-248: not_flaggable
+    assert len(REFUSALS) == 78  # CC-179: page_outdated; CC-248: not_flaggable
     assert REFUSALS["item_changed"] == (409, "Item changed: look again.")
     assert REFUSALS["writes_disabled"] == (503, "Answers are switched off on hera. Switch them on at hera's terminal: agent-inbox enable.")
     assert REFUSALS["invalid_hold"] == (422, "The hold must be 0 to 10 seconds.")
 
 def test_error_body_shape():
-    status, body = error_body(GatewayError("router_drift", path="router"), TZ)
+    status, body = error_body(GatewayError("host_unreachable", host="clio"), TZ)
     assert status == 503
-    assert body == {"error": {"code": "router_drift",
-                              "reason": "This cannot be sent from the inbox: the director's router is not approved on hera. Use the session's terminal.",
-                              "args": {"path": "router"}, "retry_after_s": None}}
+    assert body == {"error": {"code": "host_unreachable", "reason": "clio unreachable: answer when it is back.",
+                              "args": {"host": "clio"}, "retry_after_s": None}}
     status, body = error_body(GatewayError("rate_limited", n=7, retry_after_s=7), TZ)
     assert (status, body["error"]["reason"], body["error"]["retry_after_s"]) == (429, "Too many requests: wait 7 s.", 7)
 
@@ -53,7 +51,6 @@ def test_receipt_lines():
     assert RECEIPTS[("refused", "label_mismatch")] == "Labels differ: answer at the terminal"
     assert RECEIPTS[("dropped", "restart")] == "Not sent: gateway restarted"
     assert RECEIPTS[("refused", "not_sent")] == "Not sent"
-    assert RECEIPTS[("refused", "router_drift")] == "This cannot be sent from the inbox: the director's router is not approved on hera. Use the session's terminal"
 
 def test_already_answered_variants():
     names = {"7c1e2b9a40d3": "iPhone"}
@@ -99,12 +96,12 @@ def placeholders(template):
 
 def test_refusals_are_c11_1_row_for_row():
     rows = contract_table("11.1")
-    # amended for the whole-branch review's gitrepo.py:79 and M36: review_altered, review_stale; phase 2A: one_line,
+    # amended for phase 2A: one_line,
     # and placeholder_text, a Reply's or a No, then chat's text that is its field's own placeholder; phase 2B:
     # session_not_listed; phase 2C: the intake's nine (ha_action to ha_device, unknown_tag, the three nonce refusals);
     # web push: push_off, push_host_refused, no_subscription
     # a typed answer's two (C8.19): secret_text, unseen_text; a hold's Reply (C8.25): command_reply
-    assert len(rows) == 83
+    assert len(rows) == 78
     # C11.1's `text_too_long` row prints its limit as `{n}` (the coordinator's ruling on Task 31, in 35c; the docs pass).
     assert REFUSALS == {quoted(code)[0]: (int(status), quoted(text)[0]) for code, status, text in rows}
     # C0.6 names these eleven statuses
@@ -267,7 +264,7 @@ def test_line_needs_a_value_for_every_placeholder_but_a_zero_is_one():
     assert line("Item changed: look again.", TZ, key="A", n=3) == "Item changed: look again."  # extras are ignored
     assert line("Too many requests: wait {n} s.", TZ, n=0) == "Too many requests: wait 0 s."
 
-SAMPLE = {"key": "A", "device": "iPhone", "hhmm": "17:00", "default": "hold", "n": 7, "path": "router",
+SAMPLE = {"key": "A", "device": "iPhone", "hhmm": "17:00", "default": "hold", "n": 7,
           "title": "ares-pipeline", "host": "clio", "effect": "pause nix-steward: it stops nudging and offering",
           "where": "the session on clio"}  # `not_answerable`'s, as its callers compose it (`vocab.where_of`)
 
@@ -492,7 +489,7 @@ def test_the_held_line_without_its_title_is_an_entry_of_its_own():
 
 def test_phase_2a_refusals():
     # 69 in phase 2A; phase 2B: session_not_listed; phase 2C: the intake's nine; web push: its three
-    assert len(REFUSALS) == 83 and len(contract_table("11.1")) == 83  # and CC-248's not_flaggable
+    assert len(REFUSALS) == 78 and len(contract_table("11.1")) == 78  # and CC-248's not_flaggable
     assert REFUSALS["one_line"] == (422, "One line only: no line break or tab.")
     assert REFUSALS["placeholder_text"] == (422, "That is the field's own placeholder: word it differently.")
     assert REFUSALS["resend_needs_pane"] == (422, "Not sent: the session is no longer listed.")
@@ -558,7 +555,7 @@ def test_doing_lines_are_c11_9_row_for_row():
 
 
 def test_session_not_listed_is_c11_1s_row():
-    assert len(REFUSALS) == 83 and len(contract_table("11.1")) == 83  # phase 2C: the intake's nine; web push's three
+    assert len(REFUSALS) == 78 and len(contract_table("11.1")) == 78  # phase 2C: the intake's nine; web push's three
     assert REFUSALS["session_not_listed"] == (404, "Session not listed.")
     assert list(REFUSALS)[list(REFUSALS).index("not_a_steward") + 1] == "session_not_listed"
 
@@ -579,7 +576,7 @@ def test_the_fleet_headers_failure_lines_name_the_sources_health_serves():
 # checks, the three words of `ha-refused`, C11.5's replacements, C11.11's notification lines and the breaker's causes.
 
 def test_the_intakes_refusals_are_c11_1s_rows():
-    assert len(REFUSALS) == 83 == len(contract_table("11.1"))
+    assert len(REFUSALS) == 78 == len(contract_table("11.1"))
     assert {code: REFUSALS[code] for code in ("ha_action", "ha_secret", "ha_source", "ha_user", "ha_device",
                                               "unknown_tag", "nonce_invalid", "nonce_used", "nonce_expired")} == {
         "ha_action": (400, "Notification answer refused: its action is not the inbox's."),
@@ -602,7 +599,7 @@ def test_pipe_checks_are_c0_5s():
     listed = next(line for line in text.split("\n") if line.startswith("- **The gateway's notice checks**"))
     assert tuple(re.findall(r"`([a-z<>-]+)`", listed.split("):", 1)[1].split(". The episode")[0])) == PIPE_CHECKS
     assert (PIPE_CHECKS[-7:] == ("ha-down", "ha-limit", "ha-refused", "ha-unsent", "push-down", "pi-unread-<host>",
-                                 "not-delivered") and len(PIPE_CHECKS) == 13)  # J90: `not-delivered`
+                                 "not-delivered") and len(PIPE_CHECKS) == 12)  # J90: `not-delivered`
 
 
 def test_ha_unsent_counts_one_notification_in_the_singular():

@@ -912,15 +912,6 @@ def test_the_device_rate_bounds_it_as_every_typed_answer(tmp_path):
     assert "device_rate" in codes and codes[0] == "held" and pane.calls == []
 
 
-def test_it_is_answered_with_no_router_copy_approved(tmp_path):
-    ctx, pane, item = made(tmp_path)
-    ctx.copy = None
-    ctx.db.execute("DELETE FROM meta WHERE key LIKE 'router%'")
-    answer(ctx, item, "1")
-    assert receipt(ctx)["state"] == "recorded" and pane.keys == ["2", "1", "Enter"]
-    assert not any("launcher" in " ".join(argv) for argv, _ in pane.calls)
-
-
 # Names and words that are hostile.
 
 @pytest.mark.parametrize("name", ["", "-t other", "-L", "a b", "x;rm -rf ~", "$(id)", "`id`", "a\nb", "a:b", "=x",

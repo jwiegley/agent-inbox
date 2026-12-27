@@ -18,7 +18,6 @@ import type { JsonObject, JsonValue } from "../../../src/core/wire/json";
 import { decodeRefusal, unreadableRefusal } from "../../../src/core/wire/refusal";
 import type { Refusal } from "../../../src/core/wire/refusal";
 import { decodeOpenItems, decodePairAccepted } from "../../../src/core/wire/responses";
-import { decodeRouterApproved, decodeRouterReview } from "../../../src/core/wire/review";
 import { decodeCounts, decodeSyncResponse } from "../../../src/core/wire/sync";
 import type { AuditPage, Counts } from "../../../src/core/wire/sync";
 import { parseWireTime } from "../../../src/core/wire/time";
@@ -164,10 +163,7 @@ function health(): Health {
     sources: { router_store: "ok", discussion_store: "unreadable", state_json: "stale", catalog: "ok", stewards: "locked" },
     unread_sessions: null,
     writes: { enabled: false, kill_switch: true,
-      breaker: { tripped: true, since: "2026-11-07T22:00:00.000Z", cause: "answers_failed" },
-      paused: [{ path: "router", cause: "router_drift", since: "2026-11-07T21:50:00.000Z" }] },
-    router_copy: { commit: hex("2", 40), approved_at: "2026-11-06T12:00:00.000Z", commits_since: 3, files_changed: 2, drift: true,
-      capabilities: null },
+      breaker: { tripped: true, since: "2026-11-07T22:00:00.000Z", cause: "answers_failed" } },
     notifier: { state: "down", since: "2026-11-07T22:02:00.000Z", sent_today: 301, limit: 500, mode: "summaries", device: null, push: null },
     executors: { router: 1, discussion: 2, conductor: 3 },
     web: null, proxy: null, auto_approve: null, auto_approve_protected: null, session_flags: false,
@@ -176,7 +172,7 @@ function health(): Health {
 
 // A snapshot with nothing in it: every block null.
 function noHealth(): Health {
-  return { at: null, gateway: null, scanner: null, hosts: null, sources: null, unread_sessions: null, writes: null, router_copy: null, notifier: null,
+  return { at: null, gateway: null, scanner: null, hosts: null, sources: null, unread_sessions: null, writes: null, notifier: null,
     executors: null, web: null, proxy: null, auto_approve: null, auto_approve_protected: null, session_flags: false };
 }
 
@@ -414,8 +410,6 @@ describe("WireModelsContractTests.swift", () => {
     const h = decodeHealth(parseJson(HEALTH_JSON));
     expect(h).toEqual(health());
     expect(h.writes?.breaker.tripped).toBe(true);
-    expect(h.writes?.paused[0]?.cause).toBe("router_drift");
-    expect(h.router_copy?.drift).toBe(true);
   });
 
   it("optionalPartsOfTheSnapshotMayBeNullOrMissing", () => {
@@ -423,19 +417,15 @@ describe("WireModelsContractTests.swift", () => {
       {"gateway": {"env": "dev", "commit": "dev", "started_at": null},
        "scanner": {"last_pass_at": null, "last_pass_ok": false, "silent_s": 0, "hosts_ok": [], "hosts_failed": []},
        "hosts": [{"host": "hera", "reachable": true, "since": null, "open_items": 0, "blocking_items": 0}],
-       "writes": {"enabled": true, "kill_switch": false, "breaker": {"tripped": false, "since": null, "cause": null},
-                  "paused": [{"path": "conductor", "cause": null, "since": null}]},
-       "router_copy": {"commit": "2222222222222222222222222222222222222222", "approved_at": null, "commits_since": 0,
-                       "files_changed": 0, "drift": false},
+       "writes": {"enabled": true, "kill_switch": false, "breaker": {"tripped": false, "since": null, "cause": null}, "paused": []},
        "notifier": {"state": "off", "since": null, "sent_today": 0, "limit": 500, "mode": "normal"},
        "builds": [{"device_id": "7c1e2b9a40d3", "name": "iPhone", "commit": "dev", "profile_expires_at": null, "approved": false,
                    "last_refresh": null}]}
       `));
     expect([h.at, h.sources, h.executors]).toEqual([null, null, null]);
     expect([h.gateway?.started_at, h.scanner?.last_pass_at, h.hosts?.[0]?.since]).toEqual([null, null, null]);
-    expect(h.writes?.paused).toEqual([{ path: "conductor", cause: null, since: null }]);
     expect(h.writes?.breaker.since).toBeNull();
-    expect([h.router_copy?.approved_at, h.notifier?.since]).toEqual([null, null]);
+    expect(h.notifier?.since).toBeNull();
   });
 
   // SR4 of the residual round: a dictionary's key is data (a host's name, a source's), and a place is
@@ -507,20 +497,15 @@ describe("WireModelsContractTests.swift", () => {
     expect(plain).toEqual({ error: { code: "malformed", reason: "Malformed request.", args: {}, retry_after_s: null } });
   });
 
-  // Of the Swift test's five answers, the two whose calls a browser makes:
-  // the approval of the router's commit (C3.5, `decodeRouterApproved`) and
-  // the pairing's 202 (C6.2, `decodePairAccepted`), each with the Swift's
+  // Of the Swift test's five answers, the one whose call a browser makes:
+  // the pairing's 202 (C6.2, `decodePairAccepted`), with the Swift's
   // document and every field in its place, a time being the string it came
   // as. Its lines on the refresh's answer, on the device a roster act
   // answers with and on the breaker's two answers have no counterpart: no
   // browser asks for a refresh, approves or revokes a device, or resets the
   // breaker (the design, 5.5: the terminal's), so the web reads none of the
   // three, and `NoContent` is no type here.
-  it("theApprovalPairingAndRosterAnswersKeepEveryField", () => {
-    const approved = decodeRouterApproved(parseJson(`
-      {"commit": "${hex("a", 40)}", "approved_at": "2026-11-07T22:20:05.000Z", "audit_seq": 905}
-      `));
-    expect(approved).toStrictEqual({ commit: hex("a", 40), approved_at: "2026-11-07T22:20:05.000Z", audit_seq: 905 });
+  it("thePairingsAnswerKeepsEveryField", () => {
     const pair = decodePairAccepted(parseJson(`
       {"device_id": "7c1e2b9a40d3", "state": "pending", "awaiting": ["terminal", "device"], "comparison_code": "239620",
        "gateway": "hera", "env": "dev"}
@@ -544,59 +529,6 @@ describe("WireModelsContractTests.swift", () => {
     expect(refused.error.reason).toBe(text);
   });
 
-  // The router's review, of the Swift test's two: the builds review is not
-  // carried over (the web design, section 8). Where the Swift ignores the
-  // approval's time, who approved and the drift, the web keeps each as sent:
-  // no value of the review is ignored here. Then the sample `router`.
-  it("theReviewsKeepCommitsAndDiffsAndIgnoreTheRest", () => {
-    const router = decodeRouterReview(parseJson(`
-      {"approved": {"commit": "${hex("a", 40)}", "approved_at": "2026-11-06T12:00:00.000Z", "approved_by": "terminal"},
-       "head": "${hex("b", 40)}",
-       "commits": [{"commit": "${hex("b", 40)}", "subject": "fix(discord): route contextual prose questions into source discussions",
-                    "at": "2026-11-07T21:00:00.000Z"}],
-       "files": [{"path": "director/direct_threads.py", "approved_sha256": "${hex("c", 64)}",
-                  "head_sha256": "${hex("d", 64)}", "diff": "@@ -1 +1 @@\\n-a\\n+b\\n", "diff_truncated": true, "diff_altered": true}],
-       "drift": {"files": false, "stores": false}}
-      `));
-    expect(router).toEqual({
-      approved: { commit: hex("a", 40), approved_at: "2026-11-06T12:00:00.000Z", approved_by: "terminal" }, head: hex("b", 40),
-      commits: [{ commit: hex("b", 40), subject: "fix(discord): route contextual prose questions into source discussions", at: "2026-11-07T21:00:00.000Z" }],
-      files: [{ path: "director/direct_threads.py", approved_sha256: hex("c", 64), head_sha256: hex("d", 64), diff: "@@ -1 +1 @@\n-a\n+b\n",
-        diff_truncated: true, diff_altered: true }],
-      drift: { files: false, stores: false },
-    });
-    // A file one side lacks, an optional copy file HEAD adds or drops, has `null` for that side's hash (C3.2).
-    const sides = decodeRouterReview(parseJson(`
-      {"approved": {"commit": "${hex("a", 40)}", "approved_at": "2026-11-06T12:00:00.000Z", "approved_by": "terminal"},
-       "head": "${hex("b", 40)}", "commits": [],
-       "files": [{"path": "director/command_judge.py", "approved_sha256": null, "head_sha256": "${hex("d", 64)}",
-                  "diff": "+x\\n", "diff_truncated": false, "diff_altered": false},
-                 {"path": "director/turn_reader.py", "approved_sha256": "${hex("c", 64)}", "head_sha256": null,
-                  "diff": "-x\\n", "diff_truncated": false, "diff_altered": true}],
-       "drift": {"files": false, "stores": false}}
-      `));
-    expect(sides.files).toEqual([
-      { path: "director/command_judge.py", approved_sha256: null, head_sha256: hex("d", 64), diff: "+x\n", diff_truncated: false, diff_altered: false },
-      { path: "director/turn_reader.py", approved_sha256: hex("c", 64), head_sha256: null, diff: "-x\n", diff_truncated: false, diff_altered: true },
-    ]);
-    // The sample: one commit, a head it does not list, and the two files one side lacks, each with its diff as sent.
-    const served = decodeRouterReview(parseJson(fixture("router")));
-    expect([served.approved, served.head]).toEqual([{ commit: "5c7dd70579944159c140abf02bf4e6a3dbaa33d7", approved_at: "2026-11-07T20:00:00.000Z",
-      approved_by: "terminal" }, "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d"]);
-    expect(served.commits).toEqual([{ commit: "2f9b1d6e4a8c0357e1b9d4f6a2c8e0b5d7f3a1c9",
-      subject: "fix(discord): route contextual prose questions into source discussions", at: "2026-11-07T21:00:00.000Z" }]);
-    expect(served.files).toEqual([
-      { path: "director/command_judge.py", approved_sha256: null, head_sha256: "3f7a1c9e5b2d8064a1c3e5f7092b4d6e8f0a2c4e6b8d0f1a3c5e7b9d1f305a7c",
-        diff: "diff --git a/director/command_judge.py b/director/command_judge.py\nnew file mode 100644\nindex 0000000..7d2c1e9\n--- /dev/null\n"
-          + '+++ b/director/command_judge.py\n@@ -0,0 +1,3 @@\n+"""Judges the command a session asks to run."""\n+\n+JUDGMENT_LOG = "command-judgments.jsonl"\n',
-        diff_truncated: false, diff_altered: false },
-      { path: "director/turn_reader.py", approved_sha256: "b6e0d4a8c2f1957e3b5d7f9a1c3e5072946b8d0f2a4c6e8b0d1f3a5c7e9b2d4f", head_sha256: null,
-        diff: "diff --git a/director/turn_reader.py b/director/turn_reader.py\ndeleted file mode 100644\nindex 4b8f0a2..0000000\n"
-          + '--- a/director/turn_reader.py\n+++ /dev/null\n@@ -1,3 +0,0 @@\n-"""Reads the newest message of an idle pane."""\n-\n-READER_TIMEOUT_S = 30\n',
-        diff_truncated: false, diff_altered: false },
-    ]);
-    expect(served.drift).toEqual({ files: false, stores: false });
-  });
 });
 
 // The samples of WireModelsDamageTests.swift.
@@ -646,21 +578,15 @@ function page(healthText: string): string {
 `;
 }
 
-// router_copy before the first approval, when there is no approved commit to name.
-const UNAPPROVED_ROUTER_COPY = `
-{"router_copy": {"commit": null, "approved_at": null, "commits_since": 0, "files_changed": 0, "drift": false}}
+const A_GATEWAYS_HEALTH = `
+{"gateway": {"env": "prod", "commit": "${hex("2", 40)}", "started_at": null}}
 `;
 
-const APPROVED_ROUTER_COPY = `
-{"router_copy": {"commit": "${hex("2", 40)}", "approved_at": null, "commits_since": 0, "files_changed": 0, "drift": false}}
-`;
-
-// The scanner before any pass, the router copy before the first approval, the gateway whose commit git cannot read,
+// The scanner before any pass, the gateway whose commit git cannot read,
 // and a device that reported no build (F19).
 const HEALTH_WITH_LEGAL_NULLS = `
 {"gateway": {"env": "dev", "commit": null, "started_at": "2026-11-07T22:00:00.000Z"},
  "scanner": {"last_pass_at": null, "last_pass_ok": null, "silent_s": null, "hosts_ok": [], "hosts_failed": []},
- "router_copy": {"commit": null, "approved_at": null, "commits_since": 0, "files_changed": 0, "drift": false},
  "builds": [{"device_id": "7c1e2b9a40d3", "name": "iPhone", "commit": null, "profile_expires_at": null,
              "approved": false, "last_refresh": null}]}
 `;
@@ -686,12 +612,10 @@ describe("WireModelsDamageTests.swift", () => {
     if (read === null) throw new Error("the health block was not read");
     expect([read.gateway?.commit, read.gateway?.env]).toEqual([null, "dev"]);
     expect([read.scanner?.last_pass_ok, read.scanner?.silent_s, read.scanner?.hosts_ok]).toEqual([null, null, []]);
-    expect([read.router_copy?.commit, read.router_copy?.drift]).toEqual([null, false]);
-    expect(decodeHealth(parseJson(UNAPPROVED_ROUTER_COPY)).router_copy?.commit).toBeNull();
   });
 
   it("aHealthBlockThatCannotBeReadCostsTheSyncOnlyItsHealth", () => {
-    // F19: router_copy.commit and scanner.silent_s null are legal (above); what stays damage is a key missing, a
+    // F19: gateway.commit and scanner.silent_s null are legal (above); what stays damage is a key missing, a
     // time that is not one, a value of the wrong kind.
     const damaged: [string, string][] = [
       ["scanner.hosts_ok missing", '{"scanner": {"last_pass_at": null, "last_pass_ok": false, "silent_s": 0, "hosts_failed": []}}'],
@@ -712,7 +636,7 @@ describe("WireModelsDamageTests.swift", () => {
       expect(r.counts, name).toEqual(damageCounts());
     }
     // The same block with its commit is read whole: only what cannot be read is dropped.
-    expect(decodeSyncResponse(parseJson(page(APPROVED_ROUTER_COPY))).health?.router_copy?.commit).toBe(hex("2", 40));
+    expect(decodeSyncResponse(parseJson(page(A_GATEWAYS_HEALTH))).health?.gateway?.commit).toBe(hex("2", 40));
   });
 
   it("everyOtherKeyOfTheSyncStillFailsThePage", () => {
@@ -736,10 +660,10 @@ describe("WireModelsDamageTests.swift", () => {
     // no damage, so the damaged frame lacks a key.)
     const frames = [
       '{"scanner": {"last_pass_at": null, "last_pass_ok": false, "silent_s": 0, "hosts_failed": []}}',
-      APPROVED_ROUTER_COPY,
+      A_GATEWAYS_HEALTH,
     ];
     refusal(() => decodeHealth(parseJson(frames[0] ?? "")));
-    expect(decodeHealth(parseJson(frames[1] ?? "")).router_copy?.commit).toBe(hex("2", 40));
+    expect(decodeHealth(parseJson(frames[1] ?? "")).gateway?.commit).toBe(hex("2", 40));
   });
 
   it("aRefusalKeepsItsLineWhenTheWinnersTimeIsNull", () => {
@@ -897,21 +821,6 @@ describe("the models' own rules", () => {
     expect(refusal(() => decodeDevice({ ...object(DAMAGE_DEVICE_JSON), rekey_pending: "yes" })).message).toBe("typeMismatch at rekey_pending");
   });
 
-  it("a capability the copy does not name reads false, and one it names is read", () => {
-    function capabilities(text: string): unknown {
-      const copy = '{"router_copy": {"commit": null, "approved_at": null, "commits_since": 0, "files_changed": 0, "drift": false, "capabilities": ';
-      return decodeHealth(parseJson(copy + text + "}}")).router_copy?.capabilities;
-    }
-    expect(capabilities('{"r1": true, "r2": false, "r6": true, "r8": true, "no_then_chat": true, "handover": true}'))
-      .toEqual({ r1: true, r2: false, r6: true, r8: true, no_then_chat: true, handover: true });
-    expect(capabilities('{"r1": true, "r2": true, "r6": false, "r8": true}'))
-      .toEqual({ r1: true, r2: true, r6: false, r8: true, no_then_chat: false, handover: false });
-    expect(capabilities('{"handover": true}')).toEqual({ r1: false, r2: false, r6: false, r8: false, no_then_chat: false, handover: true });
-    expect(capabilities("{}")).toEqual({ r1: false, r2: false, r6: false, r8: false, no_then_chat: false, handover: false });
-    expect(capabilities("null")).toBeNull();
-    expect(refusal(() => capabilities('{"r1": "yes"}')).message).toBe("typeMismatch at router_copy.capabilities.r1");
-  });
-
   it("a snapshot names the place of what it cannot read: a member by its index, a dictionary's value by the dictionary's place", () => {
     const host = '{"host": "hera", "reachable": true, "since": null, "open_items": 0, "blocking_items": 0}';
     const cases: [string, string][] = [
@@ -923,8 +832,7 @@ describe("the models' own rules", () => {
       ['{"executors": {"router": null}}', "valueNotFound at executors"],
       ['{"scanner": {"last_pass_at": null, "last_pass_ok": "yes", "silent_s": 0, "hosts_ok": [], "hosts_failed": []}}',
         "typeMismatch at scanner.last_pass_ok"],
-      ['{"writes": {"enabled": true, "kill_switch": false, "breaker": {"tripped": false}, "paused": [{"cause": null}]}}',
-        "keyNotFound at writes.paused[0].path"],
+      ['{"writes": {"enabled": true, "kill_switch": false, "breaker": {}}}', "keyNotFound at writes.breaker.tripped"],
     ];
     for (const [text, expected] of cases) expect(refusal(() => decodeHealth(parseJson(text))).message, expected).toBe(expected);
     expect(refusal(() => decodeHealth(parseJson('{"at": "yesterday"}'), "health")).message).toBe("dataCorrupted at health.at");
@@ -1028,63 +936,6 @@ describe("the models' own rules", () => {
     expect(unreadableRefusal(409).error.reason).toBe("Not sent: hera refused (409)");
   });
 
-  // The router review (C3.2, C3.5). What decides the approval is read
-  // strictly: a flag that is missing never reads as false, and a commit or a
-  // hash out of its form is refused at its place, since the head goes into
-  // the approval's body. What hera may leave null reads null.
-  it("a review is read whole or not at all, and its diff is the string it came as", () => {
-    const file = { path: "a.py", approved_sha256: null, head_sha256: hex("d", 64), diff: "+x\n", diff_truncated: false, diff_altered: false };
-    const whole = { approved: { commit: hex("a", 40), approved_at: "2026-11-06T12:00:00.000Z", approved_by: "device:7c1e2b9a40d3" }, head: hex("b", 40),
-      commits: [{ commit: hex("b", 40), subject: "s", at: "2026-11-07T21:00:00.000Z" }], files: [file], drift: { files: true, stores: false } };
-    const read = (changed: object) => decodeRouterReview(parseJson(JSON.stringify({ ...whole, ...changed })));
-    expect(read({})).toEqual(whole);
-    // Before the first approval, which is the terminal's, and for a repository with no head; a review that names no drift has none to show.
-    expect(read({ approved: null, head: null, commits: [], files: [], drift: null }))
-      .toEqual({ approved: null, head: null, commits: [], files: [], drift: null });
-    const bare = decodeRouterReview(parseJson('{"commits": [], "files": []}'));
-    expect(bare).toEqual({ approved: null, head: null, commits: [], files: [], drift: null });
-    const cases: [object, string][] = [
-      [{ files: [{ ...file, diff_altered: undefined }] }, "keyNotFound at files[0].diff_altered"],
-      [{ files: [{ ...file, diff_altered: null }] }, "valueNotFound at files[0].diff_altered"],
-      [{ files: [{ ...file, diff_altered: "false" }] }, "typeMismatch at files[0].diff_altered"],
-      [{ files: [{ ...file, diff_truncated: undefined }] }, "keyNotFound at files[0].diff_truncated"],
-      [{ files: [{ ...file, diff: null }] }, "valueNotFound at files[0].diff"],
-      [{ files: [{ ...file, diff: ["+x"] }] }, "typeMismatch at files[0].diff"],
-      [{ files: [file, { ...file, head_sha256: hex("D", 64) }] }, "dataCorrupted at files[1].head_sha256"],
-      [{ files: [{ ...file, approved_sha256: hex("c", 63) }] }, "dataCorrupted at files[0].approved_sha256"],
-      [{ files: [{ ...file, path: 7 }] }, "typeMismatch at files[0].path"],
-      [{ files: null }, "valueNotFound at files"],
-      [{ commits: undefined }, "keyNotFound at commits"],
-      [{ commits: [{ commit: hex("b", 39), subject: "s", at: "2026-11-07T21:00:00.000Z" }] }, "dataCorrupted at commits[0].commit"],
-      [{ commits: [{ commit: hex("b", 40), subject: "s", at: "yesterday" }] }, "dataCorrupted at commits[0].at"],
-      [{ commits: [{ commit: hex("b", 40), at: "2026-11-07T21:00:00.000Z" }] }, "keyNotFound at commits[0].subject"],
-      [{ head: hex("B", 40) }, "dataCorrupted at head"],
-      [{ head: hex("b", 40) + "\n" }, "dataCorrupted at head"],
-      [{ head: 7 }, "typeMismatch at head"],
-      [{ approved: { ...whole.approved, commit: "HEAD" } }, "dataCorrupted at approved.commit"],
-      [{ approved: { commit: hex("a", 40), approved_by: "terminal" } }, "keyNotFound at approved.approved_at"],
-      [{ approved: "terminal" }, "typeMismatch at approved"],
-      [{ drift: { files: false } }, "keyNotFound at drift.stores"],
-      [{ drift: true }, "typeMismatch at drift"],
-    ];
-    for (const [changed, expected] of cases) expect(refusal(() => read(changed)).message, expected).toBe(expected);
-    expect(refusal(() => decodeRouterReview(parseJson("[]"))).message).toBe("typeMismatch");
-    expect(refusal(() => decodeRouterReview(null, "review")).message).toBe("valueNotFound at review");
-    // A diff is kept exactly as JSON.parse gave it: nothing trims, normalizes or escapes it.
-    const diff = " +e\u0301 \u{1F600}\u2028<b>&amp;</b>\r\n\t[a](b)  \n\n";
-    expect(read({ files: [{ ...file, diff }] }).files[0]?.diff).toBe(diff);
-    // The approval's answer (C3.5), with the Swift's values (`theApprovalPairingAndRosterAnswersKeepEveryField`, its first lines).
-    expect(decodeRouterApproved(parseJson('{"commit": "' + hex("a", 40) + '", "approved_at": "2026-11-07T22:20:05.000Z", "audit_seq": 905}')))
-      .toEqual({ commit: hex("a", 40), approved_at: "2026-11-07T22:20:05.000Z", audit_seq: 905 });
-    const approvals: [string, string][] = [
-      ['{"commit": 7}', "typeMismatch at commit"],
-      ['{"commit": "' + hex("a", 40) + '", "audit_seq": 905}', "keyNotFound at approved_at"],
-      ['{"commit": "' + hex("a", 40) + '", "approved_at": "2026-11-07T22:20:05.000Z", "audit_seq": -1}', "dataCorrupted at audit_seq"],
-      ['{"commit": "main", "approved_at": "2026-11-07T22:20:05.000Z", "audit_seq": 905}', "dataCorrupted at commit"],
-    ];
-    for (const [text, expected] of approvals) expect(refusal(() => decodeRouterApproved(parseJson(text))).message, expected).toBe(expected);
-    expect(refusal(() => decodeRouterApproved(null)).message).toBe("valueNotFound");
-  });
 });
 
 // The closing wave's S8: a seq and a rev are whole numbers from 0 up wherever
@@ -1122,9 +973,7 @@ describe("health in the web mode (C10.1, CC-81)", () => {
       "sources": {"router_store": "ok", "discussion_store": "ok", "state_json": "ok", "catalog": "ok", "stewards": "ok",
                   "channels": "ok", "mail_doctor": "ok", "session_output": "ok"},
       "unread_sessions": [{"session_id": "1f2a3b4c-1793950000", "host": "clio", "cause": "host_unread", "since": "2026-11-07T21:02:00.000Z"}],
-      "writes": {"enabled": true, "kill_switch": false, "breaker": {"tripped": false, "since": null, "cause": null}, "paused": []},
-      "router_copy": {"commit": "${hex("2", 40)}", "approved_at": "2026-11-06T12:00:00.000Z", "commits_since": 3, "files_changed": 2, "drift": false,
-                      "capabilities": {"r1": true, "r2": true, "r6": true, "r8": true, "no_then_chat": true, "handover": true}},
+      "writes": {"enabled": true, "kill_switch": false, "breaker": {"tripped": false, "since": null, "cause": null}},
       "notifier": {"state": "off", "since": null, "sent_today": 0, "limit": 500, "mode": "normal", "device": null, "push": {"state": "off", "devices": 0}},
       "executors": {"router": 0, "discussion": 0, "conductor": 0},
       "builds": [{"device_id": "7c1e2b9a40d3", "name": "iPhone", "commit": "${hex("3", 40)}", "profile_expires_at": "2026-11-12T22:00:00.000Z", "approved": true,
@@ -1141,7 +990,7 @@ describe("health in the web mode (C10.1, CC-81)", () => {
     // Exactly C10.1's keys, in its order, less `builds`, the native devices' builds, which the page passes over as it does a key it does not know:
     // `auto_approve` before `web`, so that `web` and `proxy` are the last two (CC-120), and its second box after it (CC-222); and after
     // both whether she takes a flag on a session (CC-248).
-    expect(Object.keys(h)).toEqual(["at", "gateway", "scanner", "hosts", "sources", "unread_sessions", "writes", "router_copy", "notifier", "executors",
+    expect(Object.keys(h)).toEqual(["at", "gateway", "scanner", "hosts", "sources", "unread_sessions", "writes", "notifier", "executors",
       "auto_approve", "auto_approve_protected", "session_flags", "web", "proxy"]);
     expect(h.unread_sessions).toEqual([{ session_id: "1f2a3b4c-1793950000", host: "clio", cause: "host_unread", since: "2026-11-07T21:02:00.000Z" }]);
     expect(h.auto_approve).toEqual({ enabled: true, changed_at: "2026-11-07T22:00:00.000Z", changed_by: "7c1e2b9a40d3" });

@@ -67,8 +67,7 @@ export const STEPS = Object.freeze(["vitest", "build", "pytest", "pytest-hera", 
 
 // The steps that are pytest's, whose logs end with pytest's own count of
 // what it ran: the gateway's suite, and its tests marked hera, which skip
-// themselves where the conductor's repository, the store's approved copy or
-// a capability of the router copy is not there (gateway/tests/helpers.py).
+// themselves where what they stand on, tmux or a live program, is not there.
 /** @type {readonly string[]} */
 const COUNTED = Object.freeze(["pytest", "pytest-hera"]);
 

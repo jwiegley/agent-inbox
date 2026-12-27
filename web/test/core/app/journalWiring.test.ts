@@ -29,7 +29,7 @@ import { AnswerFlow, unsentLine } from "../../../src/core/item/answerFlow";
 import type { CallResult, FlowResult, HeldChat } from "../../../src/core/item/answerFlow";
 import { ItemCopies } from "../../../src/core/item/copies";
 import type { Shown } from "../../../src/core/item/copies";
-import { approveRouter, cancelHold, chatDone, deletePushSubscription, drop, markRead, markReadBatch, more, openChat, pushTest, putPushSubscription,
+import { cancelHold, chatDone, deletePushSubscription, drop, markRead, markReadBatch, more, openChat, pushTest, putPushSubscription,
   startChat, typeDigest, undoDecision } from "../../../src/core/net/endpoints";
 import type { Endpoint } from "../../../src/core/net/endpoints";
 import { JournalError } from "../../../src/core/security/journal";
@@ -311,7 +311,6 @@ const OTHER_WRITES: OtherWrite[] = [
   { name: "chatDone", make: () => chatDone(ARCHIVE, 3_000), answer: heldAs("done", ARCHIVE) },
   { name: "typeDigest", make: () => typeDigest("nix-steward", 3_000), answer: heldAs("digest", ARCHIVE) },
   { name: "cancelHold", make: () => cancelHold(H), answer: { status: 200, json: { hold_id: H, state: "cancelled", op: "read", target: POLL } } },
-  { name: "approveRouter", make: () => approveRouter(COMMIT), answer: { status: 200, json: { commit: COMMIT, approved_at: "2026-11-07T22:20:05.000Z", audit_seq: 7 } } },
   { name: "putPushSubscription", make: () => putPushSubscription({ endpoint: "http://127.0.0.1:7446/push/tok", p256dh: "p".repeat(87), auth: "a".repeat(22) }),
     answer: { status: 200, json: PUSH_STATE } },
   { name: "deletePushSubscription", make: () => deletePushSubscription(), answer: { status: 200, json: { subscription: null } } },

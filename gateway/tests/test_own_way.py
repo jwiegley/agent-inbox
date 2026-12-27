@@ -116,19 +116,6 @@ def test_the_reply_is_the_sessions_next_response_once_its_turn_is_over(tmp_path)
     assert launched(ctx, "transcript") == []                         # no poll of the copy's
 
 
-def test_with_no_copy_approved_at_all_the_replies_are_read(tmp_path):
-    ctx, d = ready(tmp_path)
-    ctx.db.execute("DELETE FROM meta WHERE key = 'router_copy'")
-    sent_message(ctx, d)
-    own_way(ctx, LATER)
-    listed_at(ctx, NOW + 1, status="waiting")
-    ctx.clock.t = NOW + 5
-    run(match_replies(ctx, NOW + 5))
-    listed_at(ctx, NOW + 7, status="waiting")
-    ctx.clock.t = NOW + 10
-    assert run(match_replies(ctx, NOW + 10)) == 1
-
-
 def test_a_read_that_fails_is_tried_again_and_a_session_that_says_nothing_is_held_after_its_hour(tmp_path):
     ctx, d = ready(tmp_path)
     sent_message(ctx, d)

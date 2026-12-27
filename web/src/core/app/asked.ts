@@ -1,10 +1,9 @@
 // The one record of a question asked before an act (the design, section 8):
 // what is asked about, the wait of its act, and its cover. The page asks
-// three such questions, each as the look's one confirmation: before `D-n
-// undo` (UndoAsked of history/screen.ts), before the approval of the router
-// copy's head (ApproveAsked of health/reviewScreen.ts), and before a Reload
+// two such questions, each as the look's one confirmation: before `D-n
+// undo` (UndoAsked of history/screen.ts), and before a Reload
 // that would drop what only memory holds (ReloadAsked of
-// health/controls.ts). Each of the three is a record over this one, and
+// health/controls.ts). Each of the two is a record over this one, and
 // adds what is its own: what may be asked about, what closes the question
 // beside John, the question's words, and the act.
 //

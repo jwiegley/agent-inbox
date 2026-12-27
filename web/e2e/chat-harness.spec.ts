@@ -1,7 +1,5 @@
 // The proof of what the chat's end-to-end tests stand on beyond W2's harness
-// (support/chat.ts, and what support/fleet.ts gained for them): the router
-// copy that the run approved carries the handover, without which no test of
-// what a message names means anything (the chat plan's row X9); a prose
+// (support/chat.ts, and what support/fleet.ts gained for them): a prose
 // question of the fleet is a chat's row, and its chat opens listed; the
 // recorder of taps reads the document at a sending click, before the page's
 // own listener hears it; the fleet's loop is held still and let go on, read
@@ -22,15 +20,13 @@ import { join } from "node:path";
 import { expect, loopMustRun, test } from "./fixtures";
 import { leaveForAcceptance } from "./global-teardown";
 import {
-  agentIds, BEFORE_FROM, box, capabilities, chatRow, listTop, longChat, openChat, own, recordTaps, reopened, REPLY_WAIT_MS, say, taps, touchScroll, wheel,
+  agentIds, BEFORE_FROM, box, chatRow, listTop, longChat, openChat, own, recordTaps, reopened, REPLY_WAIT_MS, say, taps, touchScroll, wheel,
 } from "./support/chat";
 import { readEnv } from "./support/env";
 import { loopState, pauseLoop, resumeLoop, scan, typedIn, typedOnce } from "./support/fleet";
 import { endLoop, startLoop } from "./support/gateway";
 import { ACT_WAIT_MS, openStream, ROW_WAIT_MS } from "./support/page";
 
-// The line of the first test where the approved copy lacks the handover (the chat plan's row X9).
-const NO_HANDOVER = "AGENT_INBOX_DIALOG_COMMIT names a router copy without the handover: see row X9 of the chat plan";
 // The session whose prose question is a chat's row.
 const PROSE = "dev-prose";
 // How many messages of the test's own stand before hera's in the long chat.
@@ -54,13 +50,6 @@ function thrownBy(act: () => void): string | null {
 
 test.beforeEach(() => {
   test.skip(!readEnv().fleet, "the run has no fixture fleet (INBOX_E2E_NO_FLEET=1)");
-});
-
-test("theApprovedCopyCarriesTheHandover", async ({ page }) => {
-  await openStream(page);
-  const carried = await capabilities(page);
-  expect(carried["handover"], NO_HANDOVER).toBe(true);
-  expect(carried).toMatchObject({ r1: true, r2: true, r6: true, r8: true, handover: true });
 });
 
 test("aProseQuestionIsAChatsRow", async ({ page }) => {
@@ -100,7 +89,7 @@ test("theTapsRecorderSeesTheDomAtTheClick", async ({ page, profile }, info) => {
 
 // What this shows is what the two signals did to the loop's own process: stopped, by its state in `ps`, and then
 // stopped no more, with a pass by hand ending beside it. It does NOT show that nothing ticks: SIGSTOP stops the
-// loop's process and no child of it, so a pass that the loop had begun (`dev-scan`) runs on to its end under a
+// loop's process and no child of it, so a call that the loop had begun runs on to its end under a
 // loop in the state `T`.
 // The loop is let go on in a `finally`: a throw between the two signals would leave the run's one loop stopped for
 // every file after this one.

@@ -38,9 +38,9 @@ from agent_inbox.notify.compose import encode
 from agent_inbox.notify.webhook import NotAccepted
 from agent_inbox.store import get_item, notification, put_item, txn
 from agent_inbox.vocab import ANSWER_IN_PANE
-from tests.helpers import (ARES, ASKED, CTX_NOW, NIX, blocking_chat, client_for, ha_ctx, poll, run,
+from tests.helpers import (ASKED, CTX_NOW, NIX, blocking_chat, client_for, ha_ctx, poll, run,
                            until)
-from tests.test_conductor_route import IDENTITY, answering
+from tests.test_conductor_route import answering
 from tests.test_ha_dispatch import RISKY, YES_NO, launcher, rewritten
 from tests.test_ha_intake import ha_answers
 from tests.test_steward_answers import sends
@@ -296,7 +296,7 @@ def test_later_sends_nothing(tmp_path):
 def test_a_reply_and_done_for_now_end_to_end(tmp_path):
     ctx, _ = ha_ctx(tmp_path)
     typed: list = []
-    ctx.run = answering(typed, identity={**IDENTITY, "session": ARES})      # the direct route's launcher and agent-deck
+    ctx.run = answering(typed)      # the direct route's launcher and agent-deck
     chat = blocking_chat(ctx)                                               # a stored chat, made blocking (C4.6)
 
     async def go():

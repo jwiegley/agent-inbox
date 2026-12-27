@@ -19,7 +19,7 @@ import type { SideScreen } from "../../src/core/side/screens";
 import { positronInFront } from "../../src/core/app/routes";
 import type { HistoryState, Route } from "../../src/core/app/routes";
 import { FLEET_SEARCH, HISTORY_SEARCH, actOn, appKey, backGoes, chatKey, detailTaker, escapeOrder, fieldHasFocus, fleetKey, frontOf, historyKey, inFrontOf, inspectorKey, itemKey, itemKeyState,
-  itemScreenKey, keyDown, keyEvent, keyStep, paletteArrow, passCounted, pickedIds, pressOf, pressesControl, reviewTaker, rootTaker, saidUnder, scrollHasFocus, sheetStands, sideKey,
+  itemScreenKey, keyDown, keyEvent, keyStep, paletteArrow, passCounted, pickedIds, pressOf, pressesControl, rootTaker, saidUnder, scrollHasFocus, sheetStands, sideKey,
   takerOf, takesItsKeys, typedFieldKey, undoTaker, waitDrawn } from "../../src/ui/keys";
 import type { AppHands, ChatHands, ChatScreenState, ChatTaker, FleetHands, HistoryHands, InspectorSwitch, ItemHands, ItemScreenState, KeyFront, KeyFronted, KeyTaker, PageKeys, SideHands,
   SideTakers } from "../../src/ui/keys";
@@ -1711,7 +1711,7 @@ describe("the keys that work on every screen (section 8; ruling F8)", () => {
   // to the takers themselves, each asked what it does with Escape.
   it("backGoesSomewhereFromAnItemsRouteAndFromAScreenPushedOverAnother", () => {
     const pushed: HistoryState[] = [{ v: 1, session_id: "0a1b2c3d-1794000000", view: "pane" }, { v: 1, session_id: "0a1b2c3d-1794000000", view: "session" }, { v: 1, steward: "nix-steward" },
-      { v: 1, topic: "nix-config" }, { v: 1, view: "review" }];
+      { v: 1, topic: "nix-config" }];
     const roots: HistoryState[] = [{ v: 1 }, { v: 1, scroll: 120 }, { v: 1, session_id: "0a1b2c3d-1794000000" }];
     for (const route of ["stream", "history", "fleet", "health", "settings"]) {
       for (const state of roots) expect(backGoes(route, state), route + JSON.stringify(state)).toBe(false);
@@ -1728,9 +1728,8 @@ describe("the keys that work on every screen (section 8; ruling F8)", () => {
     const fleet = (isPushed: boolean): FleetKeyEffect => fleetKeyEffect({ type: "escape" }, { holder: keyHolder("fleet", { type: "none" }, "three"), top: { type: "none" }, rows: [],
       selected: null, pushed: isPushed, seen: () => true, search: null });
     expect([fleet(false), fleet(true)]).toEqual([null, { type: "back" }]);
-    expect(reviewTaker(() => undefined, back("review")).act({ type: "escape" })).toBe(true);
     expect(sideKey({ type: "escape" }, { chat: () => false, pane: () => false, back: back("side"), undo: () => undefined, shut: () => false })).toBe(true);
-    expect(went).toEqual(["review", "side"]);
+    expect(went).toEqual(["side"]);
   });
 
   it("healthAndSettingsAreInFrontOnTheirRoutesEachUnderItsOwnName", () => {
@@ -1764,68 +1763,6 @@ describe("the keys that work on every screen (section 8; ruling F8)", () => {
       expect([keyDown(BODY, pressOf(event("z")), front), keyDown(BODY, pressOf(event("Escape")), front), keyDown(BODY, pressOf(event("j")), front)], route).toEqual([true, false, false]);
     }
     expect(undone).toBe(3);
-  });
-
-  // The router review is pushed over Health and has a Back, so Escape goes
-  // back from it, as from every other pushed screen (section 8; W5's fix
-  // wave, X15), and Z is the strip's Undo. It takes no other action, says
-  // of no sheet that it is open and of no answer that it is armed.
-  it("theReviewTakesEscapeAsBackAndZAsUndo", () => {
-    const done: string[] = [];
-    const taker = reviewTaker(() => void done.push("undo"), () => void done.push("back"));
-    expect([taker.sheetOpen(), taker.armed(), taker.chat, taker.listFocused]).toEqual([false, false, undefined, undefined]);
-    expect([taker.act({ type: "escape" }), taker.act({ type: "undo" }), done.splice(0)]).toEqual([true, true, ["back", "undo"]]);
-    const others: KeyAction[] = [{ type: "next" }, { type: "previous" }, { type: "open" }, { type: "send" }, { type: "sendAndNext" }, { type: "confirm" }, { type: "yes" }, { type: "no" },
-      { type: "reply" }, { type: "chat" }, { type: "pane" }, { type: "markReadOrDone" }, { type: "pageDown" }, { type: "pageUp" }, { type: "inspector" }, { type: "search" },
-      { type: "palette" }, { type: "keyMap" }, { type: "showInbox" }, { type: "choose", index: 0 }];
-    for (const action of others) expect(taker.act(action), action.type).toBe(false);
-    expect(done).toEqual([]);
-    // Through the listener, on Health's route: Escape, with Shift or without it, and Z are kept from the browser; J and Return are not.
-    const front = frontOf("health", null, null, undefined, { history: null, health: rootTaker(() => void done.push("health:undo")), review: taker });
-    expect([keyDown(BODY, pressOf(event("Escape")), front), keyDown(BODY, pressOf(event("Escape", { shiftKey: true })), front), keyDown(BODY, pressOf(event("z")), front),
-      keyDown(BODY, pressOf(event("j")), front), keyDown(BODY, pressOf(event("Enter")), front)]).toEqual([true, true, true, false, false]);
-    expect(done.splice(0)).toEqual(["back", "back", "undo"]);
-    // From a button of the review, which has the focus after a press, Escape still goes back; a repeat of it does not.
-    expect([keyDown(BUTTON, pressOf(event("Escape")), front), keyDown(BODY, pressOf(event("Escape", { repeat: true })), front), done.splice(0)]).toEqual([true, false, ["back"]]);
-  });
-
-  it("onHealthsRouteTheReviewsTakerIsInFrontWhileTheReviewIs", () => {
-    const done: string[] = [];
-    const list = noting("list", done), detail = noting("item", done), history = noting("history", done), health = noting("health", done), settings = noting("settings", done);
-    const review = noting("review", done);
-    const sides: (SideTakers | undefined)[] = [undefined, ...(["one", "two", "three"] as const).map((layout) => ({ fleet: noting("fleet", done), top: null, screen: null, layout }))];
-    for (const side of sides) {
-      // While the review is in front its taker is, under the key map's name for Health, on whose route it stands.
-      expect(frontOf("health", list, detail, side, { history, health, settings, review })).toEqual({ screen: "health", taker: review });
-      // Without it, handed null or nothing, Health's plain taker is.
-      for (const none of [null, undefined]) expect(frontOf("health", list, detail, side, { history, health, settings, review: none })).toEqual({ screen: "health", taker: health });
-      // It is in front though Health's own taker is not handed: the review stands on its own.
-      expect(frontOf("health", list, detail, side, { history, review })).toEqual({ screen: "health", taker: review });
-      // On every other route it changes nothing, Settings' among them.
-      for (const route of ["stream", "item", "fleet", "history", "settings", "pair"])
-        expect(frontOf(route, list, detail, side, { history, health, settings, review }), route).toEqual(frontOf(route, list, detail, side, { history, health, settings }));
-    }
-    expect(done).toEqual([]);
-    // Health's own taker and Settings' still refuse Escape: such a root has no way back.
-    const plain = rootTaker(() => undefined);
-    for (const route of ["health", "settings"] as const)
-      expect(keyDown(BODY, pressOf(event("Escape")), frontOf(route, null, null, undefined, { history: null, health: plain, settings: plain, review: null })), route).toBe(false);
-  });
-
-  // The approval's question is a modal dialog of the page that no taker
-  // speaks for: the listener reads it off the page (PageKeys' `modal`), and
-  // under it Escape is the question's own cancel and the browser's, so the
-  // review is handed nothing and does not go back.
-  it("escapeUnderTheReviewsQuestionIsTheQuestionsOwn", () => {
-    const done: string[] = [];
-    const taker = reviewTaker(() => void done.push("undo"), () => void done.push("back"));
-    const front = frontOf("health", null, null, undefined, { history: null, health: null, review: taker });
-    const { page } = pageOf("health");
-    for (const key of ["Escape", "z", "j"]) expect(keyDown(BODY, pressOf(event(key)), front, undefined, { ...page, modal: true }), key).toBe(false);
-    expect(keyDown(BUTTON, pressOf(event("Escape")), front, undefined, { ...page, modal: true })).toBe(false);
-    expect(done).toEqual([]);
-    // With no question standing the same presses reach the review.
-    expect([keyDown(BODY, pressOf(event("Escape")), front, undefined, page), keyDown(BODY, pressOf(event("z")), front, undefined, page), done]).toEqual([true, true, ["back", "undo"]]);
   });
 
   // The six actions that are the page's own, and what each does (the plan's table for Task 27).

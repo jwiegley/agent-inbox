@@ -25,7 +25,7 @@ the conductor route into the steward's session, once a last look at its files fi
 and for a declared poll, an `ask:` item, the same route into the session that asked, the chosen option's label typed
 only while its question still stands (`executors.declared.send_declared_answer`; C8.12); and for a Pi session's own
 question, a `page:` item that its shaper left answerable, the option's digit and Enter typed into the box by the
-gateway itself, with no router copy (`executors.native.send_native_answer`; C8.15);
+gateway itself (`executors.native.send_native_answer`; C8.15);
 the hold manager wakes the event streams once the executor is done.
 
 **The answer of a whole form** (C8.30; John's J221) is the same call with `form` in the place of `choice`: an answer
@@ -520,7 +520,7 @@ def _check_switches(ctx: Context, item_id: str, item: dict | None, now: float) -
     and
     for an item the store holds, `target_paused` while answers to its session are paused after the router refused them
     (§13.9), and `host_unreachable` while the catalog's last listing of its host failed (C10.1's `reachable` false), a
-    host it has not tried being no host known to be down. No answer needs a router copy: the gateway types each itself
+    host it has not tried being no host known to be down. The gateway types each answer itself
     (C8.17; CC-271)."""
     ctx.switches.check_writes(now)
     if item is None:

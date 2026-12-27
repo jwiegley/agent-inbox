@@ -48,7 +48,7 @@ import aiohttp
 import pytest
 from aiohttp import web
 from yarl import URL
-from agent_inbox import cli, gitrepo, server
+from agent_inbox import cli, health, server
 from agent_inbox.api import chats as chats_module
 from agent_inbox.clock import ts
 from agent_inbox.config import load_config
@@ -60,7 +60,6 @@ from agent_inbox.logrule import setup_logging
 from agent_inbox.model import blank_message
 from agent_inbox.readers.catalog import Catalog
 from agent_inbox.receipts import line_receipt
-from agent_inbox.routercopy import CopyGuard
 from agent_inbox.sources import LiveSources
 from agent_inbox.store import get_messages, put_message
 from tests.helpers import (CTX_NOW, enrol, enrol_web, fake_runner, fixture_sources, kept_as, sign_headers, web_toml)
@@ -308,21 +307,6 @@ def test_startup_drops_the_devices_still_pending_after_ten_minutes(tmp_path):
     ctx.clock.advance(601)
     assert run(startup(ctx))["pending_expired"] == 1
 
-def test_startup_checks_the_copys_files_then_its_stores_once_what_was_in_flight_is_settled(tmp_path):
-    ctx = make_ctx(tmp_path, with_fixture_fleet=True); checked = []
-    ctx.run = refusing(); in_flight(ctx); cut_off_send(ctx, "sending")
-    class Guard:
-        def check_files(self, now):
-            checked.append(("files", get_item(ctx.db, STQ)["state"], now))
-            return True
-        async def check_stores(self, now):
-            checked.append(("stores", get_item(ctx.db, STQ)["state"], now))
-            return []
-    ctx.copy = Guard()
-    run(startup(ctx))
-    assert checked == [("files", "uncertain", T0), ("stores", "uncertain", T0)]
-
-
 # The context (design §12.2), in development, which reads no keychain.
 
 def test_build_context_makes_one_context_whose_parts_share_the_engines_sources_and_holds(tmp_path):
@@ -331,8 +315,8 @@ def test_build_context_makes_one_context_whose_parts_share_the_engines_sources_a
     ctx = server.build_context(cfg)
     try:
         assert ctx.engine.sources is ctx.sources and isinstance(ctx.sources, LiveSources)  # CC-22: the fleet's reader
-        assert (isinstance(ctx.copy, CopyGuard), isinstance(ctx.catalog, Catalog),
-                isinstance(ctx.health_checks, Health), ctx.health()["gateway"]["env"]) == (True, True, True, "dev")
+        assert (isinstance(ctx.catalog, Catalog), isinstance(ctx.health_checks, Health),
+                ctx.health()["gateway"]["env"]) == (True, True, "dev")
         assert ctx.tag_key == (tmp_path / "tag.key").read_bytes() and len(ctx.tag_key) == 32  # the development key
         held = ctx.holds.place(DEVICE, "read", CARD, 3000, T0)
         for listener in ctx.engine.listeners:  # the holds hear the engine: an item it closes drops its holds
@@ -1345,7 +1329,7 @@ def test_a_stop_fits_the_launch_agents_exit_timeout():
     exit_timeout = plistlib.loads(PLIST.read_bytes())["ExitTimeOut"]
     assert (app_module.SHUTDOWN_TIMEOUT_S, server.WIND_DOWN_S, exit_timeout) == (5.0, 35.0, 60)
     total = server.STREAMS_END_S + 2 * app_module.SHUTDOWN_TIMEOUT_S + server.WIND_DOWN_S
-    assert total == 47.0 and exit_timeout - total >= gitrepo.GIT_TIMEOUT_S
+    assert total == 47.0 and exit_timeout - total >= health.GIT_TIMEOUT_S
 
 
 # M40 of the whole-branch review: once the stop is set, the holds begin no hold that they have not begun, neither a
@@ -1466,27 +1450,27 @@ def test_a_start_without_the_keys_forgets_that_the_notifier_was_on(tmp_path):
     finally:
         ctx.db.close()
 
-def test_the_startup_takes_up_the_notifiers_queue_last_and_goes_on_when_that_fails(tmp_path):
+def test_the_startup_takes_up_the_notifiers_queue_last_and_goes_on_when_that_fails(tmp_path, monkeypatch):
     ctx, posts = ha_ctx(tmp_path)
     setup_logging(tmp_path / "gateway.log")
     item = poll(ctx)
     with txn(ctx.db):                                                       # a notification the stop left unsent
         ctx.notifier.sender.enqueue(item["tag"], "item", ctx.clock.now(), level="active")
         ctx.db.execute("UPDATE ha_queue SET next_at = next_at + 60")        # its next attempt a minute away
-    order, check_files, at_start = [], ctx.copy.check_files, ctx.notifier.at_start
+    order, at_start = [], ctx.notifier.at_start
 
-    def copy_checked(now):
-        order.append("copy")
-        return check_files(now)
+    def audit_verified(ctx):
+        order.append("audit")
 
     def queue_taken_up(now):
         order.append("notifier")
         at_start(now)
 
-    ctx.copy.check_files, ctx.notifier.at_start = copy_checked, queue_taken_up
+    monkeypatch.setattr(server, "_verify_audit", audit_verified)
+    ctx.notifier.at_start = queue_taken_up
     ctx.clock.advance(5)
     run(startup(ctx))
-    assert order == ["copy", "notifier"]                                    # after the last of the start's checks
+    assert order == ["audit", "notifier"]                                    # after the last of the start's checks
     assert get_item(ctx.db, "pipe:ha-unsent:1")["ask"] == NOTICE_ASKS_ONE["ha-unsent"] == "Gateway restarted with 1 unsent notification"
     assert [r["next_at"] for r in ctx.notifier.sender.queued()] == [ctx.clock.now()] and posts == []
 

@@ -28,7 +28,7 @@ export function updateIsReady(state: UpdateState): boolean {
 }
 
 // Whether the value of `row` is a commit, which is drawn in the mono face:
-// the gateway's own and the router copy's.
+// the gateway's own.
 export function isCommit(row: HealthRow): boolean {
   return row.key === "commit";
 }

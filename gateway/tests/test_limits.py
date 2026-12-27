@@ -81,14 +81,13 @@ def test_three_digest_mismatches_in_ten_minutes(tmp_path, store):
     s.note_digest_mismatch(T0 + 599)
     assert s.breaker()["cause"] == "digest"
 
-def test_kill_switch_paths_and_targets(tmp_path, store):
+def test_kill_switch_and_targets(tmp_path, store):
     s, cfg = make(tmp_path, store)
     assert main(["--env", "dev", "--state-dir", str(tmp_path), "disable"]) == 0
     assert stat.S_IMODE(cfg.kill_switch_path.stat().st_mode) == 0o600
     assert refused(s.check_writes, T0) == "writes_disabled"
     assert main(["--env", "dev", "--state-dir", str(tmp_path), "enable"]) == 0
-    s.pause_path("router", "router_drift", T0)
-    s.check_writes(T0)  # a paused path refuses no write (CC-271)
+    s.check_writes(T0)
     for t in (T0, T0 + 60, T0 + 120):
         s.note_refusal("48d63b54-1793914207", t)
     assert s.target_paused("48d63b54-1793914207", T0 + 121)
@@ -637,33 +636,6 @@ def test_each_refusal_takes_its_line(tmp_path, store):
 
 
 # The paused paths
-
-def test_paused_paths_take_c10_1s_shape_and_order_and_hold_across_a_restart(tmp_path, store):
-    s, cfg = make(tmp_path, store)
-    assert s.paused() == []
-    s.pause_path("conductor", "router_drift", T0)
-    s.pause_path("router", "router_drift", T0 + 1)
-    s.pause_path("conductor", "router_drift", T0 + 2)  # paused already: its pause began at T0
-    assert s.paused() == [{"path": "router", "cause": "router_drift", "since": ts(T0 + 1)},
-                          {"path": "conductor", "cause": "router_drift", "since": ts(T0)}]
-    with closing(open_store(cfg.store_path)) as db:
-        assert Switches(db, cfg).paused() == s.paused()
-    s.resume_path("router"); s.resume_path("discussion")  # one not paused stays as it is
-    assert s.paused() == [{"path": "conductor", "cause": "router_drift", "since": ts(T0)}]
-    s.check_writes(T0 + 3)
-
-
-@pytest.mark.parametrize("call", [
-    lambda s: s.pause_path("routers", "router_drift", T0),
-    lambda s: s.pause_path("router", "drift", T0),
-    lambda s: s.resume_path("Router"),
-])
-def test_a_path_or_a_cause_c10_1_does_not_name_is_a_value_error(tmp_path, store, call):
-    s, _ = make(tmp_path, store)
-    with pytest.raises(ValueError):
-        call(s)
-    assert s.paused() == []
-
 
 # The sessions paused after refusals
 

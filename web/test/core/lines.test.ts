@@ -256,7 +256,6 @@ const constants: [string, string][] = [
   ["sources", "Sources"],
   ["writes", "Writes"],
   ["unreadSessions", "Sessions whose questions hera cannot read"],
-  ["routerCopy", "Router copy"],
   ["notifier", "Notifier"],
   ["executors", "Executors"],
   ["roster", "Roster"],
@@ -273,11 +272,6 @@ const constants: [string, string][] = [
   ["writesEnabled", "Enabled"],
   ["killSwitch", "Kill switch"],
   ["breaker", "Breaker"],
-  ["approved", "Approved"],
-  ["commitsSince", "Commits since"],
-  ["filesChanged", "Files changed"],
-  ["drift", "Drift"],
-  ["capabilities", "Capabilities"],
   ["sentToday", "Sent today"],
   ["limit", "Limit"],
   ["mode", "Mode"],
@@ -285,17 +279,8 @@ const constants: [string, string][] = [
   ["off", "Off"],
   ["tripped", "tripped"],
   ["notTripped", "not tripped"],
-  ["paused", "paused"],
   ["noValue", "\u2014"],
   ["acknowledge", "Acknowledge"],
-  ["reviewRouter", "Review router"],
-  ["approve", "Approve"],
-  ["commits", "Commits"],
-  ["files", "Files"],
-  ["reviewAltered", "Masked or invisible content in the diff: approve it at hera's terminal."],
-  // The review's foot at the approved head, where nothing can be approved from the page (the lead's word of 2026-12-04).
-  ["nothingToApprove", "Nothing to approve."],
-  ["diffTruncated", "Diff truncated at 256 KiB"],
   ["reload", "Reload"],
   ["fullSwipe", "Full swipe to answer"],
   ["fullSwipeFooter", "A full swipe still marks a notice read or a chat done for now."],
@@ -724,11 +709,9 @@ describe("the lines this client composes", () => {
     expect(L.newDevicePaired("Phone Safari", "web", "14:02")).toBe("New device paired: Phone Safari (web), 14:02");
   });
 
-  it("theHistorysAndTheReviewsLines", () => {
+  it("theHistorysLines", () => {
     expect([L.confirmUndoDecision("D-3"), L.undoDecision("D-3"), L.markedUnread("mail-dev"), L.decisionUndo("D-3", "nix-steward")])
       .toEqual(["Confirm: undo decision D-3.", "Undo D-3", "Marked unread \u00B7 mail-dev \u00B7 Undo", "D-3 undo \u00B7 nix-steward \u00B7 Undo"]);
-    expect(L.approveCommit("2f9b1d6")).toBe("Approve 2f9b1d6?");
-    expect(L.reviewAltered).toBe("Masked or invisible content in the diff: approve it at hera's terminal.");
   });
 
   it("aKeyIsNamedAsItsCapReads", () => {                      // A7: the key in a kbd; the names are KeyMap.swift's rows'
@@ -822,20 +805,6 @@ describe("DialogLinesTests.swift", () => {
     expect(L.chatWithSession).toBe("Chat with the session");
   });
 
-  // A copy's capabilities are the wire's own object (C10.1), `no_then_chat`
-  // among its keys. The Swift's row on its constant `r8AnswersOnly` is held by
-  // the line that carries the words: the constant is no member here.
-  it("capabilitiesNameThoseTheCopyCarries", () => {          // C11.7
-    const c = (o: object) => ({ r1: false, r2: false, r6: false, r8: false, no_then_chat: false, handover: false, ...o });
-    expect(L.capabilities).toBe("Capabilities");
-    expect(L.capabilityNames(c({ r1: true, r2: true, r6: true, r8: true, no_then_chat: true }))).toBe("R1 R2 R6 R8");
-    expect(L.capabilityNames(c({ r1: true, r2: true, r6: true, r8: true }))).toBe("R1 R2 R6 R8 (answers only)");
-    expect(L.capabilityNames(c({ r1: true, r2: true, r6: true, r8: true, no_then_chat: true, handover: true }))).toBe("R1 R2 R6 R8 Handover");
-    expect(L.capabilityNames(c({ r8: true }))).toBe("R8 (answers only)");
-    expect(L.capabilityNames(c({ r1: true, r2: true }))).toBe("R1 R2");
-    expect([L.capabilityNames(c({})), L.capabilityNames(null)]).toEqual(["\u2014", "\u2014"]);
-    expect(L.noValue).toBe("\u2014");
-  });
 });
 
 describe("ChatModelContractTests.swift", () => {
@@ -997,7 +966,7 @@ describe("SideScreenLinesTests.swift", () => {
   it("appendixALinesOfTheSideScreens", () => {
     expect(L.asOf("14:20:05")).toBe("as of 14:20:05");
     const commit = "2f9b1d6e4a8c0357e1b9d4f6a2c8e0b5d7f3a1c9";
-    expect([L.shortCommit(commit), L.approveCommit(L.shortCommit(commit))]).toEqual(["2f9b1d6", "Approve 2f9b1d6?"]);
+    expect(L.shortCommit(commit)).toBe("2f9b1d6");
     expect([L.shortCommit("dev"), L.shortCommit("")]).toEqual(["dev", ""]);
   });
 
@@ -1020,7 +989,6 @@ describe("SideScreenLinesTests.swift", () => {
     expect(L.hostHealth(false, null, 11, 9)).toBe("unreachable \u00B7 11 open \u00B7 9 blocking");
     expect(L.stateSince(L.notTripped, null, null)).toBe("not tripped");
     expect(L.stateSince(L.tripped, "14:02", "typed_rate")).toBe("tripped since 14:02: typed_rate");
-    expect(L.stateSince(L.paused, null, "router_drift")).toBe("paused: router_drift");
     expect([L.seconds(40), L.list(["hera", "andoria-08"]), L.list([])]).toEqual(["40 s", "hera, andoria-08", ""]);
     expect([L.yes, L.no, L.on, L.off]).toEqual(["Yes", "No", "On", "Off"]);
   });
@@ -1052,9 +1020,8 @@ describe("SideScreenLinesTests.swift", () => {
   // design, 5.5 and section 8), the camera's Scan with its hint, and the line
   // of a store that could not open.
   it("theControlsWords", () => {
-    expect([L.copy, L.approve, L.acknowledge, L.reviewRouter]).toEqual(["Copy", "Approve", "Acknowledge", "Review router"]);
+    expect([L.copy, L.acknowledge]).toEqual(["Copy", "Acknowledge"]);
     expect([L.exportTimeLog, L.stewardDigest]).toEqual(["Export time log", "Digest"]);
-    expect(L.diffTruncated).toBe("Diff truncated at 256 KiB");
   });
 
   // The rows', the menus' and the bar's own words, each a member of the

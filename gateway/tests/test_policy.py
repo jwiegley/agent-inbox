@@ -220,13 +220,6 @@ def test_the_composed_body_issues_its_nonces_at_the_attempt_and_voids_the_tags_e
     assert not any(nonce in dump for nonce in carried) and "AINBOX:" not in dump
 
 
-def test_ha_ctx_lets_the_launcher_be_called(tmp_path):
-    ctx, posts = ha_ctx(tmp_path)
-    assert ctx.cfg.tmux_tmpdir.is_dir()                                     # else call_launcher runs nothing in development
-    prod, _ = ha_ctx(tmp_path / "prod", env="prod")
-    assert prod.cfg.tmux_tmpdir is None                                     # production has none to make
-
-
 def test_a_waiting_row_from_before_the_notifier_went_off_never_falls_due(tmp_path):
     ctx, posts = ha_ctx(tmp_path)
     step = partial(ha_step, ctx)

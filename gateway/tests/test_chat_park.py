@@ -78,7 +78,7 @@ def arrivals(ctx):
 def replied(ctx, text, at):
     """The direct route's polls at `at`, the worker's session having completed a turn that said `text`: how many
     replies were matched."""
-    ctx.run = answering(ctx.calls, identity={"session": WORKER, "tool": "claude", "thread": "t-1"},
+    ctx.run = answering(ctx.calls,
                         transcript=completed(text))
     return run(match_replies(ctx, at))
 
@@ -479,7 +479,7 @@ def test_a_positron_sessions_chat_is_parked_and_brought_back_with_no_word_of_it_
         assert (chat["state"], chat["stream"], chat["chat"]["parked"]) == ("done_for_now", None, True)
         calls(ctx, d, tick=NOW + 4)
         if sent is None:
-            ctx.run = answering(ctx.calls, identity={"session": POSITRON, "tool": "claude", "thread": "t-1"},
+            ctx.run = answering(ctx.calls,
                                 transcript=completed(said))
             assert run(match_replies(ctx, NOW + 30)) == 1
     chat = get_item(ctx.db, chat_id)
@@ -499,7 +499,7 @@ def test_a_positron_sessions_chat_is_parked_and_brought_back_with_no_word_of_it_
 def test_a_parked_message_that_gets_no_reply_in_its_hour_leaves_the_chat_out_and_parked_no_longer(tmp_path):
     ctx, d = opened(tmp_path)
     calls(ctx, d, (PATH, parking()), tick=NOW)
-    ctx.run = answering(ctx.calls, identity={"session": WORKER, "tool": "claude", "thread": "t-1"})  # each poll pending
+    ctx.run = answering(ctx.calls)  # each poll pending
     assert run(match_replies(ctx, NOW + 3601)) == 0
     assert lifecycle(ctx) == ("done_for_now", None, "done_for_now", False)
     (message,) = get_messages(ctx.db, CHAT, None, 100)[0]

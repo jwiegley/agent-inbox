@@ -1034,17 +1034,11 @@ def test_an_uncertain_item_with_an_old_answer_held_by_a_mark_read_names_the_read
 # three writes, the subscription put, the subscription removed and the test. `GET /v1/push` writes nothing and names
 # none.
 
-from contextlib import closing, nullcontext
 from agent_inbox.audit import audit_summaries
-from agent_inbox.context import Context
-from agent_inbox.clock import FakeClock
-from agent_inbox.devfleet import fakepush, review
+from agent_inbox.devfleet import fakepush
 from agent_inbox.executors.conductor import conductor_session, new_chat
-from agent_inbox.limits import AddressLimiter, Switches
-from agent_inbox.store import open_store
 from tests.helpers import push_ctx
 from tests.test_conductor_route import setup as steward_ctx
-from tests.test_devfleet_review import approved
 
 WRITE = "9b2d6f4e-1a3c-4e5f-8a7b-6c5d4e3f2a1b"
 READ_ITEM = "qna:000000000002"
@@ -1054,7 +1048,7 @@ WRITES = {  # each write, by the name John knows it by: how it is staged, and th
     "mark read": ("steward", "read"), "mark read, a batch": ("steward", "read-batch"),
     "mark unread": ("steward", "unread"), "a decision's undo": ("steward", "undo-decision"),
     "done for now": ("steward", "done"), "digest": ("steward", "digest"),
-    "the undo of a hold": ("steward", "hold-cancel"), "approve": ("review", "router-approve"),
+    "the undo of a hold": ("steward", "hold-cancel"),
     "a push subscription put": ("push", "push-subscribe"),
     "a push subscription removed": ("push", "push-unsubscribe"), "a push test": ("push", "push-test"),
     # the fix wave's Task 50: a chat opened with no hold, by its session and from an item
@@ -1065,21 +1059,13 @@ WRITES = {  # each write, by the name John knows it by: how it is staged, and th
 
 def staged(tmp_path, name):
     """The write `name` of WRITES, staged so that hera takes it: its context, the device that signs it, and its call
-    as hera is to be asked, `(method, path, body)`, the body without its `write_id` and None for a DELETE. A context
-    is closed by its own finalizer, the review's store by the caller (`closing`)."""
+    as hera is to be asked, `(method, path, body)`, the body without its `write_id` and None for a DELETE."""
     rig, _ = WRITES[name]
     if rig == "push":
         ctx, _, (d,) = push_ctx(tmp_path)
         return ctx, d, {"a push subscription put": ("PUT", "/v1/push/subscription", fakepush.new_subscription(ctx.cfg)),
                         "a push subscription removed": ("DELETE", "/v1/push/subscription", None),
                         "a push test": ("POST", "/v1/push/test", {})}[name]
-    if rig == "review":
-        store = open_store(tmp_path / "inbox.sqlite3")
-        _, _, cfg = approved(tmp_path, store)
-        ctx = Context(cfg=cfg, db=store, clock=FakeClock(float(NOW)), tag_key=bytes(range(32)),
-                      switches=Switches(store, cfg), addresses=AddressLimiter())
-        d = enrol(ctx)
-        return ctx, d, ("POST", "/v1/router/approve", {"commit": review.change(cfg)["head"]})
     if rig == "setting":
         ctx = make_ctx(tmp_path / "s")
         return ctx, enrol(ctx), ("POST", "/v1/settings/auto-approve", {"enabled": True})
@@ -1126,13 +1112,12 @@ def since(ctx, seq):
 
 
 def stood(ctx):
-    """What a refused write must leave as it was: the holds, the items' states, the device's push subscription, and
-    the approved copy and the approved build."""
+    """What a refused write must leave as it was: the holds, the items' states, the device's push subscription and
+    the approved build."""
     return ([tuple(row) for row in ctx.db.execute("SELECT hold_id, state FROM holds ORDER BY rowid")],
             [tuple(row) for row in ctx.db.execute("SELECT id, state FROM items ORDER BY id")],
             [tuple(row) for row in ctx.db.execute("SELECT device_id, endpoint FROM push_subscriptions")],
             [tuple(row) for row in ctx.db.execute("SELECT device_id, what FROM push_queue")],
-            ctx.db.execute("SELECT value FROM meta WHERE key = 'router_copy'").fetchone()["value"],
             [row["value"] for row in ctx.db.execute("SELECT value FROM meta WHERE key = 'build_approved'")],
             [row["value"] for row in ctx.db.execute("SELECT value FROM meta WHERE key = 'auto_approve'")])
 
@@ -1148,14 +1133,13 @@ def test_a_write_without_its_id_is_refused(tmp_path, name):
             if call[0] == "DELETE":  # a query that names it twice names no one id
                 got.append(await refusal(await write(c, ctx, d, call, None, f"write_id={WRITE}&write_id={WRITE}")))
             return got
-    with closing(ctx.db) if WRITES[name][0] == "review" else nullcontext():
-        assert set(run(go())) == {(400, "malformed")}
-        assert stood(ctx) == before  # nothing held, marked, approved, subscribed, removed or queued
-        # each refusal that hera records names the device and no id; web push's calls record none (C7.10)
-        refused = since(ctx, head)
-        assert all((r["verdict"], r["code"], r["write_id"]) == ("refused", "malformed", None) for r in refused)
-        assert len(refused) == (0 if WRITES[name][0] == "push" else len(not_ids) + (call[0] == "DELETE"))
-        assert all(r["device_id"] == d for r in refused)
+    assert set(run(go())) == {(400, "malformed")}
+    assert stood(ctx) == before  # nothing held, marked, approved, subscribed, removed or queued
+    # each refusal that hera records names the device and no id; web push's calls record none (C7.10)
+    refused = since(ctx, head)
+    assert all((r["verdict"], r["code"], r["write_id"]) == ("refused", "malformed", None) for r in refused)
+    assert len(refused) == (0 if WRITES[name][0] == "push" else len(not_ids) + (call[0] == "DELETE"))
+    assert all(r["device_id"] == d for r in refused)
 
 
 @pytest.mark.parametrize("name", WRITES)
@@ -1166,18 +1150,17 @@ def test_each_signed_write_is_recorded_with_its_device_and_its_id(tmp_path, name
         async with client_for(build_app(ctx)) as c:
             r = await write(c, ctx, d, call, WRITE)
             return r.status, await r.json()
-    with closing(ctx.db) if WRITES[name][0] == "review" else nullcontext():
-        status, answer = run(go())
-        assert status in (200, 202), answer
-        served = audit_summaries(ctx.db, head)["records"]
-        (record,) = [r for r in served if r["op"] == op]
-        assert (record["device_id"], record["write_id"], record["answer_id"], record["message_id"]) == (
-            d, WRITE, None, None)
-        (body,) = [b for b in since(ctx, head) if b["op"] == op]
-        assert (body["device_id"], body["write_id"], body["keyid"]) == (d, WRITE, d + ".sig")
-        assert body.get("verdict", "accepted") == "accepted"  # a subscription's records name no verdict (C7.10)
-        # and no record of the call names another id: each names the write's, or none
-        assert {r["write_id"] for r in served} <= {WRITE, None} and all(r["device_id"] == d for r in served)
+    status, answer = run(go())
+    assert status in (200, 202), answer
+    served = audit_summaries(ctx.db, head)["records"]
+    (record,) = [r for r in served if r["op"] == op]
+    assert (record["device_id"], record["write_id"], record["answer_id"], record["message_id"]) == (
+        d, WRITE, None, None)
+    (body,) = [b for b in since(ctx, head) if b["op"] == op]
+    assert (body["device_id"], body["write_id"], body["keyid"]) == (d, WRITE, d + ".sig")
+    assert body.get("verdict", "accepted") == "accepted"  # a subscription's records name no verdict (C7.10)
+    # and no record of the call names another id: each names the write's, or none
+    assert {r["write_id"] for r in served} <= {WRITE, None} and all(r["device_id"] == d for r in served)
 
 
 # The first review of Task 8 (C3.1, "The write's id"; C2.4): an id is new for each write, and hera holds a device to
@@ -1210,14 +1193,13 @@ def test_a_write_under_an_id_its_device_named_before_is_refused(tmp_path, name):
             first = await write(c, ctx, d, call, THEIRS)  # another device's id is this device's to name, once
             taken = first.status, await first.json()
             return spent, left, taken, await refusal(await write(c, ctx, d, call, THEIRS))
-    with closing(ctx.db) if WRITES[name][0] == "review" else nullcontext():
-        spent, (after, refused), (status, answer), again = run(go())
-        assert spent == (400, "malformed") and after == before  # nothing held, marked, approved, subscribed or queued
-        # the refusal's record names the device and the id, as any refusal's does; web push's calls record none (C7.10)
-        assert [(r["verdict"], r["code"], r["device_id"], r["write_id"]) for r in refused] == (
-            [] if WRITES[name][0] == "push" else [("refused", "malformed", d, WRITE)])
-        assert status in (200, 202), answer
-        assert again == (400, "malformed")  # and that call's own record spent it
+    spent, (after, refused), (status, answer), again = run(go())
+    assert spent == (400, "malformed") and after == before  # nothing held, marked, approved, subscribed or queued
+    # the refusal's record names the device and the id, as any refusal's does; web push's calls record none (C7.10)
+    assert [(r["verdict"], r["code"], r["device_id"], r["write_id"]) for r in refused] == (
+        [] if WRITES[name][0] == "push" else [("refused", "malformed", d, WRITE)])
+    assert status in (200, 202), answer
+    assert again == (400, "malformed")  # and that call's own record spent it
 
 
 def test_a_write_under_the_id_of_another_write_that_a_sync_served_is_refused(tmp_path):

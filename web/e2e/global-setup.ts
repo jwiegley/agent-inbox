@@ -20,7 +20,6 @@ import { freePort, PUSH_CONTACT, repoRoot, startFleet, startPush, startServe, st
 
 const DRIVER = "INBOX_PLAYWRIGHT_DRIVER";
 const BROWSERS = "PLAYWRIGHT_BROWSERS_PATH";
-const COMMIT = "AGENT_INBOX_DIALOG_COMMIT";
 const NO_FLEET = "INBOX_E2E_NO_FLEET";
 // The run's own limit by address, `address_per_minute` in its gateway.toml, a
 // key that the development gateway alone reads and production's configuration
@@ -60,10 +59,6 @@ export default async function globalSetup(): Promise<void> {
   const bundle = member(built, "bundle");
 
   const fleet = process.env[NO_FLEET] !== "1";
-  const commit = process.env[COMMIT] ?? "";
-  if (fleet && commit === "")
-    throw new Error("the fixture fleet needs the director's commit: set " + COMMIT + " to its full id, or "
-      + NO_FLEET + "=1 to run without the fleet");
 
   // 3. The state directory, short so that the fleet's tmux socket fits its path; mkdtemp makes it 0700.
   const stateDir = mkdtempSync("/tmp/aiw-");
@@ -89,7 +84,7 @@ export default async function globalSetup(): Promise<void> {
 
     // 4. The fixture fleet and its fake push service, on a free port that is not the gateway's, which is not bound
     // yet, and 5. the gateway, awaited until it serves the bundle.
-    const loopPid = fleet ? startFleet(stateDir, commit) : 0;
+    const loopPid = fleet ? startFleet(stateDir) : 0;
     let pushPort = await freePort();
     while (pushPort === port) pushPort = await freePort();
     const pushPid = await startPush(stateDir, pushPort);

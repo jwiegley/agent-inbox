@@ -16,7 +16,6 @@
 // The middle dot of C10.2's lines is written as its escape, "\u00B7", and so
 // are the arrow keys' marks, the full swipe's star, the deadline's clock and the
 // Stopped group's mark: this file is ASCII like every other.
-import type { RouterCapabilities } from "./wire/health";
 
 // Own: the structured Pi broker review and local draft editor (implementation plan D).
 export const direct = {
@@ -1760,8 +1759,6 @@ export function unreadSession(host: string, cause: string, since: string | null)
   return host + " \u00B7 " + unreadCause(cause) + (since === null ? "" : " \u00B7 since " + since);
 }
 
-export const routerCopy = "Router copy";
-
 export const notifier = "Notifier";
 
 export const executors = "Executors";
@@ -1811,21 +1808,6 @@ export const killSwitch = "Kill switch";
 // The writes' `breaker`.
 export const breaker = "Breaker";
 
-// The router copy's `approved_at`.
-export const approved = "Approved";
-
-// The router copy's `commits_since`.
-export const commitsSince = "Commits since";
-
-// The router copy's `files_changed`.
-export const filesChanged = "Files changed";
-
-// The router copy's `drift`.
-export const drift = "Drift";
-
-// C11.7. The router copy's `capabilities`.
-export const capabilities = "Capabilities";
-
 // The notifier's `sent_today`.
 export const sentToday = "Sent today";
 
@@ -1854,9 +1836,6 @@ export const tripped = "tripped";
 
 export const notTripped = "not tripped";
 
-// A paused path's state, a first word of `stateSince`.
-export const paused = "paused";
-
 // Health's value for a field the snapshot gives as null: the dash of an absent value.
 export const noValue = "\u2014";
 
@@ -1866,7 +1845,7 @@ export function hostHealth(reachable: boolean, since: string | null, open: numbe
   return state + " \u00B7 " + open + " open \u00B7 " + blocking + " blocking";
 }
 
-// A state, since when and why: the breaker's, a paused path's and the notifier's. `state` is one of the words above or the gateway's as it stands, `since` the {time} of C11.0 and `cause` the gateway's as it stands; a null of either leaves its part out.
+// A state, since when and why: the breaker's and the notifier's. `state` is one of the words above or the gateway's as it stands, `since` the {time} of C11.0 and `cause` the gateway's as it stands; a null of either leaves its part out.
 export function stateSince(state: string, since: string | null, cause: string | null): string {
   return state + (since === null ? "" : " since " + since) + (cause === null ? "" : ": " + cause);
 }
@@ -1886,24 +1865,7 @@ export function list(names: readonly string[]): string {
   return names.join(", ");
 }
 
-// C11.7. The router copy's capabilities as Health shows them: the
-// names of those that are true, in the order R1, R2, R6, R8, where R8 reads
-// `R8 (answers only)` while the copy carries the one-time answers without No,
-// then chat, and `Handover` last; `noValue` when none is true, and for a
-// gateway that reports none (null).
-export function capabilityNames(capabilities: RouterCapabilities | null): string {
-  if (capabilities === null) return noValue;
-  const names = [
-    capabilities.r1 ? "R1" : null,
-    capabilities.r2 ? "R2" : null,
-    capabilities.r6 ? "R6" : null,
-    capabilities.r8 ? (capabilities.no_then_chat ? "R8" : "R8 (answers only)") : null,
-    capabilities.handover ? "Handover" : null,
-  ].filter((name): name is string => name !== null);
-  return names.length === 0 ? noValue : names.join(" ");
-}
-
-// A commit as the review and Health show it: its first seven characters, git's short form, so that a value of seven or fewer stands whole; `noValue` for a commit the snapshot gives as null.
+// A commit as Health shows it: its first seven characters, git's short form, so that a value of seven or fewer stands whole; `noValue` for a commit the snapshot gives as null.
 export function shortCommit(commit: string | null): string {
   return commit === null ? noValue : commit.slice(0, 7);
 }
@@ -1918,9 +1880,6 @@ export const answersPausedBreaker = "Answers paused: too many in a short time. R
 
 // Acknowledges one of the device's alarms.
 export const acknowledge = "Acknowledge";
-
-// Opens the router copy's review.
-export const reviewRouter = "Review router";
 
 // Own, 1 (the design, 5.6, row 15; E10). Under a tripped breaker, which no browser clears.
 export const breakerResetAtTerminal = "Reset it at hera's terminal: agent-inbox breaker reset";
@@ -1973,38 +1932,6 @@ export const thisBrowser = "this browser";
 export function newDevicePaired(name: string, platform: string, time: string): string {
   return "New device paired: " + name + " (" + platform + "), " + time;
 }
-
-// The router review (S12.1, C3.5)
-
-// Approves the review's head.
-export const approve = "Approve";
-
-// The review's section of commits.
-export const commits = "Commits";
-
-// The review's section of files.
-export const files = "Files";
-
-// C3.5. The confirmation asked before the review's head is approved. `short` is `shortCommit`'s.
-export function approveCommit(short: string): string {
-  return "Approve " + short + "?";
-}
-
-// C11.1 (`review_altered`). In place of Approve while a diff of the review is altered: the line hera would answer an approval with, shown before any is sent.
-export const reviewAltered = "Masked or invisible content in the diff: approve it at hera's terminal.";
-
-// Own (the lead's word of 2026-12-04). At the review's foot where there is nothing he can approve from the page, in Approve's place. Before a first
-// approval, which no device makes: where it is made, with the command as the gateway's README gives it in its steps, `agent-inbox approve-router
-// <commit>`, the commit being the head he has just read, by its whole id as the review holds it: so that what he approves at the terminal is what
-// the review showed him, and not whatever the head has become by then. Where the review holds no head, the command stands without one, as the
-// gateway's own notice of an unapproved copy has it. And at the approved head.
-export function reviewFirstApproval(head: string | null): string {
-  return "No copy is approved yet. The first approval is made at hera's terminal: agent-inbox approve-router" + (head === null ? "" : " " + head);
-}
-export const nothingToApprove = "Nothing to approve.";
-
-// C3.5. Under a diff that hera cut.
-export const diffTruncated = "Diff truncated at 256 KiB";
 
 // Settings (S5.6, S6.6; the design, 5.3, 9.1 and 10.2)
 

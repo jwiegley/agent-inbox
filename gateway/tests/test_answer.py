@@ -9,8 +9,8 @@ from agent_inbox.readers.catalog import HostState
 from agent_inbox.readers.stewards import StewardReader, parse_q_line
 from agent_inbox.shape.steward import shape_steward_question
 from agent_inbox.vocab import ANSWER_IN_PANE
-from tests.helpers import ARES, ASKED, run, client_for, signed, make_ctx, enrol, fake_runner, poll, real_launcher, kept_as
-from tests.test_conductor_route import IDENTITY, answering
+from tests.helpers import ASKED, run, client_for, signed, make_ctx, enrol, fake_runner, poll, real_sends, kept_as
+from tests.test_conductor_route import answering
 
 FIX = Path(__file__).parent / "fixtures"
 NOW = 1794090010
@@ -29,7 +29,7 @@ def setup_asked(tmp_path, **changes):
     """`setup` with D1's question as its session's own declaration (`helpers.poll`), which the gateway's own executor
     answers, agent-deck's calls answered and kept in `ctx.calls`; and that item."""
     ctx, d, ipad = setup(tmp_path)
-    ctx.run = answering(ctx.calls, identity={**IDENTITY, "session": ARES})
+    ctx.run = answering(ctx.calls)
     return ctx, d, ipad, poll(ctx, ASKED, **changes)
 
 def body(**kw):
@@ -430,27 +430,6 @@ def test_an_item_that_left_its_hold_before_it_fell_due_is_sent_nothing(tmp_path)
 
 # The switches, before the item.
 
-@pytest.mark.parametrize("cause", ["no_copy", "paused"])
-def test_no_answer_asks_for_an_approved_router_copy(tmp_path, cause):
-    # John's J99 (2026-12-01), and CC-271 for every answer: the gateway types each itself (C8.17).
-    ctx, d, _ = setup(tmp_path)
-    if cause == "no_copy":
-        ctx.copy = None
-    else:
-        ctx.switches.pause_path("router", "router_drift", NOW)
-        ctx.switches.pause_path("conductor", "router_drift", NOW)
-    digest = steward_question(ctx)
-    async def go():
-        async with client_for(build_app(ctx)) as c:
-            assert (await post(c, d)).status == 202
-            r = await post_to(c, d, "stq:nix-steward:nix-4", choice="A", display_digest=digest,
-                              answer_id="6a1d2c3b-4e5f-4a6b-8c7d-9e0f1a2b3c4d")
-            got = await r.json()
-            assert (r.status, got["op"], got["receipt"]["state"]) == (202, "answer", "held")
-    run(go())
-    assert get_item(ctx.db, "stq:nix-steward:nix-4")["state"] == "held"
-
-
 def test_a_card_that_an_older_gateway_stored_is_read_and_marked_read_and_types_nothing(tmp_path):
     # CC-271: its options closed by the mark for the terminal, its Reply and its Chat by the vias of the router's.
     terminal = "Answer at the terminal: ares-pipeline on hera"
@@ -641,13 +620,12 @@ def test_a_steward_answer_is_held_with_its_condition_sanitized_and_typed_with_it
     # amended for the ruling of 2026-12-02 on J99: delivered, the item is answered, `Sent to <steward>`
     assert (item["state"], item["answer"]["receipt"]["text"]) == ("answered", "Sent to nix-steward")
 
-# M61 of the whole-branch review: an answer carried through the real launcher, `ctx.run` the real run_json and the
-# approved copy a stub that answers as the director does (`real_launcher`): a steward question's through the
-# conductor route, its text typed by agent-deck's stand-in.
+# M61 of the whole-branch review: an answer carried by the real run_json (`real_sends`): a steward question's through
+# the conductor route, its text typed by agent-deck's stand-in.
 
-def test_a_steward_answer_through_the_real_launcher_is_typed_into_its_session_and_recorded(tmp_path):
+def test_a_steward_answer_through_the_real_runner_is_typed_into_its_session_and_recorded(tmp_path):
     ctx, d, _ = setup(tmp_path)
-    sends = real_launcher(ctx, tmp_path)
+    sends = real_sends(ctx, tmp_path)
     digest = steward_question(ctx)
     async def go():
         async with client_for(build_app(ctx)) as c:

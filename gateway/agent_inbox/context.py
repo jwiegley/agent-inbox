@@ -16,7 +16,6 @@ from agent_inbox.executors.locks import SessionLocks
 from agent_inbox.limits import AddressLimiter, DeviceRequests, Switches
 from agent_inbox.readers.catalog import Catalog
 from agent_inbox.readers.run import RunResult, TextResult, run_json, run_text
-from agent_inbox.routercopy import CopyGuard
 
 if TYPE_CHECKING:  # the engine and the holds take a context, so their modules are imported only for the annotations
     from agent_inbox.api.static import Bundle
@@ -61,7 +60,6 @@ class Context:
     question_hosts: frozenset[str] = field(default_factory=lambda: frozenset(
         os.environ.get("AGENT_INBOX_QUESTION_HOSTS", "").split(",")) & {"hera", "clio", "titan"})
     drain: Drain = field(init=False)
-    copy: CopyGuard | None = None  # the router copy's checks and C10.1's router_copy (§12.1)
     engine: Engine | None = None  # registration and withdrawal (§12.2 item 4)
     catalog: Catalog | None = None  # agent-deck's sessions, hosts and conductors (§10.7)
     bus: Bus = field(default_factory=Bus)  # wakes the event streams, and ends a revoked device's (C2.4)

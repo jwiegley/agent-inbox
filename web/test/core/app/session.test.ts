@@ -1983,14 +1983,14 @@ describe("the chats of a pairing: this client's own", () => {
     const model = await opened(b, sample(TALK));
     expect(view(model).standing).toBeNull();
     // The kill switch, read from the health of a change: said at once, in the page's own words.
-    const killed = { ...HEALTH, writes: { enabled: false, kill_switch: true, breaker: { tripped: false, since: null, cause: null }, paused: [] } };
+    const killed = { ...HEALTH, writes: { enabled: false, kill_switch: true, breaker: { tripped: false, since: null, cause: null } } };
     await b.session.changed(change({ health: killed }));
     expect(view(model).standing).toBe("Answers paused on hera");
     await b.session.changed(change({ health: HEALTH }));
     expect(view(model).standing).toBeNull();
-    // A send hera refuses for its paused path: the reason stands in this chat, and is forgotten once hera is heard anew.
-    const reason = "Answers paused on " + (sample(TALK).chat?.route ?? "") + " until you approve the refresh.";
-    b.f.on("POST", chatOf(TALK), { status: 503, json: { error: { code: "router_drift", reason, args: { path: sample(TALK).chat?.route ?? "" }, retry_after_s: null } } });
+    // A send hera refuses for a switch: the reason stands in this chat, and is forgotten once hera is heard anew.
+    const reason = "Answers are switched off on hera.";
+    b.f.on("POST", chatOf(TALK), { status: 503, json: { error: { code: "writes_disabled", reason, args: {}, retry_after_s: null } } });
     model.typed("Skip them.");
     await b.clock.advance(SETTLE_MS);
     await model.send(tapOn(model));

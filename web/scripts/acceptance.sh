@@ -3,7 +3,7 @@
 # switch-over rests on, one after another, on this machine's loopback alone,
 # and one summary that is green only where each ran whole.
 #
-#   cd web && AGENT_INBOX_DIALOG_COMMIT=<the router copy's commit> sh scripts/acceptance.sh
+#   cd web && sh scripts/acceptance.sh
 #
 # It is run on a clean tree and a quiet machine, with no other end-to-end run
 # and no build beside it, and takes more than an hour.
@@ -14,9 +14,6 @@
 #
 #   commit        the worktree's HEAD as the run began
 #   dirty         `git status --short` as the run began; empty for a clean tree
-#   dialog-commit the router copy's commit that the run was given
-#                 (AGENT_INBOX_DIALOG_COMMIT): it decides which tests marked
-#                 hera skip, and which branch a case of No, then chat takes
 #   commit-after  the worktree's HEAD, and
 #   dirty-after   `git status --short`, read again once every step was
 #                 through: the end-to-end step builds its own bundle long
@@ -53,10 +50,6 @@
 # and 2 where nothing was run.
 set -u
 
-if [ -z "${AGENT_INBOX_DIALOG_COMMIT:-}" ]; then
-  echo "acceptance: AGENT_INBOX_DIALOG_COMMIT names no commit of the router copy: nothing was run" >&2
-  exit 2
-fi
 if [ -n "${INBOX_E2E_NO_WEBKIT+set}" ]; then
   echo "acceptance: INBOX_E2E_NO_WEBKIT is set, and an acceptance run has WebKit in it: nothing was run" >&2
   exit 2
@@ -72,7 +65,6 @@ mkdir "$out" || exit 2
 
 git rev-parse HEAD > "$out/commit"
 git status --short > "$out/dirty"
-printf '%s\n' "$AGENT_INBOX_DIALOG_COMMIT" > "$out/dialog-commit"
 uptime > "$out/load"
 
 # A step: its name, then its command. What it prints goes to its log, and its

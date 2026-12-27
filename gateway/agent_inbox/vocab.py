@@ -47,8 +47,6 @@ REFUSALS: dict[str, tuple[int, str]] = {
     "key_reused": (409, "This key is already enrolled: reset the app's keys and pair again."),
     "not_pending": (409, "That device is not waiting for approval."),
     "breaker_not_tripped": (409, "The breaker is not tripped."),
-    "already_approved": (409, "Already approved."),
-    "review_stale": (409, "The review changed: look again."),
     "nonce_invalid": (409, "That button no longer works."),
     "nonce_used": (409, "That button was already used."),
     "nonce_expired": (409, "That button has expired."),
@@ -96,8 +94,6 @@ REFUSALS: dict[str, tuple[int, str]] = {
     "risky_outbox": (422, "Offline: answer it when hera is reachable."),
     "risky_needs_unlock": (422, "Not sent: unlock to answer this one."),
     "malformed_key": (422, "Not a P-256 public key."),
-    "unknown_commit": (422, "Unknown commit."),
-    "review_altered": (422, "Masked or invisible content in the diff: approve it at hera's terminal."),
     "invalid_hold": (422, "The hold must be 0 to 10 seconds."),
     # C7.10: a subscription whose endpoint's host is outside the allow-list, and a test asked of a device that holds
     # no subscription.
@@ -107,15 +103,13 @@ REFUSALS: dict[str, tuple[int, str]] = {
     "device_rate": (429, "Too many answers in a minute: wait a moment."),
     "internal": (500, "Gateway error: nothing sent."),
     # John's J99 of 2026-12-01: each says in plain words what happened and what he should do, and none names a
-    # refresh, a copy or a path. `router_drift` takes `path` in its error's args alone.
+    # refresh, a copy or a path.
     "writes_disabled": (503, "Answers are switched off on hera. Switch them on at hera's terminal: agent-inbox "
                              "enable."),
     "maintenance_active": (503, "The inbox is in maintenance on hera. Ask the operator to check the maintenance "
                                 "marker and agent-inbox maintenance-resume; agent-inbox enable will not release it."),
     "breaker_tripped": (503, "Answers paused: too many in a short time. Reset it at hera's terminal: agent-inbox "
                              "breaker reset."),
-    "router_drift": (503, "This cannot be sent from the inbox: the director's router is not approved on hera. "
-                          "Use the session's terminal."),
     "target_paused": (503, "Answers to {title} are paused for ten minutes: three in a row were refused. Answer at "
                            "its terminal."),
     "host_unreachable": (503, "{host} unreachable: answer when it is back."),
@@ -324,8 +318,6 @@ RECEIPTS: dict[tuple[str, str | None], str] = {
     # REVIEW_FINISHED's word of how, by the call's own result where the record has one. Never "nothing was
     # confirmed": the gateway does not know that
     ("refused", "review_finished"): "Stopped at page {n} of {m}: the review {what} at the terminal",
-    ("refused", "router_drift"): ("This cannot be sent from the inbox: the director's router is not approved on "
-                                  "hera. Use the session's terminal"),
     ("not_applied", None): "Default applied {hhmm}Z: {default}; your {key} was not applied",
     ("dropped", "resolved"): "Not sent: already answered at the terminal ({key})",
     ("dropped", "restart"): "Not sent: gateway restarted",
@@ -355,10 +347,8 @@ NOT_DELIVERED: dict[str, str] = {
     "box_open": "a box is open in the session",
     "box_card": "a box is open in the session",
     "pane_in_mode": "the session's terminal is scrolled back",
-    "router_drift": "the director's router is not approved on hera",
     "label_mismatch": "the labels differ; answer at the terminal",
     "draft_mismatch": "the typed text did not match; nothing was entered",
-    "copy_lacks_r1": "the router cannot answer this; answer at the terminal",
     # a steward's question, typed into its session by the conductor route (C8.6, C8.17; J99)
     "steward_unread": "the steward's files could not be read",
     "no_session": "the steward's session is not listed",
@@ -372,7 +362,7 @@ NOT_DELIVERED_PLAIN = "nothing was sent"
 # again, and its notice is raised at once. `typed_into` is one since CC-190: what is typed in a question's box
 # stays there until someone at the terminal clears it, and a try that came the moment he had would type under
 # his hands, as `boxes_checked` has it.
-NOT_DELIVERED_FINAL = frozenset({"at_terminal", "draft_mismatch", "text_left", "label_mismatch", "copy_lacks_r1",
+NOT_DELIVERED_FINAL = frozenset({"at_terminal", "draft_mismatch", "text_left", "label_mismatch",
                                  "always_allow", "no_text_path", "at_editor", "boxes_left", "box_unseen",
                                  "boxes_checked", "dialog_moved", "typed_into", "auditor_off"})
 # C11.0's `held` lines without their title, keyed by the held receipt's code as RECEIPTS is: a strip for a Positron
@@ -502,7 +492,6 @@ VIA_WORDS: dict[str, str] = {"iphone": "iPhone", "watch": "Watch"}
 NOTICE_ASKS: dict[str, str] = {
     "scanner-silent": "Scanner has not completed a pass for 5 min",
     "host": "{host} unreachable 15 min with {n} open items",
-    "router-changed": "Router changed: {n} files, {m} commits · Review",
     "not-applied": "Default applied after your answer: {q_id}, your {key} was not applied",
     "not-delivered": "Your answer {key} to {title} was not delivered: {reason}",  # C8.21 (J90)
     "breaker": "Answers paused: the breaker tripped ({cause})",

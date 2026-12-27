@@ -68,7 +68,7 @@ class Sources(Protocol):
 def stewards_dir(cfg: Config) -> Path:
     """Where the stewards' directories are: the conductor's own in production, and in development the fixture fleet's
     under the state directory (Task 39), as `launch.data_dir` places the director's data, since a development
-    gateway's `conductor_dir` is the real one, kept for the router copy's git objects."""
+    gateway's `conductor_dir` is the real one."""
     if cfg.env == "prod":
         return cfg.conductor_dir
     return cfg.state_dir / "fleet" / "conductor"

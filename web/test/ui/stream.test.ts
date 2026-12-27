@@ -2183,7 +2183,7 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     // and the History's list after them, with the one taker of Health and of Settings (W5's ruling F8).
     expect(shell).toContain("const inFrontNow = (): KeyFronted | null => frontOf(route.value.name, streamKeys.current, itemKeys.current,\n"
       + "    { fleet: fleetKeys.current, top: sideKeys.current, screen: sideScreenOf(entry.value), layout: layout.value },\n"
-      + "    { history: historyKeys.current, health: plainKeys.current, settings: plainKeys.current, review: reviewKeys.current });");
+      + "    { history: historyKeys.current, health: plainKeys.current, settings: plainKeys.current });");
     expect(shell).not.toMatch(/pressesControl|keyAction|keyStep\(|fieldHasFocus|sheetOpen/);
     // The key taken or stopped, the navigation's own click, the freshness line's; and, since 2026-12-04, the letter of his typing that no field takes
     // (core/app/typing.ts, held by test/core/app/typing.test.ts), which is kept from the browser before anything reads it.

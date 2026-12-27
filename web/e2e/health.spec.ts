@@ -72,12 +72,6 @@ import { ACT_WAIT_MS, alter, FRAMES_MS, letPass, live, member, middleOf, openStr
 import type { Watched } from "./support/page";
 import { movedSince, SCANNER_SILENT, standsAtRest, STILL_PX, unheardFreshness } from "./support/parity";
 
-// The router copy's capabilities as Health reads them (C11.7), for a copy that takes No, then chat and for one that does not (web/README.md, "The two router copies").
-const CAPABILITIES = "R1 R2 R6 R8 Handover";
-const CAPABILITIES_ANSWERS_ONLY = "R1 R2 R6 R8 (answers only) Handover";
-// The capabilities that both copies carry, by their wire names.
-const CARRIED_BY_BOTH: readonly string[] = ["r1", "r2", "r6", "r8", "handover"];
-
 // The alarm of a device paired elsewhere (the design, 5.5): the second profile's name, its platform and the time of its pairing.
 const NEW_DEVICE = /^New device paired: pw2-.+ \(web\), \d\d:\d\d$/;
 const ONE_ALARM = "1 alarm";
@@ -227,13 +221,6 @@ test("healthDrawsTheSnapshotAsHeraServedIt", async ({ page, profile }) => {
   // The gateway, which is development's.
   expect(member(member(health, "gateway"), "env")).toBe("dev");
   await expect(valueOf(page, "gateway", "env")).toHaveText("dev");
-
-  // The router copy: its commit by git's short form, and its capabilities by their names (phase 2A's row 1).
-  const copy = member(health, "router_copy"), commit = member(copy, "commit"), carried = member(copy, "capabilities");
-  expect(typeof commit === "string" && /^[0-9a-f]{40}$/.test(commit), "the served commit of the router copy").toBe(true);
-  await expect(valueOf(page, "router", "commit")).toHaveText(String(commit).slice(0, 7));
-  for (const name of CARRIED_BY_BOTH) expect(member(carried, name), "the copy's capability " + name).toBe(true);
-  await expect(valueOf(page, "router", "capabilities")).toHaveText(member(carried, "no_then_chat") === true ? CAPABILITIES : CAPABILITIES_ANSWERS_ONLY);
 
   // Each source, under its own name, with the state hera served for it.
   const sources = Object.entries(objectOf(member(health, "sources")));
@@ -882,73 +869,6 @@ async function scannerHasPassed(page: Page): Promise<void> {
     .toHaveText(/^[0-9]{1,2}:[0-9]{2}:[0-9]{2}$/, { timeout: ALARM_WAIT_MS });
 }
 
-// No row of Health moves a button of Health (John's rule of the button under his cursor; the design, section 8: no
-// control moves under a finger but by a drawing of its own list). Health's sections are hera's snapshot as it is
-// now, and their rows come and go with it: the scanner's `Hosts reached` and `Hosts failed` each stand only while
-// the list names a host, a path stands only while it is paused, a host and a source only while hera lists it, and a
-// value takes the lines its words need. `Review router` stood at the foot of the router copy's section, the sixth,
-// under all of them: a host that did not answer one pass moved it down by a row, and the host's answer moved it up
-// again, under a finger that had come to it. It was seen first as one run in seven of the next case on webkit-phone,
-// where the fixture gateway's scanner ended its first pass between two readings and `Hosts reached` came. It stands
-// in the head now, in the row of Health's own controls, over the alarms and every section, where Reload comes
-// beside it. Held here with the scanner's two lists staged on the answer of the page's own sync, the page kept from
-// its stream: with both empty, with a host in each, and with both empty again, the sections under the scanner's
-// stand lower and higher by the two rows, and no button of Health is anywhere but where it stood.
-test("theRowsThatComeAndGoInHealthMoveNoButtonOfIt", async ({ page }) => {
-  test.setTimeout(HEALTH_TEST_MS);
-  await openStream(page);
-  await openHealth(page);
-  await scannerHasPassed(page);
-  const line = page.getByTestId("freshness"), sections = page.locator('[data-testid="health-section"]');
-  const BUTTONS = '[data-testid="health"] button';
-  // The rows of the scanner's section, by their keys; and where the top of each section stands, by its key.
-  const scannerRows = (): Promise<string[]> => page.locator('[data-testid="health-section"][data-section="scanner"] [data-testid="health-row"]')
-    .evaluateAll((rows) => rows.map((row) => row.getAttribute("data-row") ?? ""));
-  const tops = async (): Promise<Record<string, number>> => Object.fromEntries(await sections.evaluateAll((found) => found.map((one) => [one.getAttribute("data-section") ?? "", one.getBoundingClientRect().top])));
-  const syncedAnew = async (): Promise<void> => {
-    await setVisibility(page, "hidden");
-    await expect(line).toHaveAttribute("data-state", "hidden");
-    await setVisibility(page, "visible");
-    await expect(line, "the page syncs, and does not hear its stream").toHaveText(/^Offline \u00B7 last synced /, { timeout: LIVE_WAIT_MS });
-  };
-  await expect(sections.first()).toBeVisible();
-  const stage = await unheardFreshness(page);
-  // The hosts the scanner is said to have reached and to have failed, from the next sync on.
-  let hosts: { hosts_ok: string[]; hosts_failed: string[] } = { hosts_ok: [], hosts_failed: [] };
-  const endHosts = await alter(page, SYNCS, (answer) => {
-    const sync = objectOf(answer), health = objectOf(sync["health"]);
-    return { ...sync, health: { ...health, scanner: { ...objectOf(health["scanner"]), ...hosts } } };
-  });
-  try {
-    // A scanner that names no host: its section has neither row.
-    await syncedAnew();
-    await expect.poll(scannerRows, { timeout: LIVE_WAIT_MS }).toEqual(["last_pass", "ok", "silent", "missed_menus"]);
-    const bare = await standsAtRest(page, BUTTONS), bareTops = await tops();
-    expect(Object.keys(bare.boxes), "Review router is one of Health's buttons, of " + JSON.stringify(bare.boxes)).toContain("review-open");
-
-    // A host in each list: both rows come, every section under the scanner's stands lower by them, and no button moved.
-    hosts = { hosts_ok: ["hera"], hosts_failed: ["dev-remote"] };
-    await syncedAnew();
-    await expect.poll(scannerRows, { timeout: LIVE_WAIT_MS }).toEqual(["last_pass", "ok", "silent", "reached", "failed", "missed_menus"]);
-    const full = await standsAtRest(page, BUTTONS), fullTops = await tops();
-    expect((fullTops["router"] ?? Number.NaN) - (bareTops["router"] ?? Number.NaN), "how much lower the router copy's section stands under the two rows, from " + JSON.stringify(bareTops)).toBeGreaterThan(40);
-    expect(movedSince(bare, full), "the buttons that moved as the scanner's rows came, from " + JSON.stringify(bare.boxes)).toEqual([]);
-
-    // Both lists empty again: the rows go, the sections are where they stood, and no button moved.
-    hosts = { hosts_ok: [], hosts_failed: [] };
-    await syncedAnew();
-    await expect.poll(scannerRows, { timeout: LIVE_WAIT_MS }).toEqual(["last_pass", "ok", "silent", "missed_menus"]);
-    expect(movedSince(full, await standsAtRest(page, BUTTONS)), "the buttons that moved as the scanner's rows went, from " + JSON.stringify(full.boxes)).toEqual([]);
-    expect(await tops(), "the sections, with the rows gone").toEqual(bareTops);
-    // Every button of Health stands over every section: nothing of hera's snapshot is drawn above one.
-    const [, reviewTop = Number.NaN, , reviewTall = Number.NaN] = bare.boxes["review-open"] ?? [];
-    expect(Math.min(...Object.values(bareTops)), "the top of the first section, under Review router at " + JSON.stringify(bare.boxes["review-open"])).toBeGreaterThanOrEqual(reviewTop + reviewTall);
-  } finally {
-    await endHosts();
-    await stage.end();
-  }
-});
-
 // C10.1 `unread_sessions`: the sessions whose own questions hera cannot read now, which only Health says. The block
 // stands while the list names one and not otherwise; it is the last section, so that its coming and its going move
 // no button of Health; and nothing of it reaches the navigation's counts or the alarms. While it stands the screen
@@ -999,7 +919,6 @@ test("theSessionsHeraCannotReadStandLastUnderTheirTitlesAndMoveNoButton", async 
   });
   try {
     const without = await standsAtRest(page, BUTTONS), countedWithout = await counted();
-    expect(Object.keys(without.boxes), "Review router is one of Health's buttons, of " + JSON.stringify(without.boxes)).toContain("review-open");
     await expect(block).toHaveCount(0);
     expect(fleetAsked(), "the reads of the fleet by a Health that names no session").toBe(0);
 

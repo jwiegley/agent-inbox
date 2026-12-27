@@ -113,7 +113,7 @@ def sent_row(ctx, *, op="message", item_id=None, message_id=None, sent_at=CTX_NO
 
 def polled(ctx, transcript):
     """Each poll of a send's reply, the launcher's `transcript`, answers `transcript` from here on."""
-    ctx.run = answering([], identity=IDENTITY, transcript=transcript)
+    ctx.run = answering([], transcript=transcript)
 
 def send_state(ctx):
     return ctx.db.execute("SELECT state FROM conductor_sends WHERE send_id = ?", (SEND,)).fetchone()["state"]

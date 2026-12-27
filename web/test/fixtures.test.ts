@@ -23,8 +23,8 @@ import { listFiles, readBytes, repoRoot, sha256Hex, webSample } from "./support/
 const DIGESTS = "gateway/tests/fixtures";
 
 describe("the copied fixtures", () => {
-  it("thereAreFortyEightSamples", () => {
-    expect(listFiles("test/fixtures/wire").length).toBe(48);
+  it("thereAreFortySevenSamples", () => {
+    expect(listFiles("test/fixtures/wire").length).toBe(47);
   });
 
   it("eachCopyIsItsSourceWhileTheSourceExists", () => {

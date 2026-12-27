@@ -94,7 +94,7 @@ def test_canonical_json_refuses_text_that_is_not_utf8():
         canonical_json({"ask": "half a pair \ud835"})
 
 def test_pipe_checks_are_the_checks_of_c05():
-    assert ids.PIPE_CHECKS == ("scanner-silent", "host-<host>", "router-changed", "not-applied", "breaker",
+    assert ids.PIPE_CHECKS == ("scanner-silent", "host-<host>", "not-applied", "breaker",
                                "roster-unseen", "ha-down", "ha-limit", "ha-refused", "ha-unsent", "push-down",
                                "pi-unread-<host>", "not-delivered")
     for check in ids.PIPE_CHECKS:  # each, with a host named, makes an id C0.5 accepts

@@ -9,8 +9,7 @@ from agent_inbox.limits import make_kill_switch
 from agent_inbox.model import blank_item, option
 from agent_inbox.readers.catalog import HostState
 from agent_inbox.route import LINES, TAIL, Routes, closed, routed
-from agent_inbox.routercopy import COPY_KEY
-from agent_inbox.store import events_after, get_item, put_item, txn
+from agent_inbox.store import events_after, get_item, put_item
 from agent_inbox.vocab import ANSWER_IN_PANE
 from tests.helpers import make_ctx, run
 from tests.test_engine_withdraw import MENU, T0, settle, snap
@@ -145,13 +144,9 @@ def test_every_line_ends_by_naming_the_terminal_and_names_nothing_of_the_gateway
 
 # The routes as a tick reads them.
 
-def test_the_routes_are_read_from_the_switches_and_the_catalog_and_never_from_the_copy(tmp_path):
+def test_the_routes_are_read_from_the_switches_and_the_catalog(tmp_path):
     ctx = make_ctx(tmp_path, with_fixture_fleet=True)
     assert route.read(ctx) == Routes()
-    ctx.switches.pause_path("router", "router_drift", NOW)
-    with txn(ctx.db):
-        ctx.db.execute("DELETE FROM meta WHERE key = ?", (COPY_KEY,))
-    assert route.read(ctx) == Routes()                          # none approved, and its path paused
     ctx.catalog.set_hosts({"hera": HostState(True, 0.0, NOW), "clio": HostState(False, NOW - 60, NOW - 90)})
     assert route.read(ctx).unreachable == frozenset({"clio"})
     make_kill_switch(ctx.cfg)

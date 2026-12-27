@@ -163,16 +163,14 @@ import unicodedata
 
 # Amended for the residual round's ruling on the final fix wave's re-review: the default-ignorable code points that are
 # no format character are as invisible, and are written as escapes too: the combining grapheme joiner, the variation
-# selectors, the Mongolian free variation selectors, the Khmer inherent vowels and the Hangul fillers. The launcher,
-# a source file of the gateway's beside its package, is read as well.
+# selectors, the Mongolian free variation selectors, the Khmer inherent vowels and the Hangul fillers.
 IGNORABLE = frozenset({0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x3164, 0xFFA0, *range(0x180B, 0x1810),
                        *range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0)})
 
 def test_no_source_or_test_file_holds_an_invisible_character_literally():
     gateway = Path(__file__).parents[1]
     found = {}
-    for path in sorted([*(gateway / "agent_inbox").rglob("*.py"), *(gateway / "tests").rglob("*.py"),
-                        gateway / "launcher.py"]):
+    for path in sorted([*(gateway / "agent_inbox").rglob("*.py"), *(gateway / "tests").rglob("*.py")]):
         for number, text in enumerate(path.read_text(encoding="utf-8").split("\n"), 1):
             for char in text:
                 kind = unicodedata.category(char)

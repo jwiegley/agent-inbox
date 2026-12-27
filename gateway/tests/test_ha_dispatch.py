@@ -30,7 +30,6 @@ from agent_inbox.notify.webhook import NotAccepted
 from agent_inbox.readers.catalog import HostState
 from agent_inbox.readers.stewards import StewardReader
 from agent_inbox.receipts import HA_DEVICE, as_write
-from agent_inbox.routercopy import COPY_KEY
 from agent_inbox.store import events_after, get_item, get_messages, head_seq, put_item, put_message, txn
 from agent_inbox.vocab import ANSWER_IN_PANE, GatewayError
 from agent_inbox.withdrawal import _credited, steward_outcome
@@ -39,7 +38,7 @@ from tests.helpers import (ARES, ASKED, NIX, blocking_chat, client_for, ha_answe
                            ha_due_as_before, ha_reply_row, ha_step, poll, run, until,
                            records)
 from tests.helpers import scripted_polls  # noqa: F401  (autouse: this file scripts what a poll answers)
-from tests.test_conductor_route import IDENTITY, answering
+from tests.test_conductor_route import answering
 from tests.test_ha_intake import code_of, ha_answers, tap
 from tests.test_steward_answers import JOHN, SENT_AT, SESSIONS, STQ, sends, steward_file, stq
 
@@ -357,7 +356,7 @@ def launcher(ctx, gate=None):
     """Make the context's runner answer the launcher and agent-deck (`answering`) for a send into D1's asker, and return
     `launched`, the texts that agent-deck was given to type. With `gate`, an event, a text is recorded and then waits
     for the event before it is typed."""
-    launched, typed = [], answering([], identity={**IDENTITY, "session": ARES})
+    launched, typed = [], answering([])
 
     async def runner(argv, *, stdin=None, timeout, env=None):
         if "send" in argv:
@@ -677,12 +676,8 @@ def asked(ctx):
     return get_item(ctx.db, STQ), ctx.posts[-1]
 
 
-@pytest.mark.parametrize("copy_approved", [True, False])  # a copy approved or none: the gateway types it (CC-271)
-def test_a_stewards_question_takes_its_letter_and_is_applied_from_the_stewards_line(tmp_path, copy_approved):
+def test_a_stewards_question_takes_its_letter_and_is_applied_from_the_stewards_line(tmp_path):
     ctx, posts = carded(tmp_path, env="prod")                               # its stewards: the fixture conductor's
-    if not copy_approved:
-        with txn(ctx.db):
-            ctx.db.execute("DELETE FROM meta WHERE key = ?", (COPY_KEY,))
     item, body = asked(ctx)
     assert [b["id"].split(":")[2] for b in body["buttons"] if b["kind"] == "answer"] == ["A", "B"]
     async def go():
@@ -1034,7 +1029,7 @@ def test_a_reply_is_johns_message_in_the_chat_by_the_direct_route(tmp_path):
     ctx, posts, chat, buttons = chat_card(tmp_path)
     assert list(buttons) == ["later", "reply", "done", "open"] and buttons["reply"]["auth"] is True
     nonce, calls, head = buttons["reply"]["id"][-22:], [], head_seq(ctx.db)
-    ctx.run = answering(calls, identity={**IDENTITY, "session": ARES})
+    ctx.run = answering(calls)
     async def go():
         async with client_for(build_app(ctx)) as c:
             return await replied(c, buttons["reply"], ctx=ctx)
@@ -1140,7 +1135,7 @@ def test_a_reply_in_a_stewards_grammar_is_never_sent_from_a_notification(tmp_pat
 def test_a_reply_from_the_watch_is_stored_and_sent_under_its_via(tmp_path):
     ctx, posts, chat, buttons = chat_card(tmp_path)
     calls = []
-    ctx.run = answering(calls, identity={**IDENTITY, "session": ARES})
+    ctx.run = answering(calls)
     async def go():
         async with client_for(build_app(ctx)) as c:
             return await replied(c, buttons["reply"], ctx=ctx, source_device_id="dev-watch")

@@ -35,7 +35,7 @@ import type { DeviceAlarm } from "../security/alarms";
 import { fleetSourceFailure } from "../side/header";
 import { freshnessSegments, freshnessText } from "../stream/freshness";
 import type { FleetSession } from "../wire/fleet";
-import type { GatewayInfo, Health, HostHealth, NotifierInfo, RouterCopy, ScannerInfo, UnreadSession, Writes } from "../wire/health";
+import type { GatewayInfo, Health, HostHealth, NotifierInfo, ScannerInfo, UnreadSession, Writes } from "../wire/health";
 import type { Counts } from "../wire/sync";
 import { parseWireTime } from "../wire/time";
 
@@ -138,9 +138,8 @@ export function sessionTitle(session: Pick<FleetSession, "title"> | null): strin
   return session === null || session.title === null || session.title === "" ? null : session.title;
 }
 
-// Whether answers can be carried out: `enabled`, the kill switch, the
-// breaker, with where it is reset while it is tripped, and each path paused
-// for a cause of its own, in the gateway's order.
+// Whether answers can be carried out: `enabled`, the kill switch and the
+// breaker, with where it is reset while it is tripped.
 function writesSection(writes: Writes, clock: Clock): HealthSection {
   const breaker = writes.breaker;
   return { key: "writes", title: L.writes, rows: [
@@ -148,19 +147,6 @@ function writesSection(writes: Writes, clock: Clock): HealthSection {
     row("kill", L.killSwitch, writes.kill_switch ? L.on : L.off),
     row("breaker", L.breaker, L.stateSince(breaker.tripped ? L.tripped : L.notTripped, timeOf(breaker.since, clock), breaker.cause),
       breaker.tripped ? L.breakerResetAtTerminal : null),
-    ...writes.paused.map((path) => row("paused:" + path.path, path.path, L.stateSince(L.paused, timeOf(path.since, clock), path.cause))),
-  ] };
-}
-
-// The router copy the gateway runs (S12.1).
-function routerSection(copy: RouterCopy, clock: Clock): HealthSection {
-  return { key: "router", title: L.routerCopy, rows: [
-    row("commit", L.commit, L.shortCommit(copy.commit)),
-    row("approved", L.approved, timeOf(copy.approved_at, clock) ?? L.noValue),
-    row("commits", L.commitsSince, String(copy.commits_since)),
-    row("files", L.filesChanged, String(copy.files_changed)),
-    row("drift", L.drift, L.yesOrNo(copy.drift)),
-    row("capabilities", L.capabilities, L.capabilityNames(copy.capabilities)),
   ] };
 }
 
@@ -193,7 +179,6 @@ function sectionsOf(health: Health, clock: Clock, titleOf: (sessionId: string) =
   if (health.hosts !== null) sections.push(hostsSection(health.hosts, clock));
   if (health.sources !== null) sections.push(sourcesSection(health.sources));
   if (health.writes !== null) sections.push(writesSection(health.writes, clock));
-  if (health.router_copy !== null) sections.push(routerSection(health.router_copy, clock));
   if (health.notifier !== null) sections.push(notifierSection(health.notifier, clock));
   if (health.executors !== null) sections.push(executorsSection(health.executors));
   // Last, whatever the snapshot's own order: this one comes and goes while John reads, and under it stands nothing to press.

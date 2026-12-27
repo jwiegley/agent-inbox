@@ -1,8 +1,7 @@
 """The native executor (the contracts' C8.15, C8.16; John's word of 2026-11-30): John's answer to a Pi session's
 own question, the `page:` item of its `ask_user` call (C8.13), typed into pi-ask-user's box by the gateway itself;
 and to a Claude session's, the item of its `AskUserQuestion` call (C8.14), given in Claude Code's dialog (below). It
-uses nothing of the director's: no router copy, no launcher, no capabilities of a copy, and it answers while none
-is approved. What it may type is one digit and Enter, and it types them only into the box that it has read.
+uses nothing of the director's. What it may type is one digit and Enter, and it types them only into the box that it has read.
 
 When the answer's hold falls due its applier has set the item `sending` (`api.writes._apply_answer`). Then, under
 the session's lock, which every executor shares:

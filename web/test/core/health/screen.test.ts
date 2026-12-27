@@ -3,9 +3,6 @@
 // device's alarms that stand, and one section for each block the snapshot
 // holds, in C10.1's order.
 //
-// A router copy is read by decodeHealth from C10.1's JSON, and its
-// capabilities besides as Health's row `capabilities` shows them.
-//
 // The clock is T0, 2026-11-07T22:20:05.000Z: 14:20:05 on Saturday 7 November
 // in Los Angeles. Every character outside ASCII is written as its escape: the
 // middle dot is "\u00B7" and the dash of an absent value "\u2014".
@@ -72,17 +69,6 @@ function sampleWith(name: string, over: { [block: string]: unknown } = {}): Heal
 const withWrites = (writes: unknown): Health => sampleWith("stream-basic", { writes });
 const withSources = (sources: unknown): Health => sampleWith("stream-basic", { sources });
 
-// A router copy with `capabilities`, the block's JSON, or without the key when null: the Swift tests' own copy.
-function copyWith(capabilities: string | null): Health {
-  return only('"router_copy": {"commit": null, "approved_at": null, "commits_since": 0, "files_changed": 0, "drift": false'
-    + (capabilities === null ? "" : ', "capabilities": ' + capabilities) + "}");
-}
-
-// What Health's row shows of a copy's capabilities.
-function capabilitiesShown(health: Health): string {
-  return row(screen(health), "router", "capabilities").value;
-}
-
 const BREAKER_AT_REST = '"breaker": {"tripped": false, "since": null, "cause": null}';
 
 describe("what Health draws of the snapshot (C10.1, S12.10; the design, section 8)", () => {
@@ -92,10 +78,10 @@ describe("what Health draws of the snapshot (C10.1, S12.10; the design, section 
   // test/core/stream/freshness.test.ts, with its line on the reconciliation.
   it("everyBlockOfTheFixtureReadsAsTheDesignShowsIt", () => {
     const s = screen(HEALTH);
-    expect(s.sections.map((x) => x.key)).toEqual(["gateway", "scanner", "hosts", "sources", "writes", "router", "notifier", "executors"]);
+    expect(s.sections.map((x) => x.key)).toEqual(["gateway", "scanner", "hosts", "sources", "writes", "notifier", "executors"]);
     expect(row(s, "hosts", "host:clio")).toEqual({ key: "host:clio", label: "clio", value: "unreachable since 13:02 \u00B7 2 open \u00B7 1 blocking", note: null });
     expect(row(s, "writes", "breaker")).toMatchObject({ value: "not tripped", note: null });
-    expect([row(s, "router", "commit").value, row(s, "router", "approved").value, row(s, "notifier", "state").value]).toEqual(["5c7dd70", "12:00", "off"]);
+    expect(row(s, "notifier", "state").value).toBe("off");
     expect(s.asOf).toBe("as of 14:20:05");
   });
 
@@ -112,8 +98,6 @@ describe("what Health draws of the snapshot (C10.1, S12.10; the design, section 
       { key: "sources", title: "Sources", rows: [r("source:catalog", "catalog", "ok"), r("source:discussion_store", "discussion_store", "ok"),
         r("source:router_store", "router_store", "ok"), r("source:state_json", "state_json", "ok"), r("source:stewards", "stewards", "ok")] },
       { key: "writes", title: "Writes", rows: [r("enabled", "Enabled", "Yes"), r("kill", "Kill switch", "Off"), r("breaker", "Breaker", "not tripped")] },
-      { key: "router", title: "Router copy", rows: [r("commit", "Commit", "5c7dd70"), r("approved", "Approved", "12:00"), r("commits", "Commits since", "1"),
-        r("files", "Files changed", "0"), r("drift", "Drift", "No"), r("capabilities", "Capabilities", "\u2014")] },
       { key: "notifier", title: "Notifier", rows: [r("state", "Home Assistant", "off"), r("sent", "Sent today", "0"), r("limit", "Limit", "500"),
         r("mode", "Mode", "normal")] },
       { key: "executors", title: "Executors", rows: [r("executor:conductor", "conductor", "0"), r("executor:discussion", "discussion", "0"),
@@ -130,15 +114,13 @@ describe("what Health draws of the snapshot (C10.1, S12.10; the design, section 
     expect(row(bare, "writes", "breaker")).toMatchObject({ value: "tripped", note: L.breakerResetAtTerminal });
   });
 
-  it("theKillSwitchReadsOnAndEachPausedPathFollowsTheBreaker", () => {
+  it("theKillSwitchReadsOnAndAPausedPathOfAnEarlierGatewaysIsReadPast", () => {
     const s = screen(only('"writes": {"enabled": false, "kill_switch": true, ' + BREAKER_AT_REST + ', "paused": ['
       + '{"path": "router", "cause": "router_drift", "since": "2026-11-07T22:02:00.000Z"}, {"path": "conductor", "cause": null, "since": null}]}'));
     expect(section(s, "writes").rows).toEqual([
       { key: "enabled", label: "Enabled", value: "No", note: null },
       { key: "kill", label: "Kill switch", value: "On", note: null },
       { key: "breaker", label: "Breaker", value: "not tripped", note: null },
-      { key: "paused:router", label: "router", value: "paused since 14:02: router_drift", note: null },
-      { key: "paused:conductor", label: "conductor", value: "paused", note: null },
     ]);
   });
 
@@ -265,7 +247,6 @@ describe("what Health draws of the snapshot (C10.1, S12.10; the design, section 
       ["hosts", '"hosts": [{"host": "hera", "reachable": true, "since": "2026-11-07T15:00:00.000Z", "open_items": 3, "blocking_items": 1}]'],
       ["sources", '"sources": {"catalog": "ok"}'],
       ["writes", '"writes": {"enabled": true, "kill_switch": false, ' + BREAKER_AT_REST + ', "paused": []}'],
-      ["router", '"router_copy": {"commit": null, "approved_at": null, "commits_since": 0, "files_changed": 0, "drift": false}'],
       ["notifier", '"notifier": {"state": "off", "since": null, "sent_today": 0, "limit": 500, "mode": "normal"}'],
       ["executors", '"executors": {"router": 2}'],
     ];
@@ -281,7 +262,7 @@ describe("what Health draws of the snapshot (C10.1, S12.10; the design, section 
       .toEqual({ key: "missed_menus", label: "Menus missed today", value: "2", note: null });
     // A reachable host names no time, whatever the snapshot gives.
     expect(row(screen(only(blocks[2]?.[1] ?? "")), "hosts", "host:hera").value).toBe("reachable \u00B7 3 open \u00B7 1 blocking");
-    expect(section(screen(only(blocks[7]?.[1] ?? "")), "executors").rows).toEqual([{ key: "executor:router", label: "router", value: "2", note: null }]);
+    expect(section(screen(only(blocks[6]?.[1] ?? "")), "executors").rows).toEqual([{ key: "executor:router", label: "router", value: "2", note: null }]);
   });
 
   // `dated` (the ruling F24): each time of a row and of an alarm carries its
@@ -291,18 +272,16 @@ describe("what Health draws of the snapshot (C10.1, S12.10; the design, section 
       '"gateway": {"env": "prod", "commit": null, "started_at": "2026-11-06T15:00:00.000Z"}',
       '"scanner": {"last_pass_at": "2026-11-06T22:19:25.000Z", "last_pass_ok": false, "silent_s": 86440, "hosts_ok": [], "hosts_failed": []}',
       '"hosts": [{"host": "clio", "reachable": false, "since": "2026-11-06T21:02:00.000Z", "open_items": 0, "blocking_items": 0}]',
-      '"writes": {"enabled": false, "kill_switch": false, "breaker": {"tripped": true, "since": "2026-11-06T22:02:00.000Z", "cause": "typed_rate"}, '
-        + '"paused": [{"path": "router", "cause": "router_drift", "since": "2026-11-05T22:02:00.000Z"}]}',
-      '"router_copy": {"commit": null, "approved_at": "2026-10-31T19:00:00.000Z", "commits_since": 0, "files_changed": 0, "drift": true}',
+      '"writes": {"enabled": false, "kill_switch": false, "breaker": {"tripped": true, "since": "2026-11-06T22:02:00.000Z", "cause": "typed_rate"}}',
       '"notifier": {"state": "down", "since": "2026-11-06T22:02:00.000Z", "sent_today": 0, "limit": 500, "mode": "normal"}'));
     expect([row(s, "gateway", "started").value, row(s, "scanner", "last_pass").value, row(s, "hosts", "host:clio").value, row(s, "writes", "breaker").value,
-      row(s, "writes", "paused:router").value, row(s, "router", "approved").value, row(s, "notifier", "state").value])
+      row(s, "notifier", "state").value])
       .toEqual(["6 Nov 07:00", "6 Nov 14:19:25", "unreachable since 6 Nov 13:02 \u00B7 0 open \u00B7 0 blocking", "tripped since 6 Nov 14:02: typed_rate",
-        "paused since 5 Nov 14:02: router_drift", "31 Oct 12:00", "down since 6 Nov 14:02"]);
-    expect([row(s, "scanner", "ok").value, row(s, "scanner", "silent").value, row(s, "router", "drift").value]).toEqual(["No", "86440 s", "Yes"]);
+        "down since 6 Nov 14:02"]);
+    expect([row(s, "scanner", "ok").value, row(s, "scanner", "silent").value]).toEqual(["No", "86440 s"]);
     // The days are the zone's own: 15:00Z on the 7th is the 8th in Tokyo, as T0 is, and the time alone stands.
     const tokyo = screen(HEALTH, { timeZone: "Asia/Tokyo" });
-    expect([row(tokyo, "gateway", "started").value, row(tokyo, "router", "approved").value, tokyo.asOf]).toEqual(["00:00", "05:00", "as of 07:20:05"]);
+    expect([row(tokyo, "gateway", "started").value, tokyo.asOf]).toEqual(["00:00", "as of 07:20:05"]);
     const utc = screen(HEALTH, { timeZone: "UTC", nowMs: T0 + 2 * 3_600_000 });
     expect([row(utc, "gateway", "started").value, row(utc, "scanner", "last_pass").value, utc.asOf]).toEqual(["7 Nov 15:00", "7 Nov 22:19:25", "as of 22:20:05"]);
   });
@@ -373,50 +352,13 @@ describe("FreshnessAndBuildContractTests.swift", () => {
   // the Swift's own, on the members that give the dash.
   it("theHealthViewsNullFieldsReadAsADash", () => {
     const s = screen(sampleWith("health-nulls"));
-    expect([row(s, "gateway", "commit").value, row(s, "scanner", "last_pass").value, row(s, "scanner", "ok").value, row(s, "scanner", "silent").value,
-      row(s, "router", "commit").value, row(s, "router", "approved").value, row(s, "router", "capabilities").value]).toEqual(Array(7).fill("\u2014"));
+    expect([row(s, "gateway", "commit").value, row(s, "scanner", "last_pass").value, row(s, "scanner", "ok").value, row(s, "scanner", "silent").value]).toEqual(Array(4).fill("\u2014"));
     expect(L.noValue).toBe("\u2014");
     expect([L.shortCommit(null), L.shortCommit("2f9b1d6aa")]).toEqual(["\u2014", "2f9b1d6"]);
     expect([L.seconds(null), L.seconds(40)]).toEqual(["\u2014", "40 s"]);
     expect([L.yesOrNo(null), L.yesOrNo(true), L.yesOrNo(false)]).toEqual(["\u2014", "Yes", "No"]);
   });
 
-});
-
-
-describe("HandoverWireContractTests.swift", () => {
-  // The Swift's `Lines.handover` is no member here: the word is held by the
-  // line that carries it. Its three copies built as values are read here from
-  // the JSON that names the same capabilities.
-  it("theCopysSixthMarkerReadsFalseWhenAbsentAndIsNamedLast", () => {
-    const six = copyWith('{"r1":true,"r2":true,"r6":true,"r8":true,"no_then_chat":true,"handover":true}');   // C10.1's example
-    expect(six.router_copy?.capabilities).toEqual({ r1: true, r2: true, r6: true, r8: true, no_then_chat: true, handover: true });
-    expect(capabilitiesShown(six)).toBe("R1 R2 R6 R8 Handover");
-    const five = copyWith('{"r1":true,"r2":true,"r6":true,"r8":true,"no_then_chat":true}');
-    expect(five.router_copy?.capabilities?.handover).toBe(false);
-    expect(capabilitiesShown(five)).toBe("R1 R2 R6 R8");
-    const seven = copyWith('{"r1":true,"r2":true,"r6":true,"r8":true,"no_then_chat":true,"handover":true,"r9":true}');
-    expect(seven.router_copy?.capabilities).toEqual(six.router_copy?.capabilities);   // a key this client does not know is read past
-    expect(capabilitiesShown(copyWith('{"r1":true,"r2":true,"r6":true,"r8":true,"handover":true}'))).toBe("R1 R2 R6 R8 (answers only) Handover");
-    expect(capabilitiesShown(copyWith('{"r1":false,"r2":false,"r6":false,"r8":false,"handover":true}'))).toBe("Handover");
-    expect(capabilitiesShown(copyWith('{"r1":false,"r2":false,"r6":false,"r8":false}'))).toBe(L.noValue);
-  });
-});
-
-describe("DialogWireContractTests.swift", () => {
-  it("routerCapabilitiesDecodeAndAreAbsentAsNil", () => {
-    const copy = copyWith('{"r1":true,"r2":true,"r6":false,"r8":true}');
-    expect(copy.router_copy?.capabilities).toEqual({ r1: true, r2: true, r6: false, r8: true, no_then_chat: false, handover: false });
-    expect(copy.router_copy?.capabilities?.no_then_chat).toBe(false);                 // a four-key copy fails closed
-    expect(capabilitiesShown(copy)).toBe("R1 R2 R8 (answers only)");
-    const five = copyWith('{"r1":true,"r2":true,"r6":true,"r8":true,"no_then_chat":true}');
-    expect(five.router_copy?.capabilities).toEqual({ r1: true, r2: true, r6: true, r8: true, no_then_chat: true, handover: false });
-    expect(capabilitiesShown(five)).toBe("R1 R2 R6 R8");
-    const old = copyWith(null);
-    expect(old.router_copy).not.toBeNull();
-    expect(old.router_copy?.capabilities).toBeNull();
-    expect(capabilitiesShown(old)).toBe("\u2014");
-  });
 });
 
 // C10.1 `unread_sessions` (the lead's brief of 2026-12-04): the sessions whose own questions hera cannot read now. Health

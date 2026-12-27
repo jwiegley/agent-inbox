@@ -4,7 +4,7 @@ from pathlib import Path
 from agent_inbox.executors.steward import answer_text, send_steward_answer, settle
 from agent_inbox.readers.stewards import StewardReader, parse_status
 from agent_inbox.model import blank_item
-from tests.helpers import STOOD, run, make_ctx, fake_runner, records, cut_off
+from tests.helpers import POLL, STOOD, run, make_ctx, fake_runner, records, cut_off
 from tests.helpers import scripted_polls  # noqa: F401  (autouse: this file scripts what a poll answers)
 
 FIX = Path(__file__).parent / "fixtures/conductor"
@@ -72,11 +72,9 @@ from agent_inbox.context import Context
 from agent_inbox.engine import Engine
 from agent_inbox.executors import conductor
 from agent_inbox.executors.steward import sent_answer
-from agent_inbox.launch import LAUNCHER
 from agent_inbox.model import option
 from agent_inbox.readers.catalog import Catalog, parse_session
 from agent_inbox.readers.run import RunResult
-from agent_inbox.routercopy import COPY_KEY
 from agent_inbox.store import get_item, open_items, put_item, txn
 from tests.fakes import FIXTURES, FakeSources
 from tests.helpers import CTX_NOW, client_for, enrol, signed
@@ -91,7 +89,6 @@ SIG = {"keyid": f"{DEVICE}.sig", "signature": "inbox=:c2lnbmF0dXJl:",
        "content_digest": "sha-256=:ZGlnZXN0:"}
 SENT = {"success": True, "tagged": False, "submitted": True}  # `submitted`: the coordinator's ruling on Task 40, in 40d
 PENDING = {"outcome": "pending", "state": {"cursor": 1}}
-IDENTITY = {"session": SID, "tool": "claude"}
 SESSIONS = {s.id: s for s in (parse_session(r, "hera", None) for r in json.loads((FIXTURES / "catalog_list.json").read_text()))}
 STATUS_AFTER = "20261107T222500Z tick=15 open=2 active=1 waiting-john=1 last-post=20261107T220000Z doorbell=ok\n"
 
@@ -100,12 +97,12 @@ def result(reply) -> RunResult:
     return RunResult(0, json.loads(stdout), len(stdout), hashlib.sha256(stdout).hexdigest(), False)
 
 def answering(calls, *, sent=SENT, transcript=PENDING, during=None):
-    """A stand-in for `run_json`: the launcher's `identity` and `transcript` answered with IDENTITY and `transcript`,
+    """A stand-in for `run_json`: a scripted poll answered with `transcript`,
     agent-deck's send with `sent`, a reply or a whole RunResult, after `during` runs, as a write landing while the send
     is made. Each call is recorded as `(argv, stdin)`."""
     async def runner(argv, *, stdin=None, timeout, env=None):
         calls.append((list(argv), stdin))
-        if str(LAUNCHER) in argv:
+        if argv[0] == POLL:
             return result(transcript)
         if "output" in argv:
             return result(STOOD)
@@ -300,8 +297,6 @@ from tests.test_redelivery import turn  # noqa: E402
 def no_copy(ctx):
     """The context with no copy approved; and its
     runner one that answers agent-deck's send and its `session output` alone, the launcher never."""
-    with txn(ctx.db):
-        ctx.db.execute("DELETE FROM meta WHERE key = ?", (COPY_KEY,))
     own_way(ctx)
 
 
@@ -316,7 +311,7 @@ def test_with_no_copy_the_gateway_types_the_answer_itself(tmp_path):
     got = run(send_steward_answer(ctx, get_item(ctx.db, STQ), answer))
     assert got == {"state": "sent", "code": None, "text": "Sent to nix-steward", "at": ts(CTX_NOW)}
     assert typed(ctx) == ["nix-4 B only if CI passes"]              # the steward's own grammar (C8.6), typed once
-    assert not any(str(LAUNCHER) in argv for argv, _ in ctx.calls)  # and nothing of the director's was called
+    assert not any(argv[0] == POLL for argv, _ in ctx.calls)  # and nothing of the director's was called
     (send,) = send_rows_of(ctx)
     assert (send["op"], send["item_id"], send["state"], json.loads(send["baseline"])["own_way"]) == (
         "answer", STQ, "sent", True)

@@ -5,7 +5,7 @@ from agent_inbox.api.app import build_app
 from agent_inbox.executors.conductor import send_argv, match_replies
 from agent_inbox.model import blank_item
 from agent_inbox.store import put_item, get_messages
-from tests.helpers import run, client_for, signed, make_ctx, enrol, fake_runner, records, cut_off, STOOD
+from tests.helpers import run, client_for, signed, make_ctx, enrol, fake_runner, records, cut_off, POLL, STOOD
 from tests.helpers import scripted_polls  # noqa: F401  (autouse: this file scripts what a poll answers)
 
 NOW = 1794090010
@@ -124,16 +124,13 @@ def test_steward_calls_type_the_grammar(tmp_path, path, payload, text):
 # Beyond the brief: the send's argv and its checks before agent-deck is called; what agent-deck's answer makes of a
 # send; the baseline, the prompt and the records; the fresh-context divider; John's message by the conductor route;
 # `POST /v1/chats`; More, Drop, Digest and D-n undo, their checks, holds and records; the replies, their chats and the
-# engine's tick; and the launcher's `identity`.
+# engine's tick.
 
 import asyncio
 import dataclasses
 import hashlib
 import logging
 import sqlite3
-import subprocess
-import sys
-import textwrap
 
 from agent_inbox import ids
 from agent_inbox.limits import TYPED_BURST  # the device's burst of typed operations (§13.9; CC-146)
@@ -141,7 +138,6 @@ from agent_inbox.clock import ts
 from agent_inbox.engine import Engine
 from agent_inbox.executors import conductor
 from agent_inbox.executors.conductor import send
-from agent_inbox.launch import LAUNCHER
 from agent_inbox.lifecycle import close, reopen
 from agent_inbox.readers.catalog import Catalog
 from agent_inbox.readers.run import RunResult
@@ -153,7 +149,6 @@ SID = "5e6f7a8b-1794003600"
 STQ = "stq:nix-steward:nix-4"
 MID = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
 OTHER_MID = "5d3e0b2f-9c4e-4a7b-8d2f-3e4f5a6b7c8d"
-IDENTITY = {"session": SID, "tool": "claude", "thread": "native-1"}
 PENDING = {"outcome": "pending", "state": {"cursor": 1}}
 STOOD_AT = {"at": 1794088800.0, "version": None}  # the baseline that STOOD makes: the last response's time
 # typed now, and refused untyped while no input prompt shows (the coordinator's ruling on Task 40, in 40d)
@@ -196,14 +191,14 @@ def delivery_failed(delivery, error):
 NO_KEYS_TYPED = "input prompt unavailable; no keys typed"  # the prompt guard's refusal before its first batch
 
 
-def answering(calls, *, sent=SENT, identity=IDENTITY, transcript=PENDING):
-    """A stand-in for `run_json` that records each call as `(argv, stdin)`, answers the launcher's `identity` and
-    `transcript` with `identity` and `transcript`, and agent-deck's send with `sent`, a reply or a whole RunResult (an
+def answering(calls, *, sent=SENT, transcript=PENDING):
+    """A stand-in for `run_json` that records each call as `(argv, stdin)`, answers a scripted poll (`scripted_poll`)
+    with `transcript`, and agent-deck's send with `sent`, a reply or a whole RunResult (an
     exit other than 0, a timeout). Any other call is a KeyError, the test's mistake."""
     async def runner(argv, *, stdin=None, timeout, env=None):
         calls.append((list(argv), stdin))
-        if str(LAUNCHER) in argv:
-            reply = {"identity": identity, "transcript": transcript}[argv[-1]]
+        if argv[0] == POLL:
+            reply = transcript
         elif argv[1:3] == ["session", "send"] or argv[3:5] == ["session", "send"]:
             reply = sent
         elif argv[1:3] == ["session", "output"] or argv[3:5] == ["session", "output"]:
@@ -215,8 +210,8 @@ def answering(calls, *, sent=SENT, identity=IDENTITY, transcript=PENDING):
 
 
 def launched(ctx, sub):
-    """The launcher's calls of `sub`, each its stdin as JSON."""
-    return [json.loads(call[1]) for call in ctx.calls if str(LAUNCHER) in call[0] and call[0][-1] == sub]
+    """The scripted calls of `sub`, each its stdin as JSON."""
+    return [json.loads(call[1]) for call in ctx.calls if call[0][0] == POLL and call[0][-1] == sub]
 
 
 def rows(ctx):
@@ -418,7 +413,7 @@ def test_the_sends_to_one_session_are_made_one_at_a_time(tmp_path):
     ctx, _ = setup(tmp_path)
     started, release, order = asyncio.Event(), asyncio.Event(), []
     async def runner(argv, *, stdin=None, timeout, env=None):
-        if str(LAUNCHER) in argv:
+        if argv[0] == POLL:
             return result(PENDING)
         if "output" in argv:
             return result(STOOD)
@@ -609,7 +604,7 @@ def test_a_positron_conductors_chat_withholds_its_messages_in_every_event(tmp_pa
     run(relisted(ctx, conductors=[conductor_row("director", "9b8a7c6d-1794005000")],
                  others={"9b8a7c6d-1794005000": {"conductor_name": "director"}}))
     chat_id = "chat:9b8a7c6d-1794005000"
-    ctx.run = answering(ctx.calls, identity={**IDENTITY, "session": "9b8a7c6d-1794005000"})
+    ctx.run = answering(ctx.calls)
     async def go():
         async with client_for(build_app(ctx)) as c:
             await post(c, d, "/v1/chats", {"session": "9b8a7c6d-1794005000"})
@@ -1049,9 +1044,9 @@ def test_a_pending_poll_keeps_its_new_state_and_the_next_poll_goes_on_from_it(tm
     assert polls == [STOOD_AT, {"cursor": 5, "prompt": "x"}]
 
 
-def test_a_poll_the_copy_holds_ends_the_row_and_one_the_launcher_failed_is_read_again(tmp_path):
+def test_a_poll_the_copy_holds_ends_the_row_and_one_that_failed_is_read_again(tmp_path):
     ctx, d = sent_message(tmp_path)
-    ctx.run = answering(ctx.calls, transcript={"outcome": "held", "reason": "launcher_failed"})
+    ctx.run = answering(ctx.calls, transcript={"outcome": "held", "reason": "unread"})
     assert run(match_replies(ctx, NOW + 5)) == 0 and rows(ctx)[0]["state"] == "sent"
     held = {"outcome": "held", "reason": "Conversation changed or completion evidence unavailable: A different human "
                                          "prompt was accepted"}
@@ -1223,73 +1218,6 @@ def test_a_failure_matching_replies_loses_no_tick(tmp_path, caplog, monkeypatch)
     assert [e["error"] for e in logged if e["event"] == "engine.replies_failed"] == ["operationalerror"]
 
 
-# The launcher's `identity` (C8.3): the copy's own `identity_for`, from agent-deck's own row of the session.
-
-IDENTITY_STUBS = {
-    "monitor_sessions.py": textwrap.dedent('''\
-        from pathlib import Path
-        CWD = Path(__file__).resolve().parent
-        STATE = CWD / "state.json"
-        LOG = CWD / "task-log.md"
-        LISTED = [{"id": "0a1b2c3d-1794000000", "tool": "claude"},
-                  {"id": "5e6f7a8b-1794003600", "tool": "claude", "tmux_session": "agentdeck_nix",
-                   "claude_session_id": "native-1", "runtime_generation": 7, "command": "export KEY=x && claude"}]
-        def load_json_cmd(args, timeout=20):
-            assert args == ["agent-deck", "list", "--json"]
-            return {"sessions": LISTED}
-        def listify(obj):
-            return obj["sessions"]
-        def id_of(session):
-            return str(session.get("id") or "")
-        def configured_remote_map():
-            return {"andoria-08": {"name": "andoria-08", "host": "andoria-08.lan"}}
-        def direct_remote_sessions(remote, cfg):
-            if cfg is None:
-                return [], [{"where": remote, "error": "unknown remote"}]
-            return [{"id": "9b8a7c6d-1794005000", "tool": "codex", "_direct_host": cfg["host"]}], []
-        '''),
-    "discord_qna.py": "from pathlib import Path\nROOT = Path(__file__).resolve().parent\nDB = ROOT / 'q.sqlite3'\n",
-    "direct_threads.py": textwrap.dedent('''\
-        from pathlib import Path
-        ROOT = Path(__file__).resolve().parent
-        DB = ROOT / "d.sqlite3"
-        def identity_for(where, session):
-            return {"session": session["id"], "tool": session.get("tool"), "target": session.get("tmux_session"),
-                    "thread": session.get("claude_session_id"), "host": session.get("_direct_host"),
-                    "remote": where.split("/", 1)[0],
-                    "runtime": {"runtime_generation": session.get("runtime_generation")}, "pane": "%1:4242:$1"}
-        '''),
-}
-
-
-def identity_launch(tmp_path, payload):
-    code = tmp_path / "copy" / "director"
-    code.mkdir(parents=True)
-    for name, text in IDENTITY_STUBS.items():
-        (code / name).write_text(text)
-    data = tmp_path / "live"
-    data.mkdir()
-    return subprocess.run([sys.executable, "-I", "-B", str(LAUNCHER), "--code", str(code), "--data", str(data),
-                           "identity"], input=json.dumps(payload), capture_output=True, text=True, timeout=30)
-
-
-def test_the_launchers_identity_is_the_copys_from_agent_decks_own_row_of_the_session(tmp_path):
-    out = identity_launch(tmp_path, {"where": "local/conductor-nix-steward", "session": {"id": SID}})
-    assert out.returncode == 0 and json.loads(out.stdout) == {
-        "session": SID, "tool": "claude", "target": "agentdeck_nix", "thread": "native-1", "host": None,
-        "remote": "local", "runtime": {"runtime_generation": 7}, "pane": "%1:4242:$1"}
-    remote = identity_launch(tmp_path / "remote",
-                             {"where": "andoria-08/worker", "session": {"id": "9b8a7c6d-1794005000"}})
-    assert remote.returncode == 0 and json.loads(remote.stdout)["host"] == "andoria-08.lan"
-
-
-@pytest.mark.parametrize("payload", [{"where": "local/gone", "session": {"id": "0f0f0f0f-1794000000"}},
-                                     {"where": "elsewhere/x", "session": {"id": "9b8a7c6d-1794005000"}}])
-def test_the_launchers_identity_for_a_session_not_listed_prints_nothing(tmp_path, payload):
-    out = identity_launch(tmp_path, payload)
-    assert out.returncode != 0 and out.stdout == ""
-
-
 # The review of Task 34: the hold of a steward call, or of a chat message, holds no item, so its end, an undo or a drop,
 # leaves the item or chat that another write holds meanwhile as that write left it.
 
@@ -1405,11 +1333,11 @@ UNCERTAIN_LINE = "Held: input may have landed; check the session"
 
 
 def blocked(ctx, started, release, reply=SENT):
-    """A runner whose agent-deck send waits for `release`, `started` set once it is called; the launcher's reads are
+    """A runner whose agent-deck send waits for `release`, `started` set once it is called; the scripted polls are
     answered at once. Each call is recorded as `answering` records it."""
     async def runner(argv, *, stdin=None, timeout, env=None):
         ctx.calls.append((list(argv), stdin))
-        if str(LAUNCHER) in argv:
+        if argv[0] == POLL:
             return result(PENDING)
         if "output" in argv:
             return result(STOOD)
@@ -1484,7 +1412,7 @@ def test_a_steward_call_cut_off_before_its_settle_is_recorded_as_far_as_its_row_
 def test_a_send_whose_call_fails_after_its_row_is_settled_uncertain_at_the_next_tick(tmp_path):
     ctx, d = setup(tmp_path)
     async def runner(argv, *, stdin=None, timeout, env=None):
-        if str(LAUNCHER) in argv:
+        if argv[0] == POLL:
             return result(PENDING)
         if "output" in argv:
             return result(STOOD)
@@ -1690,8 +1618,8 @@ def test_a_message_settled_elsewhere_while_its_send_was_in_flight_keeps_what_it_
 
 
 # The coordinator's rulings on Task 34 (applied in Task 35c): the replies' polls are bounded, a reply waited for an hour
-# ends the row held, and a launcher that keeps failing is tried once a minute; a steward call's text is made when its
-# hold falls due; the fresh-context divider stands before John's message; the copy's files are checked at the call;
+# ends the row held, and a read that keeps failing is tried once a minute; a steward call's text is made when its
+# hold falls due; the fresh-context divider stands before John's message;
 # the flight's age is the monotonic clock's; and a send's row names its hold and its device.
 
 from agent_inbox.clock import parse_ts
@@ -1746,11 +1674,11 @@ def ticked_at(ctx, at):
     return run(match_replies(ctx, ctx.clock.now()))
 
 
-def test_a_poll_the_launcher_failed_is_made_again_once_a_minute(tmp_path):
+def test_a_poll_that_failed_is_made_again_once_a_minute(tmp_path):
     # Amended for the coordinator's ruling on Task 35c (in 40d): the minute is the monotonic clock's, which the
     # FakeClock moves only by `advance`.
     ctx, _ = sent_message(tmp_path)
-    ctx.run = answering(ctx.calls, transcript={"outcome": "held", "reason": "launcher_failed"})
+    ctx.run = answering(ctx.calls, transcript={"outcome": "held", "reason": "unread"})
     for at in (5, 10, 30, 64):
         assert ticked_at(ctx, at) == 0
     assert len(polls(ctx)) == 1 and rows(ctx)[0]["state"] == "sent"
@@ -1772,7 +1700,7 @@ from agent_inbox.executors.conductor import conductor_name_of, conductor_of
 
 def test_a_failed_poll_is_paced_on_the_monotonic_clock_across_a_backward_step_of_the_wall_clock(tmp_path):
     ctx, _ = sent_message(tmp_path)
-    ctx.run = answering(ctx.calls, transcript={"outcome": "held", "reason": "launcher_failed"})
+    ctx.run = answering(ctx.calls, transcript={"outcome": "held", "reason": "unread"})
     assert ticked_at(ctx, 5) == 0 and len(polls(ctx)) == 1
     ctx.clock.t -= 600  # the wall clock steps back, as an NTP step does; the monotonic clock does not
     ctx.clock.advance(59)
@@ -1912,7 +1840,7 @@ def slowed(calls, delay):
     """`answering`, whose agent-deck send answers only `delay` seconds after it is called, as a real one types."""
     answer = answering(calls)
     async def runner(argv, *, stdin=None, timeout, env=None):
-        if str(LAUNCHER) not in argv:
+        if argv[0] != POLL:
             await asyncio.sleep(delay)
         return await answer(argv, stdin=stdin, timeout=timeout, env=env)
     return runner
@@ -2264,9 +2192,9 @@ def test_a_late_poll_that_the_copy_holds_ends_the_rows_polls(tmp_path):
     assert messages(ctx)[0]["delivery"]["state"] == "held_no_reply"
 
 
-def test_a_poll_the_launcher_failed_past_the_hour_is_polled_again_later(tmp_path):
+def test_a_poll_that_failed_past_the_hour_is_polled_again_later(tmp_path):
     ctx, _ = sent_message(tmp_path)
-    ctx.run = answering(ctx.calls, transcript={"outcome": "held", "reason": "launcher_failed"})
+    ctx.run = answering(ctx.calls, transcript={"outcome": "held", "reason": "unread"})
     assert ticked_at(ctx, 3660) == 0 and rows(ctx)[0]["state"] == "held"
     ctx.run = answering(ctx.calls, transcript=completed("Back."))
     assert ticked_at(ctx, 3960) == 1 and rows(ctx)[0]["state"] == "replied"
@@ -2308,18 +2236,6 @@ REMOTE = "5e6f7a8b-1794000000"  # andoria-08's andoria-job
 WORKER_CHAT = f"chat:{WORKER}"
 
 
-def direct(calls, *, sent=SENT, transcript=PENDING):
-    """`answering`, its identity the copy's for whichever session the launcher is asked of, so that a send to any
-    session of the fleet has one."""
-    plain = answering(calls, sent=sent, transcript=transcript)
-    async def runner(argv, *, stdin=None, timeout, env=None):
-        if str(LAUNCHER) in argv and argv[-1] == "identity":
-            calls.append((list(argv), stdin))
-            return result({**IDENTITY, "session": json.loads(stdin)["session"]["id"]})
-        return await plain(argv, stdin=stdin, timeout=timeout, env=env)
-    return runner
-
-
 async def fleet(ctx, *, worker=None, moved=False):
     """The context's catalog read again: hera's listing with its worker retitled `ingest-worker-3` and given `worker`'s
     fields, and the remote andoria-08 listing `andoria-job`, and the worker too when `moved`."""
@@ -2339,7 +2255,7 @@ async def fleet(ctx, *, worker=None, moved=False):
 def direct_setup(tmp_path, **sent):
     """A context whose catalog lists the worker on hera and andoria-job on andoria-08, agent-deck answering `sent`."""
     ctx, d = setup(tmp_path)
-    ctx.run = direct(ctx.calls, **sent)
+    ctx.run = answering(ctx.calls, **sent)
     run(fleet(ctx))
     return ctx, d
 

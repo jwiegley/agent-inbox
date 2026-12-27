@@ -1,8 +1,8 @@
 # gateway/tests/test_e2e_2d.py
 """Phase 2D's paths, end to end on the fixture fleet (the phase's Tasks 2, 4 and 11), on tests/test_e2e_dialog.py's own
-scene: the fleet up on the director's commit that AGENT_INBOX_DIALOG_COMMIT names, scanned once, and the development
+scene: the fleet up, scanned once, and the development
 gateway's context over it (`dialog`), the engine begun and a device enrolled (`begin`), and each wait made by ticking
-the engine until what is waited for stands (`ticked`). Each test skips while that commit is not named."""
+the engine until what is waited for stands (`ticked`)."""
 import dataclasses
 import json
 import os

@@ -13,8 +13,7 @@ from agent_inbox.api.app import build_app
 from agent_inbox.executors import conductor
 from agent_inbox.executors.conductor import match_replies, reply_of
 from agent_inbox.readers.run import RunResult
-from agent_inbox.routercopy import COPY_KEY
-from agent_inbox.store import get_item, txn
+from agent_inbox.store import get_item
 from tests.helpers import client_for, run
 from tests.test_claudenative import CLAUDE_ID, asst, prompt
 from tests.test_claudenative import text as said_block
@@ -39,8 +38,6 @@ def calls(ctx):
 def no_copy(tmp_path):
     ctx, d = setup(tmp_path)
     steward_file(ctx, "DECISIONS.md", append=JOHNS)
-    with txn(ctx.db):
-        ctx.db.execute("DELETE FROM meta WHERE key = ?", (COPY_KEY,))
     own_way(ctx)
     return ctx, d
 

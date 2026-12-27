@@ -45,7 +45,6 @@ def test_config_values_and_paths(tmp_path):
     assert cfg.store_path == tmp_path / "inbox.sqlite3"
     assert cfg.kill_switch_path == tmp_path / "WRITES-DISABLED"
     assert cfg.conductor_dir == Path.home() / ".local/share/agent-deck/conductor"
-    assert cfg.conductor_python == cfg.conductor_dir / "venv/bin/python3"
     assert cfg.positron_hosts == ()
     dev = load_config("dev", state_dir=tmp_path)
     assert (dev.env, dev.port, dev.factor) == ("dev", 7444, "none")
@@ -124,7 +123,7 @@ def test_default_state_directories_and_derived_paths(tmp_path, monkeypatch):
         d.mkdir(parents=True); write_toml(d)
         cfg = load_config(env)
         assert cfg.state_dir == d
-        assert (cfg.router_copy_dir, cfg.bin_dir, cfg.log_path) == (d / "router", d / "bin", d / "gateway.log")
+        assert (cfg.bin_dir, cfg.log_path) == (d / "bin", d / "gateway.log")
     with pytest.raises(dataclasses.FrozenInstanceError):
         cfg.port = 1
 
@@ -139,7 +138,6 @@ def test_optional_keys_and_their_defaults(tmp_path):
     cfg = load_config("prod", state_dir=tmp_path)
     assert (cfg.name, cfg.port, cfg.tz, cfg.positron_hosts) == ("hera-test", 8443, "UTC", ("andoria-08", "andoria-t2"))
     assert cfg.conductor_dir == Path.home() / "conductor"
-    assert cfg.conductor_python == cfg.conductor_dir / "venv/bin/python3"
     assert (cfg.agent_deck, cfg.remote_delivery_proven) == ("/opt/bin/agent-deck", True)
 
 # The dashboard's Task 6 (C3.7): `agent_mail` is the agent-mail command, gateway.toml's in production and the fixture
@@ -544,13 +542,11 @@ def test_disable_and_enable_take_the_switch_from_the_state_directory_whatever_ga
 # line and exits 2, before anything is asked or written.
 @pytest.mark.parametrize("made,opened", [("prod", "dev"), ("dev", "prod")])
 def test_a_store_made_by_one_environment_is_refused_by_the_other(tmp_path, monkeypatch, capsys, made, opened):
-    # a conductor of the test's own, so that no refusal that failed could lead approve-router to the live one
     write_toml(tmp_path, REQUIRED_KEYS + f'conductor_dir = "{tmp_path / "conductor"}"\n')
     assert main(["--env", made, "--state-dir", str(tmp_path), "audit", "verify"]) == 0
     capsys.readouterr()
     monkeypatch.setattr(cli, "factor_for", lambda cfg, on_mismatch=None: pytest.fail("the factor was asked for"))
-    for command in (["audit", "verify"], ["pair", "--name", "iPhone"], ["revoke", "ffffffffffff"], ["devices"],
-                    ["approve-router"]):
+    for command in (["audit", "verify"], ["pair", "--name", "iPhone"], ["revoke", "ffffffffffff"], ["devices"]):
         assert main(["--env", opened, "--state-dir", str(tmp_path), *command]) == 2, command
         assert capsys.readouterr() == ("", f"agent-inbox: the store {tmp_path / 'inbox.sqlite3'} is the {made} "
                                            f"gateway's, not the {opened} gateway's: give --env {made}, or the "

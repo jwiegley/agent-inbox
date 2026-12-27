@@ -316,10 +316,10 @@ describe("HistorySearchTests.swift", () => {
 describe("a search's state, what the cases above leave open", () => {
   // W7's Task 27: the one reader of a failed call's line (`failedLine` of
   // item/answerFlow.ts, beside the flow's `call`, the one place a failed call
-  // is read), which the search, the history's pages, the Fleet and the
-  // router review each wrote out word for word. It gives hera's own reason
+  // is read), which the search, the history's pages and the Fleet
+  // each wrote out word for word. It gives hera's own reason
   // as it stands, and null for every other failure, whose line is the
-  // caller's to choose: the connection's, for all four.
+  // caller's to choose: the connection's, for all three.
   it("theOneReaderOfAFailedCallGivesHerasOwnReasonOrNone", () => {
     const body = decodeRefusal(parseJson('{"error":{"code":"unauthorized","reason":"Not allowed.","args":{}}}'));
     expect(failedLine({ type: "refused", status: 403, refusal: body })).toBe("Not allowed.");

@@ -142,7 +142,7 @@ describe("what the palette finds (S11; section 8)", () => {
         expect(actions.some((entry) => entry.id === "action-Back"), screen).toBe(backGoes);
       }
     }
-    // On Health's root, and under the router review pushed over it, from which Back goes.
+    // On Health's root, and where Back goes.
     expect(idsOf(paletteFound(shown({ screen: "health" })), "actions")).toEqual(["action-Inbox", "action-Read", "action-Fleet", "action-Search", "action-Key map", "action-Undo"]);
     expect(idsOf(paletteFound(shown({ screen: "health", backGoes: true })), "actions"))
       .toEqual(["action-Inbox", "action-Read", "action-Fleet", "action-Back", "action-Search", "action-Key map", "action-Undo"]);
@@ -184,7 +184,7 @@ describe("what the palette finds (S11; section 8)", () => {
 });
 
 describe("the palette as one value (section 8)", () => {
-  // On Health under the router review, from which Back goes: seven actions.
+  // On Health, where Back goes: seven actions.
   const found = paletteFound(shown({ screen: "health", backGoes: true }));
 
   it("theSectionsStandInTheirOrderEachUnderItsLineAndOneWithNoEntryIsLeftOut", () => {

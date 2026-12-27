@@ -253,7 +253,7 @@ export interface ChatDeps {
   // (chat/standing.ts): told of each refusal of a send of this chat's, and
   // asked, for each drawing, why a send would be refused now. A model given
   // none holds to no refusal past its line.
-  standing?: { note: (refusal: Refusal, status: number, route: string | null) => void; reason: (route: string | null) => string | null };
+  standing?: { note: (refusal: Refusal, status: number) => void; reason: () => string | null };
 }
 
 // What stands under the composer (S7.2, S6.4).
@@ -1210,7 +1210,7 @@ export class ChatModel {
       if (reply.type === "accepted") flow.track(reply.value, this.#chat, () => undefined);
       if (this.#closed) return;
       if (reply.type === "refused") {
-        this.#deps.standing?.note(reply.refusal, reply.status, this.#chat.chat?.route ?? null);
+        this.#deps.standing?.note(reply.refusal, reply.status);
         this.#setSendLine(reply.refusal.error.reason);
         // A Send again that hera refuses for a chat that takes no text now, as a message is refused for it (`#refused`).
         this.#paneRefused = isHerasOwn(reply.refusal) && TAKES_NO_TEXT.has(reply.refusal.error.code);
@@ -1577,7 +1577,7 @@ export class ChatModel {
   // never see: they stay with him as `stays` says. A text of a personal
   // chat's composer is taken as ever: it stands in the stored draft still.
   #refused(message: Outgoing, refusal: Refusal, status: number): Outgoing | null {
-    this.#deps.standing?.note(refusal, status, this.#chat.chat?.route ?? null);
+    this.#deps.standing?.note(refusal, status);
     if (!bindsNothing(refusal, status)) this.#keepText(message);
     const error = refusal.error;
     const again = confirmedCommand(message, refusal);
@@ -2487,7 +2487,7 @@ export class ChatModel {
   // says nothing, where the model was given no record, and once the model
   // is closed.
   #standing(): string | null {
-    return this.#closed ? null : this.#deps.standing?.reason(this.#chat.chat?.route ?? null) ?? null;
+    return this.#closed ? null : this.#deps.standing?.reason() ?? null;
   }
 
   // The view

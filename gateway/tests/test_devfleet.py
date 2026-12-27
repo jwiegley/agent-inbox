@@ -4,8 +4,7 @@ from pathlib import Path
 import pytest
 from agent_inbox.config import load_config
 from agent_inbox.devfleet import fleet, fake_cli
-from tests.helpers import REQUIRED_KEYS, WEB_ORIGIN, approved_copy, dev_config
-from tests.test_launcher import STUBS
+from tests.helpers import REQUIRED_KEYS, WEB_ORIGIN, dev_config
 
 def dev(tmp_path):
     (tmp_path / "gateway.toml").write_text('')
@@ -27,19 +26,6 @@ def test_fake_cli_lists_the_fixture_sessions(tmp_path, capsys, monkeypatch):
     assert fake_cli.main(["remote", "list", "--json"]) == 0 and json.loads(capsys.readouterr().out) == [
         {"name": "dev-remote"}]
 
-# amended for Task 6 of the handover plan: `dev-later` joins the development subcommands
-@pytest.mark.parametrize("sub", ["init-stores", "dev-bind", "dev-later"])
-def test_launcher_refuses_dev_commands_on_live_data(tmp_path, sub):
-    home = tmp_path / "home"
-    live = home / ".local/share/agent-deck/conductor/director"; live.mkdir(parents=True)
-    code = tmp_path / "copy" / "director"; code.mkdir(parents=True)
-    for name, text in STUBS.items():
-        (code / name).write_text(text)
-    out = subprocess.run(["python3", "-I", str(Path(__file__).parents[1] / "launcher.py"), "--code", str(code),
-                          "--data", str(live), sub], input="{}", capture_output=True, text=True,
-                         env={**os.environ, "HOME": str(home)})
-    assert (out.returncode, out.stderr.strip()) == (3, "refused: live conductor data")
-
 @pytest.mark.hera
 def test_fleet_comes_up_on_its_own_socket(tmp_path):
     if not shutil.which("tmux"):
@@ -53,37 +39,27 @@ def test_fleet_comes_up_on_its_own_socket(tmp_path):
         fleet.down(cfg)
 
 
-# Everything below goes beyond the tests above: what the brief states for the development configuration, the
-# launcher's four subcommands, the stand-in for agent-deck, its wrapper, the fleet and the dev-fleet commands, and does
-# not test there. Those that need tmux run a stub copy on a server of their own; the one that needs hera runs the
-# conductor's own.
-import dataclasses, functools, hashlib, sqlite3, stat, sys, textwrap, time
-from contextlib import closing
+# Everything below goes beyond the tests above: what the brief states for the development configuration, the stand-in
+# for agent-deck, its wrapper, the fleet and the dev-fleet commands, and does not test there. Those that need tmux run
+# on a server of their own.
+import functools, hashlib, stat, sys, time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from agent_inbox.cli import main
-from agent_inbox.clock import ts
 from agent_inbox.config import DEV_AGENT_DECK
 from agent_inbox.devfleet import panes
 from agent_inbox.executors.conductor import send_argv
-from agent_inbox.gitrepo import head
 from agent_inbox.launch import data_dir, development_env
 from agent_inbox.readers.catalog import is_positron, parse_session
 from agent_inbox.readers.scanstate import parse_view
 from agent_inbox.readers.stewards import StewardReader, parse_q_line, read_s1, ready
-from agent_inbox.routercopy import COPY_FILES, COPY_KEY, copy_files, current
-from agent_inbox.sanitize import strip_ansi
 from agent_inbox.server import build_context, startup
 from agent_inbox.shape.steward import steward_detail
 from agent_inbox.sources import stewards_dir
-from agent_inbox.store import meta_set, open_ro, open_store, txn
-from tests.helpers import MENU, open_ids, router_row, run, short_tmux_dir
-from tests.test_launcher import DECOY_TMUX, LAUNCHER, code_and_data, launcher, make_copy
-from launcher import BOUND_AGO_S
+from tests.helpers import open_ids, run, short_tmux_dir
 
-CONDUCTOR = Path.home() / ".local/share/agent-deck/conductor"
-STUB_COMMIT = "0123456789abcdef0123456789abcdef01234567"
-ROUTER_ID, DISCUSSION_ID = "0123456789ab", "9a8b7c6d5e4f3a2b1c0d9e8f"
+DECOY_TMUX = "/tmp/decoy,1,0"
+
 # amended for Task 12a of the dashboard plan: dev-positron, the fifth pane
 MENU_ID, PROSE_ID, STEWARD_ID, PERMISSION_ID, POSITRON_ID = (fixture.id for fixture in fleet.FLEET)
 needs_tmux = pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux absent")
@@ -92,68 +68,6 @@ needs_tmux = pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux absen
 needs_venv = pytest.mark.skipif(not (Path(__file__).resolve().parents[1] / ".venv/bin/python").exists(),
                                 reason="the stand-in's wrapper runs the venv's interpreter")
 
-# A copy whose modules do what the launcher's four subcommands call, each noting what it was given beside its
-# director/, and whose monitor_sessions lists sessions through `agent-deck`, by name, as the copy's own does.
-DEV_STUBS = {
-    "monitor_sessions.py": textwrap.dedent("""\
-        import json, subprocess
-        from pathlib import Path
-        CWD = Path(__file__).resolve().parent
-        STATE = CWD / "state.json"
-        LOG = CWD / "task-log.md"
-        def load_json_cmd(args):
-            return json.loads(subprocess.run(args, capture_output=True, text=True, check=True, timeout=30).stdout)
-        def listify(rows):
-            return rows
-        def id_of(row):
-            return row["id"]
-        """),
-    "discord_qna.py": textwrap.dedent("""\
-        import json, sqlite3
-        from contextlib import closing
-        from pathlib import Path
-        ROOT = Path(__file__).resolve().parent
-        DB = ROOT / "q.sqlite3"
-        def connect(path=None):
-            db = sqlite3.connect(path or DB)
-            db.execute("CREATE TABLE IF NOT EXISTS questions (id TEXT PRIMARY KEY, location TEXT)")
-            return db
-        def register(where, session, text, question, db=None, notes=None):
-            with open(ROOT.parent / "registered.jsonl", "a") as f:
-                f.write(json.dumps([where, session, text, question]) + "\\n")
-            if "Enter to select" not in text:  # a menu's footer: as the copy, it registers a menu it reads
-                return None
-            with closing(connect()) as db, db:  # a menu registered again keeps its row, as the copy's does
-                db.execute("INSERT OR IGNORE INTO questions VALUES ('0123456789ab', ?)", (where,))
-            return "0123456789ab"
-        """),
-    "direct_threads.py": textwrap.dedent("""\
-        import json, sqlite3, time
-        from contextlib import closing
-        from pathlib import Path
-        ROOT = Path(__file__).resolve().parent
-        DB = ROOT / "d.sqlite3"
-        def connect():
-            db = sqlite3.connect(DB)
-            db.executescript("CREATE TABLE IF NOT EXISTS discussions (id TEXT PRIMARY KEY, location TEXT, state TEXT,"
-                             " created REAL);"
-                             "CREATE TABLE IF NOT EXISTS request_owners (discussion TEXT PRIMARY KEY, request TEXT);")
-            return db
-        def save(where, identity, body, source_key, *, request_key=None):
-            (ROOT.parent / "saved.json").write_text(json.dumps([where, identity, body, source_key, request_key]))
-            with closing(connect()) as db, db:  # as the copy's: made now, and a discussion saved again keeps its row
-                db.execute("INSERT OR IGNORE INTO discussions VALUES ('9a8b7c6d5e4f3a2b1c0d9e8f', ?, 'new', ?)",
-                           (where, time.time()))
-                db.execute("INSERT OR IGNORE INTO request_owners VALUES ('9a8b7c6d5e4f3a2b1c0d9e8f', ?)",
-                           (request_key,))
-            return "9a8b7c6d5e4f3a2b1c0d9e8f"
-        def identity_for(where, session):
-            return {"session": session["id"], "target": session["tmux_session"], "remote": where.split("/")[0]}
-        def tick():
-            with open(ROOT.parent / "ticks", "a") as f:
-                f.write("tick\\n")
-        """),
-}
 
 
 @pytest.fixture(autouse=True)
@@ -178,24 +92,6 @@ def unarchived(tmp_path):
     return {f"local/{row['title']}": row["id"] for row in rows if not row.get("archived")}
 
 
-def approve_stub_copy(cfg, stubs):
-    """`stubs` as the development store's approved copy, laid out and recorded as `routercopy.approve` leaves one, so
-    that `routercopy.verify` holds, and the configuration with this interpreter as the conductor's, which runs it."""
-    director = cfg.router_copy_dir / STUB_COMMIT / "director"
-    director.mkdir(parents=True)
-    hashes = {}
-    for name in COPY_FILES:
-        data = stubs.get(name, "").encode()
-        (director / name).write_bytes(data)
-        (director / name).chmod(0o600)
-        hashes[name] = hashlib.sha256(data).hexdigest()
-    record = {"commit": STUB_COMMIT, "sha256": hashes, "approved_at": ts(time.time()), "approved_by": "terminal",
-              "audit_seq": 0}
-    with closing(open_store(cfg.store_path)) as db, txn(db):
-        meta_set(db, COPY_KEY, json.dumps(record))
-    return dataclasses.replace(cfg, conductor_python=Path(sys.executable))
-
-
 from tests.helpers import until_sync  # the whole-branch review's M64
 
 
@@ -209,165 +105,6 @@ def test_production_keeps_gateway_toml_s_agent_deck_and_development_its_stand_in
                                                          tmp_path / "tmux")
     # amended for the coordinator's ruling on Task 39 (in 40d): its executable bits, whatever a checkout's umask gave
     assert stat.S_IMODE(DEV_AGENT_DECK.stat().st_mode) & 0o111 == 0o111
-
-
-# The launcher's four subcommands.
-
-def test_init_stores_makes_both_stores_empty_with_the_copy_s_own_connect(tmp_path):
-    code, data = code_and_data(tmp_path, DEV_STUBS)
-    out = launcher(code, data, "init-stores")
-    assert out.returncode == 0 and json.loads(out.stdout) == {"router_db": str(data / "discord-qna.sqlite3"),
-                                                              "discussion_db": str(data / "direct-threads.sqlite3")}
-    for name, table in (("discord-qna.sqlite3", "questions"), ("direct-threads.sqlite3", "discussions")):
-        with closing(sqlite3.connect(data / name)) as db:
-            assert db.execute(f"SELECT COUNT(*) FROM {table}").fetchone() == (0,)
-    assert sorted(path.name for path in code.iterdir()) == sorted(DEV_STUBS)  # no bytecode in the copy
-
-
-def test_dev_bind_saves_through_the_copy_and_leaves_the_discussion_active(tmp_path):
-    code, data = code_and_data(tmp_path, DEV_STUBS)
-    identity = {"session": PROSE_ID, "tool": "claude", "runtime": {}}
-    out = launcher(code, data, "dev-bind", {"where": "local/dev-prose", "identity": identity, "context": panes.PROSE,
-                                            "request": "t:r"})
-    assert out.returncode == 0 and json.loads(out.stdout) == {"discussion_id": DISCUSSION_ID}
-    assert json.loads((tmp_path / "copy/saved.json").read_text()) == [
-        "local/dev-prose", identity, panes.PROSE, None, "t:r"]
-    with closing(sqlite3.connect(data / "direct-threads.sqlite3")) as db:
-        assert db.execute("SELECT id, location, state FROM discussions").fetchall() == [
-            (DISCUSSION_ID, "local/dev-prose", "active")]
-        assert db.execute("SELECT * FROM request_owners").fetchall() == [(DISCUSSION_ID, "t:r")]
-
-
-def test_dev_bind_opens_its_discussion_a_minute_before_now_and_moves_an_older_one_nowhere(tmp_path):
-    # The whole-branch review's G-20s: the director's line at 10abc17 puts a reply from the inbox to an opening only
-    # once that has stood 20 s (its INBOX_SHOWN_AFTER), by the discussion's `created`, and holds one made sooner as
-    # not sent. The copy's `save` makes the discussion now, so `dev-bind` puts its `created` BOUND_AGO_S back.
-    assert BOUND_AGO_S >= 60
-    code, data = code_and_data(tmp_path, DEV_STUBS)
-    bind = {"where": "local/dev-prose", "identity": {"session": PROSE_ID}, "context": panes.PROSE, "request": "t:r"}
-
-    def created():
-        with closing(sqlite3.connect(data / "direct-threads.sqlite3")) as db:
-            return db.execute("SELECT created FROM discussions").fetchall()
-
-    before = time.time()
-    assert launcher(code, data, "dev-bind", bind).returncode == 0
-    ((first,),) = created()
-    assert before - BOUND_AGO_S <= first <= time.time() - BOUND_AGO_S
-    # bound again, the copy's save names the same discussion: it stays where it stood, a minute back and no further
-    assert json.loads(launcher(code, data, "dev-bind", bind).stdout) == {"discussion_id": DISCUSSION_ID}
-    assert created() == [(first,)]
-    # and one that is older than that already is moved neither on nor back
-    with closing(sqlite3.connect(data / "direct-threads.sqlite3")) as db, db:
-        db.execute("UPDATE discussions SET created = ?, state = 'new'", (before - 3600,))
-    assert launcher(code, data, "dev-bind", bind).returncode == 0
-    with closing(sqlite3.connect(data / "direct-threads.sqlite3")) as db:
-        assert db.execute("SELECT created, state FROM discussions").fetchall() == [(before - 3600, "active")]
-
-
-def test_dev_bind_that_finds_no_discussion_to_mark_active_exits_1_and_names_none(tmp_path):
-    # The coordinator's ruling on Task 39 (in 40d): its UPDATE's row count is checked, as a save that made no row
-    # would otherwise print a discussion that is not there.
-    saves_nothing = DEV_STUBS["direct_threads.py"].replace(
-        "        db.execute(\"INSERT OR IGNORE INTO discussions VALUES ('9a8b7c6d5e4f3a2b1c0d9e8f', ?, 'new', ?)\",\n"
-        "                   (where, time.time()))\n", "")
-    assert saves_nothing != DEV_STUBS["direct_threads.py"]
-    code, data = code_and_data(tmp_path, {**DEV_STUBS, "direct_threads.py": saves_nothing})
-    out = launcher(code, data, "dev-bind", {"where": "local/dev-prose", "identity": {"session": PROSE_ID},
-                                            "context": panes.PROSE, "request": "t:r"})
-    assert (out.returncode, out.stdout) == (1, "") and "no discussion" in out.stderr
-    with closing(sqlite3.connect(data / "direct-threads.sqlite3")) as db:
-        assert db.execute("SELECT * FROM discussions").fetchall() == []
-
-
-def test_probe_names_the_repointed_paths_and_the_question_ids_in_rowid_order(tmp_path):
-    code, data = code_and_data(tmp_path, DEV_STUBS)
-    with closing(sqlite3.connect(data / "discord-qna.sqlite3")) as db, db:
-        db.execute("CREATE TABLE questions (id TEXT PRIMARY KEY, location TEXT)")
-        db.executemany("INSERT INTO questions VALUES (?, 'local/x')", [("bbbbbbbbbbbb",), ("aaaaaaaaaaaa",)])
-    out = launcher(code, data, "probe")
-    assert out.returncode == 0 and json.loads(out.stdout) == {
-        "router_db": str(data / "discord-qna.sqlite3"), "task_log": str(data / "task-log.md"),
-        "discussion_db": str(data / "direct-threads.sqlite3"), "state": str(data / "state.json"),
-        "log": str(data / "task-log.md"), "question_ids": ["bbbbbbbbbbbb", "aaaaaaaaaaaa"]}  # rowid's, not the ids'
-
-
-def test_probe_runs_on_live_data_and_makes_no_store_that_is_not_there(tmp_path):
-    home = tmp_path / "home"
-    live = home / ".local/share/agent-deck/conductor/director"; live.mkdir(parents=True)
-    code = make_copy(tmp_path / "copy", DEV_STUBS) / "director"
-    out = subprocess.run([sys.executable, "-I", str(LAUNCHER), "--code", str(code), "--data", str(live), "probe"],
-                         input="", capture_output=True, text=True, env={**os.environ, "HOME": str(home)}, timeout=30)
-    assert out.returncode == 0 and json.loads(out.stdout)["question_ids"] == [] and list(live.iterdir()) == []
-
-
-# amended for Task 13 of the dialog plan: `dev-scan` and `dev-tick` join the development subcommands; and for Task 6
-# of the handover plan: `dev-later`
-DEV_ONLY = ("init-stores", "dev-bind", "dev-later", "dev-scan", "dev-tick")
-
-
-def dev_runs(tmp_path, home, data):
-    """Each development subcommand run on `data` under `home`, from a copy whose every module ends the launcher on its
-    import, as (exit, stderr stripped, stdout)."""
-    code = make_copy(tmp_path / "copy", {name: "raise SystemExit('imported')\n" for name in DEV_STUBS}) / "director"
-    runs = [subprocess.run([sys.executable, "-I", str(LAUNCHER), "--code", str(code), "--data", str(data), sub],
-                           input="{}", capture_output=True, text=True, env={**os.environ, "HOME": str(home)},
-                           timeout=30) for sub in DEV_ONLY]
-    return [(out.returncode, out.stderr.strip(), out.stdout) for out in runs]
-
-
-def assert_refused_before_the_copy_is_imported(tmp_path, home, data):
-    assert dev_runs(tmp_path, home, data) == [(3, "refused: live conductor data", "")] * len(DEV_ONLY)
-
-
-@pytest.mark.parametrize("via", ["the conductor itself", "a link", "a dotted path", "another case",
-                                 "another case, not made yet", "a firmlink"])
-def test_live_data_is_refused_however_it_is_named_and_before_the_copy_is_imported(tmp_path, via):
-    home = tmp_path / "home"
-    conductor = home / ".local/share/agent-deck/conductor"; (conductor / "director").mkdir(parents=True)
-    # Hera's volume folds case, and its firmlinks give each directory under their roots a second name (/Users among
-    # them; a directory outside them, as /System/Volumes/Data/MobileSoftwareUpdate, has its one): names of the
-    # conductor that resolve to themselves, and that no comparison of strings takes for its own.
-    other_case = home / ".local/share/agent-deck/Conductor"
-    firmlinked = Path("/System/Volumes/Data", *conductor.resolve().parts[1:])
-    data = {"the conductor itself": conductor, "a link": tmp_path / "link",
-            "a dotted path": tmp_path / "elsewhere/../home/.local/share/agent-deck/conductor/director",
-            "another case": other_case / "director", "another case, not made yet": other_case / "new/director",
-            "a firmlink": firmlinked / "director"}[via]
-    second_name = {"another case": other_case, "another case, not made yet": other_case, "a firmlink": firmlinked}
-    if via in second_name and not (second_name[via].exists() and second_name[via].samefile(conductor)):
-        pytest.skip(f"{via}: this volume gives the conductor no second name")  # a case-sensitive volume, or no macOS
-    if via == "a link":
-        data.symlink_to(conductor / "director", target_is_directory=True)
-    (tmp_path / "elsewhere").mkdir()
-    assert_refused_before_the_copy_is_imported(tmp_path, home, data)
-    assert [path.name for path in conductor.iterdir()] == ["director"]
-    assert list((conductor / "director").iterdir()) == []
-
-
-def test_live_data_is_refused_by_its_name_alone_while_the_live_conductor_is_not_there(tmp_path):
-    home = tmp_path / "home"; home.mkdir()
-    assert_refused_before_the_copy_is_imported(tmp_path, home, home / ".local/share/agent-deck/conductor/director")
-    assert list(home.iterdir()) == []
-
-
-def test_a_name_that_cannot_be_read_ends_the_launcher_before_the_copy_is_imported(tmp_path):
-    home = tmp_path / "home"; (home / ".local/share/agent-deck/conductor/director").mkdir(parents=True)
-    (tmp_path / "loop1").symlink_to("loop2"); (tmp_path / "loop2").symlink_to("loop1")
-    # the launcher's own error, where an import would have left the copy's 'imported'; its colours stripped, which
-    # Python 3.14 gives a traceback under FORCE_COLOR even into a pipe (amended for the ruling on Task 39, in 40d)
-    assert [(code, strip_ansi(err).splitlines()[-1].split(":")[0], out) for code, err, out in
-            dev_runs(tmp_path, home, tmp_path / "loop1/director")] == [(1, "OSError", "")] * len(DEV_ONLY)
-
-
-def test_data_outside_a_live_conductor_that_is_there_passes_to_the_copy(tmp_path):
-    # The coordinator's ruling on Task 39 (in 40d): with a conductor at the scratch HOME, the walk that compares
-    # `--data` and each directory above it with the conductor lets data elsewhere through to the copy's import.
-    home = tmp_path / "home"; (home / ".local/share/agent-deck/conductor/director").mkdir(parents=True)
-    elsewhere = tmp_path / "elsewhere/director"; elsewhere.mkdir(parents=True)
-    beside = home / ".local/share/agent-deck/conductor-dev/director"; beside.mkdir(parents=True)  # a sibling name
-    for data in (elsewhere, beside):
-        assert dev_runs(tmp_path / data.parent.name, home, data) == [(1, "imported", "")] * len(DEV_ONLY)
 
 
 # The stand-in for agent-deck.
@@ -625,16 +362,6 @@ def test_every_fleet_call_refuses_production_s_configuration_and_writes_nothing(
     assert [path.name for path in tmp_path.iterdir()] == ["gateway.toml"]
 
 
-# Amended for Task 6 of the parity plan: the loop goes on past a failed pass and ends at the fifth in a row, so `run`
-# is given no wait between its ticks here, and what it raises is the fifth refusal.
-@pytest.mark.parametrize("call", [fleet.up, fleet.scan,
-                                  lambda cfg: fleet.run(cfg, scan_s=0.0, said=lambda line: None)])
-def test_the_fleet_runs_no_copy_until_one_is_approved_and_writes_none_of_its_files(tmp_path, call):
-    with pytest.raises(fleet.FleetError, match="approve-router"):
-        call(dev(tmp_path))
-    assert not (tmp_path / "fleet").exists() and not (tmp_path / "tmux").exists()
-
-
 def test_the_dev_fleet_commands_refuse_production_and_say_what_runs(tmp_path, capsys):
     (tmp_path / "gateway.toml").write_text(REQUIRED_KEYS)
     for sub in (["up"], ["down"], ["status"], ["menu", "dev-menu"]):
@@ -642,15 +369,13 @@ def test_the_dev_fleet_commands_refuse_production_and_say_what_runs(tmp_path, ca
         assert "--env dev" in capsys.readouterr().err
     assert main(["--env", "dev", "--state-dir", str(tmp_path), "dev-fleet", "status"]) == 0
     assert json.loads(capsys.readouterr().out) == {"sessions": 0, "titles": [], "tmux_tmpdir": str(tmp_path / "tmux")}
-    assert main(["--env", "dev", "--state-dir", str(tmp_path), "dev-fleet", "up"]) == 1
-    assert "approve-router" in capsys.readouterr().err
 
 
-# The fleet on a tmux server of its own, a stub copy approved.
+# The fleet on a tmux server of its own.
 
 @needs_tmux
 def test_the_fleet_comes_up_on_its_own_server_draws_its_panes_and_down_kills_that_server_alone(tmp_path):
-    cfg = approve_stub_copy(dev(tmp_path), DEV_STUBS)
+    cfg = dev(tmp_path)
     short_tmux_dir(cfg)
     socket = Path(os.path.realpath(tmp_path / "tmux")) / f"tmux-{os.getuid()}" / "default"
     try:
@@ -667,10 +392,9 @@ def test_the_fleet_comes_up_on_its_own_server_draws_its_panes_and_down_kills_tha
         director = data_dir(cfg)
         assert set(json.loads((director / "state.json").read_text())) == {"session_limit_continue_jobs",
                                                                           "progress_watch"}  # seeded, and no pass
-        assert sorted(path.name for path in director.iterdir()) == [
-            "direct-threads.sqlite3", "discord-qna.sqlite3", "state.json"]  # the stub copy's connect() made them
+        assert sorted(path.name for path in director.iterdir()) == ["state.json"]
         assert all(stat.S_IMODE(path.stat().st_mode) == 0o700 for path in (
-            tmp_path / "fleet", director, tmp_path / "fleet/transcripts", tmp_path / "fleet/conductor"))
+            tmp_path / "fleet", director, tmp_path / "fleet/claude/projects/dev-fleet", tmp_path / "fleet/conductor"))
     finally:
         fleet.down(cfg)
     gone = subprocess.run(["tmux", "list-sessions"], env={**os.environ, **development_env(cfg)}, capture_output=True,
@@ -684,7 +408,7 @@ def test_the_fleet_comes_up_on_its_own_server_draws_its_panes_and_down_kills_tha
 def test_the_menu_pane_moves_on_the_arrows_and_answers_on_enter_and_the_composer_shows_what_is_sent(tmp_path):
     # amended for Task 12 of the dialog plan: Enter answers the menu's call and the pane becomes a composer, below the
     # turn that follows, where it printed `RECORDED <n>`
-    cfg = approve_stub_copy(dev(tmp_path), DEV_STUBS)
+    cfg = dev(tmp_path)
     short_tmux_dir(cfg)
     env = {**os.environ, **development_env(cfg)}
     try:
@@ -716,28 +440,24 @@ def test_the_menu_pane_moves_on_the_arrows_and_answers_on_enter_and_the_composer
 
 @needs_tmux
 @needs_venv
-def test_a_scan_goes_through_the_copy_and_the_pass_pages_the_prose_question_alone(tmp_path):
-    cfg = approve_stub_copy(dev(tmp_path), DEV_STUBS)
+def test_a_scan_writes_the_pass_that_pages_the_prose_question_alone(tmp_path):
+    cfg = dev(tmp_path)
     short_tmux_dir(cfg)
     try:
         fleet.up(cfg)
-        assert fleet.scan(cfg) == [None, None]
-        # what dev-menu and dev-permission ask is read by the gateway itself, and offered to no copy
-        offered = [json.loads(line) for line in
-                   (cfg.router_copy_dir / STUB_COMMIT / "registered.jsonl").read_text().splitlines()]
-        assert [(where, session, question) for where, session, _, question in offered] == [
-            ("local/dev-prose", listed(tmp_path, "dev-prose"), panes.PROSE.split("\n")[-1])]
-        assert panes.PROSE.split("\n")[-1] in offered[0][2]  # the pane as it stood
+        # what dev-menu and dev-permission ask is read by the gateway itself, and paged by no scan
+        assert fleet.scan(cfg) == [
+            {"where": "local/dev-prose", "kind": "question", "question": panes.PROSE.split("\n")[-1]},
+            {"where": "local/dev-stalled", "kind": "stall", "question": ""}]
         view = parse_view(json.loads((data_dir(cfg) / "state.json").read_text()), 0, cfg.tz)
-        # amended for Task 12a of the dashboard plan: the stall of dev-stalled is a page of the pass, offered to no
-        # `register` (above), and the pass names every unarchived session of hera's, the listed ones too
+        # amended for Task 12a of the dashboard plan: the stall of dev-stalled is a page of the pass, and the pass names every unarchived session of hera's, the listed ones too
         assert [(page.where, page.kind, page.detail, page.session_id)
                 for page in view.pass_result.pages] == [
             ("local/dev-prose", "question", panes.PROSE.split("\n")[-1], PROSE_ID),
             ("local/dev-stalled", "stall", "No meaningful pane progress for the policy threshold.",
              "de0e001b-1794100000")]
         # the pass names every fixture session, asking or not, the steward among them, as the scanner's names every
-        # session it monitors (C8.7's dev-scan)
+        # session it monitors (C8.7)
         assert view.pass_result.session_ids == unarchived(tmp_path) and len(unarchived(tmp_path)) == 19
         assert "local/dev-archived" not in unarchived(tmp_path) and unarchived(tmp_path).items() >= {
             "local/dev-menu": MENU_ID, "local/conductor-dev-steward": STEWARD_ID, "local/dev-idle":
@@ -748,15 +468,15 @@ def test_a_scan_goes_through_the_copy_and_the_pass_pages_the_prose_question_alon
 
 
 # The coordinator's rulings on Task 39 (applied in Task 40d): `up` on a fleet that is up keeps what `scan` wrote and
-# restamps nothing; `down` fails on a tmux error other than no server running; and a launch that fails says why.
+# restamps nothing; and `down` fails on a tmux error other than no server running.
 
 @needs_tmux
 def test_up_on_a_fleet_that_is_up_keeps_the_paged_question_and_restamps_nothing(tmp_path):
-    cfg = approve_stub_copy(dev(tmp_path), DEV_STUBS)
+    cfg = dev(tmp_path)
     short_tmux_dir(cfg)
     try:
         fleet.up(cfg)
-        assert fleet.scan(cfg) == [None, None]
+        assert [page["kind"] for page in fleet.scan(cfg)] == KINDS
         kept = {path: path.read_bytes() for path in sorted((tmp_path / "fleet").rglob("*"))
                 if path.is_file() and path.suffix != ".sqlite3"}
         time.sleep(1.1)  # a second on, so that a stamp written again would differ
@@ -790,90 +510,11 @@ def test_down_fails_on_a_tmux_error_other_than_no_server_running(tmp_path, monke
     assert calls == [("kill-server",), ("-L", "dev-fleet-gui", "kill-server")]
 
 
-def test_a_launch_that_fails_says_why_from_what_the_launcher_said(tmp_path):
-    broken = {**DEV_STUBS, "discord_qna.py": "def connect(path=None):\n    raise RuntimeError('no store here')\n"}
-    cfg = approve_stub_copy(dev(tmp_path), broken)
-    (tmp_path / "tmux").mkdir()
-    with closing(open_store(cfg.store_path)) as db:
-        copy = current(db, cfg)
-    with pytest.raises(fleet.FleetError, match=r"init-stores failed \(exit 1\): RuntimeError: no store here$"):
-        fleet._launch(cfg, copy, "init-stores", None)
-    gone = dataclasses.replace(cfg, conductor_python=tmp_path / "no-python")
-    with pytest.raises(fleet.FleetError, match=r"init-stores failed \(not run\): .*no-python could not be started"):
-        fleet._launch(gone, copy, "init-stores", None)
-
-
-# The coordinator's ruling on Task 39 (applied in Task 40d): `approved_copy` reads the production store and creates
-# nothing beside it, `immutable=1` while it has no `-wal` file and `mode=ro` while it has its sidecar files; and its
-# skip tells a store not there from one that cannot be read.
-
-def scratch_production(tmp_path):
-    """A production configuration whose state directory is `tmp_path`, its store holding the stub commit as the
-    approved copy, closed by its last writer, so that it has no `-wal` or `-shm` file beside it."""
-    tmp_path.mkdir(parents=True, exist_ok=True)
-    (tmp_path / "gateway.toml").write_text(REQUIRED_KEYS)
-    cfg = load_config("prod", state_dir=tmp_path)
-    record = {"commit": STUB_COMMIT, "sha256": {}, "approved_at": ts(time.time()), "approved_by": "terminal",
-              "audit_seq": 0}
-    with closing(open_store(cfg.store_path)) as db, txn(db):
-        meta_set(db, COPY_KEY, json.dumps(record))
-    return cfg
-
-
-def beside(cfg):
-    return sorted(path.name for path in cfg.store_path.parent.iterdir() if path.name.startswith("inbox.sqlite3"))
-
-
-def test_approved_copy_reads_a_store_no_writer_holds_open_and_makes_no_sidecar_file(tmp_path):
-    cfg = scratch_production(tmp_path)
-    assert beside(cfg) == ["inbox.sqlite3"]
-    assert approved_copy(cfg).commit == STUB_COMMIT
-    assert beside(cfg) == ["inbox.sqlite3"]  # nothing made beside the store
-    with closing(open_ro(cfg.store_path)) as db:  # the probe: `mode=ro` alone gives such a store its sidecar files
-        db.execute("SELECT 1 FROM meta").fetchall()
-    assert beside(cfg) == ["inbox.sqlite3", "inbox.sqlite3-shm", "inbox.sqlite3-wal"]
-
-
-def test_approved_copy_reads_a_store_a_writer_holds_open_through_its_sidecar_files(tmp_path):
-    cfg = scratch_production(tmp_path)
-    with closing(open_store(cfg.store_path)) as writer:  # the gateway serving: its sidecar files are there
-        writer.execute("SELECT 1 FROM meta").fetchall()
-        made = beside(cfg)
-        assert made == ["inbox.sqlite3", "inbox.sqlite3-shm", "inbox.sqlite3-wal"]
-        assert approved_copy(cfg).commit == STUB_COMMIT and beside(cfg) == made
-
-
-def test_approved_copy_skips_saying_whether_the_store_is_not_there_or_cannot_be_read(tmp_path):
-    (tmp_path / "gateway.toml").write_text(REQUIRED_KEYS)
-    cfg = load_config("prod", state_dir=tmp_path)
-    with pytest.raises(pytest.skip.Exception, match="no production store"):
-        approved_copy(cfg)
-    assert beside(cfg) == []
-    cfg.store_path.write_bytes(b"not a database, and longer than the header of one: " * 4)
-    with pytest.raises(pytest.skip.Exception, match="cannot be read"):
-        approved_copy(cfg)
-    empty = scratch_production(tmp_path / "empty")
-    with closing(open_store(empty.store_path)) as db, txn(db):
-        db.execute("DELETE FROM meta WHERE key = ?", (COPY_KEY,))
-    with pytest.raises(pytest.skip.Exception, match="no router copy is approved"):
-        approved_copy(empty)
-
-
-# On hera: the conductor's own copy, its HEAD taken from git objects into this test's store.
-
-def conductor_head_config(tmp_path):
-    """A development configuration over `tmp_path` whose store approves the conductor's HEAD, as the terminal would
-    (`dev_config`); the test is skipped unless hera's conductor, its venv and tmux are there."""
-    if not (shutil.which("tmux") and (CONDUCTOR / ".git").exists() and (CONDUCTOR / "venv/bin/python3").exists()):
-        pytest.skip("needs hera's conductor and tmux")
-    # The conductor's HEAD, not the commit John approved: the fixture exercises the copy before John's first approval,
-    # when no production store holds one (the coordinator's ruling on Task 39, in 40d).
-    return dev_config(tmp_path, commit=head(CONDUCTOR))
-
+# On hera: the gateway over the fleet.
 
 @pytest.mark.hera
-def test_the_engine_reads_the_fleet_the_conductor_s_own_copy_made(tmp_path):
-    cfg = conductor_head_config(tmp_path)
+def test_the_engine_reads_the_fleet(tmp_path):
+    cfg = dev_config(tmp_path)
     try:
         fleet.up(cfg)
         fleet.scan(cfg)
@@ -897,20 +538,13 @@ def test_the_engine_reads_the_fleet_the_conductor_s_own_copy_made(tmp_path):
             ctx.db.close()
     finally:
         fleet.down(cfg)
-    (copy,) = cfg.router_copy_dir.iterdir()  # the copy keeps its own files, and no bytecode beside them
-    # amended in Task 13 of the dashboard plan, for the conductor's HEAD as it stands since 86965ae (A15), which holds
-    # the two optional files: the copy's files are the six and each optional one its commit holds (`copy_files`);
-    # heartbeat_wake.py with them since 041c845, whose direct_threads imports it
-    with closing(open_store(cfg.store_path, cfg.env)) as db:
-        held = copy_files(current(db, cfg))
-    assert set(COPY_FILES) <= set(held) and sorted(path.name for path in (copy / "director").iterdir()) == sorted(held)
 
 
 # Task 11: the stand-in talks back. A send appends John's prompt and a scripted reply to the session's transcript, which
-# the conductor's own copy reads as the turn that answers it; a send to an open menu is refused before it types.
+# the gateway reads as the turn that answers it; a send to an open menu is refused before it types.
 
 from agent_inbox.devfleet.talkback import scripted_reply
-from agent_inbox.readers.transcripts import expected_identity
+from agent_inbox.executors.lastsaid import said_by
 
 
 def run_fake_cli(cfg, argv, stdin):
@@ -921,23 +555,15 @@ def run_fake_cli(cfg, argv, stdin):
 
 
 @pytest.mark.hera
-def test_a_send_writes_the_prompt_and_a_scripted_reply_that_the_copy_matches(tmp_path):
-    cfg = conductor_head_config(tmp_path)
+def test_a_send_writes_the_prompt_and_a_scripted_reply_that_the_gateway_reads(tmp_path):
+    cfg = dev_config(tmp_path)
     try:
         fleet.up(cfg)
-        with closing(open_store(cfg.store_path)) as db:
-            copy = current(db, cfg)
-        identity = expected_identity(fleet._launch(cfg, copy, "identity", {"where": "local/dev-prose",
-                                                                           "session": {"id": PROSE_ID}}), "claude")
-        def transcript(request):
-            return fleet._launch(cfg, copy, "transcript", {"identity": identity, "request": request})
-        taken = transcript({"op": "snapshot", "mode": "prompt"})
-        assert taken["outcome"] == "pending"
         out = run_fake_cli(cfg, ["session", "send", "--json", "--no-tag", "--message-file", "-", "--no-wait",
                                  "--require-input-prompt", "--", PROSE_ID], stdin="Append speed most.")
         assert out.returncode == 0 and json.loads(out.stdout)["delivery"] == "submitted"
-        polled = transcript({"op": "poll", "state": taken["state"], "prompt": "Append speed most."})
-        assert (polled["outcome"], polled["content"]) == ("completed", scripted_reply("dev-prose", 0))
+        said = said_by(Path(listed(tmp_path, "dev-prose")["transcript_path"]).read_text().splitlines(), "claude")
+        assert (said["outcome"], said["body"]) == ("completed", scripted_reply("dev-prose", 0))
         until_sync(lambda: "> Append speed most." in fleet.capture(cfg, "dev-prose"))
     finally:
         fleet.down(cfg)
@@ -945,7 +571,7 @@ def test_a_send_writes_the_prompt_and_a_scripted_reply_that_the_copy_matches(tmp
 
 @pytest.mark.hera
 def test_a_send_to_an_open_menu_is_refused_before_typing(tmp_path):
-    cfg = conductor_head_config(tmp_path)
+    cfg = dev_config(tmp_path)
     try:
         fleet.up(cfg)
         transcript = Path(listed(tmp_path, "dev-menu")["transcript_path"])
@@ -1026,14 +652,12 @@ def answer_menu(cfg):
 
 @pytest.fixture
 def fleet_up(tmp_path):
-    """The fixture fleet up on a stub copy, on a tmux server of its own, and down again after the test: what a pane
-    draws and writes needs no copy of the conductor's (the copy's own reading of the dialog is the hera test's,
-    below, and the end-to-end module's)."""
+    """The fixture fleet up, on a tmux server of its own, and down again after the test."""
     if shutil.which("tmux") is None:
         pytest.skip("tmux absent")
     if not (Path(__file__).resolve().parents[1] / ".venv/bin/python").exists():
         pytest.skip("the stand-in's wrapper runs the venv's interpreter")
-    cfg = approve_stub_copy(dev(tmp_path), DEV_STUBS)
+    cfg = dev(tmp_path)
     short_tmux_dir(cfg)
     try:
         fleet.up(cfg)
@@ -1116,7 +740,7 @@ def test_the_permission_fixture_s_rollout_ends_with_its_command_waiting(tmp_path
     assert approval(cfg) == (call_id, codexpanes.PERMISSION)
 
 
-# The panes' own tests run on a stub copy and a tmux server of their own, with no conductor (`fleet_up`).
+# The panes' own tests run on a tmux server of their own (`fleet_up`).
 
 def test_type_something_takes_a_draft_and_closes_the_menu(fleet_up):
     cfg = fleet_up
@@ -1370,7 +994,7 @@ def test_the_switch_fails_one_send_into_a_real_pane_and_the_next_is_typed(fleet_
 
 @needs_tmux
 def test_up_refuses_a_fleet_that_runs_over_files_this_build_did_not_write(tmp_path):
-    cfg = approve_stub_copy(dev(tmp_path), DEV_STUBS)
+    cfg = dev(tmp_path)
     short_tmux_dir(cfg)
     try:
         fleet.up(cfg)
@@ -1406,19 +1030,18 @@ def test_up_refuses_a_fleet_that_runs_over_files_this_build_did_not_write(tmp_pa
 
 @needs_tmux
 def test_a_scan_is_refused_while_any_session_of_the_fleet_is_down(tmp_path):
-    cfg = approve_stub_copy(dev(tmp_path), DEV_STUBS)
+    cfg = dev(tmp_path)
     short_tmux_dir(cfg)
     try:
         fleet.up(cfg)
         kill_session(cfg, "dev-prose")
         with pytest.raises(fleet.FleetError, match="the fixture fleet is not up: run dev-fleet up first"):
             fleet.scan(cfg)
-        assert not (cfg.router_copy_dir / STUB_COMMIT / "registered.jsonl").exists()  # nothing offered to the copy
         # amended for Task 12a of the dashboard plan: the seeded state and no pass, five panes, and the stall's None
         assert set(json.loads((data_dir(cfg) / "state.json").read_text())) == {"session_limit_continue_jobs",
                                                                                "progress_watch"}
         assert fleet.up(cfg)["sessions"] == 5
-        assert fleet.scan(cfg) == [None, None]  # the recovery it names
+        assert [page["kind"] for page in fleet.scan(cfg)] == KINDS  # the recovery it names
     finally:
         fleet.down(cfg)
 
@@ -1428,7 +1051,7 @@ def test_a_pass_in_which_nothing_asks_still_names_every_session_for_the_health_a
     # What the gateway reads a pass's `session_ids` for, in development as in production: the hosts a pass listed
     # (C10.1's `scanner.hosts_ok`), and each location it read cleanly with no question there (`engine._noted_clean`),
     # by which a prose question asked again in the same words is known for a new one.
-    cfg = approve_stub_copy(dev(tmp_path), DEV_STUBS)
+    cfg = dev(tmp_path)
     short_tmux_dir(cfg)
     try:
         fleet.up(cfg)
@@ -1441,9 +1064,8 @@ def test_a_pass_in_which_nothing_asks_still_names_every_session_for_the_health_a
         for session_id in (MENU_ID, PERMISSION_ID):
             talkback.write_live(tmp_path, session_id, substate="idle-at-empty-prompt")
         talkback.write_live(tmp_path, PROSE_ID, response=scripted_reply("dev-prose", 0))
-        assert fleet.questions(cfg) == [{"where": "local/dev-stalled", "session": listed(tmp_path, "dev-stalled"),
-                                         "text": "", "question": "", "kind": "stall"}]
-        assert fleet.scan(cfg) == [None]
+        assert fleet.questions(cfg) == [{"where": "local/dev-stalled", "question": "", "kind": "stall"}]
+        assert [page["kind"] for page in fleet.scan(cfg)] == ["stall"]
         result = parse_view(json.loads((data_dir(cfg) / "state.json").read_text()), 0, cfg.tz).pass_result
         assert [(page.where, page.kind, page.session_id) for page in result.pages] == [
             ("local/dev-stalled", "stall", "de0e001b-1794100000")]
@@ -1455,11 +1077,12 @@ def test_a_pass_in_which_nothing_asks_still_names_every_session_for_the_health_a
         fleet.down(cfg)
 
 
-# Task 13: the scanner's and the worker's stand-ins, `dev-scan` and `dev-tick`, run by the fleet's own loop, `dev-fleet
-# run`, every 60 s and every 5 s (C8.7); and the dev-fleet commands that drive them.
+# Task 13: the scanner's stand-in, run by the fleet's own loop, `dev-fleet run`, every 60 s (C8.7); and the dev-fleet
+# commands that drive it.
 
 from tests.test_e2e import begun  # the catalog read, the startup and one tick, as a serving gateway begins
 
+KINDS = ["question", "stall"]  # what a pass of a fleet as it came up pages
 NEW_COMMANDS = (["scan"], ["run"], ["reset"])
 # What the loop says of a pass that failed, before the error's own words (Task 6 of the parity plan).
 GOES_ON = "dev-fleet run: a pass failed and the loop goes on: "
@@ -1476,16 +1099,16 @@ def test_dev_fleet_commands_refuse_production(tmp_path, capsys):
     assert (tmp_path / "fleet/keep").read_text() == "kept"
 
 
-def test_the_dev_fleet_commands_that_run_the_copy_refuse_until_one_is_approved(tmp_path, capsys, monkeypatch):
+def test_a_scan_and_the_loop_refuse_a_fleet_that_is_not_up(tmp_path, capsys, monkeypatch):
     dev(tmp_path)
     # Amended for Task 6 of the parity plan: the loop goes on past a failed pass, so `dev-fleet run` refuses by its
     # fifth in a row, and it is given no wait between its scans here: the first four are
     # said as passes the loop goes on past, and the fifth is the refusal that ends it.
     monkeypatch.setattr(fleet, "run", functools.partial(fleet.run, scan_s=0.0))
-    for sub in NEW_COMMANDS:
+    for sub in (["scan"], ["run"]):
         assert main(["--env", "dev", "--state-dir", str(tmp_path), "dev-fleet", *sub]) == 1
         err = capsys.readouterr().err
-        assert "approve-router" in err
+        assert "run dev-fleet up first" in err
         if sub == ["run"]:
             assert [line.startswith(GOES_ON) for line in err.splitlines()] == [True] * 4 + [False]
     assert not (tmp_path / "fleet").exists()
@@ -1525,15 +1148,15 @@ def test_the_loop_goes_on_past_a_failed_pass_and_says_so(tmp_path, monkeypatch, 
     def scans(got):
         calls.append(now[0] - 1000.0)
         if now[0] == 1000.0:
-            raise fleet.FleetError("the approved copy's dev-scan failed (exit 1)")
+            raise fleet.FleetError("the fixture fleet is not up")
         return []
     monkeypatch.setattr(fleet, "scan", scans)
     fleet.run(cfg, scan_s=60.0, passes=2, clock=lambda: now[0], sleep=wait, said=lines.append)
-    assert lines == [GOES_ON + "the approved copy's dev-scan failed (exit 1)"] and calls == [0.0, 60.0, 120.0]
+    assert lines == [GOES_ON + "the fixture fleet is not up"] and calls == [0.0, 60.0, 120.0]
     assert capsys.readouterr().err == ""
     now[0] = 1000.0  # told nowhere else, the loop says it on stderr, a line for each
     fleet.run(cfg, scan_s=60.0, passes=1, clock=lambda: now[0], sleep=wait)
-    assert capsys.readouterr().err == GOES_ON + "the approved copy's dev-scan failed (exit 1)\n"
+    assert capsys.readouterr().err == GOES_ON + "the fixture fleet is not up\n"
 
 
 def test_five_failed_passes_in_a_row_end_the_loop(tmp_path, monkeypatch):
@@ -1571,15 +1194,14 @@ def test_dev_fleet_run_stops_on_ctrl_c(tmp_path, monkeypatch, capsys):
 
 @needs_tmux
 def test_questions_are_the_prose_response_that_asks_and_no_sessions_own_call(tmp_path):
-    cfg = approve_stub_copy(dev(tmp_path), DEV_STUBS)
+    cfg = dev(tmp_path)
     short_tmux_dir(cfg)
     try:
         fleet.up(cfg)
-        assert [(entry["where"], entry["session"], entry["question"], entry["kind"])
-                for entry in fleet.questions(cfg)] == [
-            ("local/dev-prose", listed(tmp_path, "dev-prose"), panes.PROSE.split("\n")[-1], "question"),
+        assert [(entry["where"], entry["question"], entry["kind"]) for entry in fleet.questions(cfg)] == [
+            ("local/dev-prose", panes.PROSE.split("\n")[-1], "question"),
             # amended for Task 12a of the dashboard plan: the stall of dev-stalled ends every list of them
-            ("local/dev-stalled", listed(tmp_path, "dev-stalled"), "", "stall")]
+            ("local/dev-stalled", "", "stall")]
         # a prose session asks only while its live response ends with a question
         talkback.write_live(tmp_path, PROSE_ID, response=scripted_reply("dev-prose", 0))
         assert [entry["where"] for entry in fleet.questions(cfg)] == ["local/dev-stalled"]
@@ -1594,18 +1216,18 @@ def test_questions_are_the_prose_response_that_asks_and_no_sessions_own_call(tmp
 
 @needs_tmux
 @needs_venv
-def test_the_dev_fleet_commands_scan_and_reset_through_the_copy(tmp_path, capsys):
-    cfg = approve_stub_copy(dev(tmp_path), DEV_STUBS)
+def test_the_dev_fleet_commands_scan_and_reset(tmp_path, capsys):
+    cfg = dev(tmp_path)
     short_tmux_dir(cfg)
-    copy = cfg.router_copy_dir / STUB_COMMIT
     argv = ["--env", "dev", "--state-dir", str(tmp_path), "dev-fleet"]
     try:
         assert main([*argv, "scan"]) == 1 and "dev-fleet up" in capsys.readouterr().err  # the fleet is not up
         fleet.up(cfg)
         capsys.readouterr()
         # amended for Task 12a of the dashboard plan: the stall's None, last; five panes; and the seeded state
-        assert fleet.scan(cfg) == [None, None]
-        assert main([*argv, "scan"]) == 0 and json.loads(capsys.readouterr().out) == [None, None]
+        assert [page["kind"] for page in fleet.scan(cfg)] == KINDS
+        assert main([*argv, "scan"]) == 0 and [
+            page["kind"] for page in json.loads(capsys.readouterr().out)] == KINDS
         # reset: the server killed, the fleet's files and stores gone, and the fleet up again, as new
         talkback.write_live(tmp_path, MENU_ID, substate="idle-at-empty-prompt")
         stamp = (tmp_path / "fleet/fleet.json").read_bytes()
@@ -1615,8 +1237,6 @@ def test_the_dev_fleet_commands_scan_and_reset_through_the_copy(tmp_path, capsys
         assert set(json.loads((data_dir(cfg) / "state.json").read_text())) == {"session_limit_continue_jobs",
                                                                                "progress_watch"}  # and no pass
         assert (tmp_path / "fleet/fleet.json").read_bytes() != stamp and talkback.read_live(tmp_path, MENU_ID) == {}
-        with closing(sqlite3.connect(data_dir(cfg) / "direct-threads.sqlite3")) as db:
-            assert db.execute("SELECT COUNT(*) FROM discussions").fetchone() == (0,)
         assert "Enter to select" in fleet.capture(cfg, "dev-menu")
     finally:
         fleet.down(cfg)
@@ -1624,52 +1244,17 @@ def test_the_dev_fleet_commands_scan_and_reset_through_the_copy(tmp_path, capsys
 
 @pytest.mark.hera
 def test_one_run_pass_pages_the_fleet_and_keeps_the_scanner_fresh(tmp_path):
-    cfg = conductor_head_config(tmp_path)
+    cfg = dev_config(tmp_path)
     ctx = None
     try:
         fleet.up(cfg); fleet.run(cfg, scan_s=0.1, passes=2)
         ctx = build_context(cfg); run(begun(ctx))
         assert f"chat:{PROSE_ID}" in open_ids(ctx)
         assert not any(i.startswith("pipe:scanner-silent") for i in open_ids(ctx))
-        nothing_posted(cfg)  # the copy's scan and tick left nothing bound for Discord
     finally:
         fleet.down(cfg)
         if ctx is not None:
             ctx.db.close()  # the store build_context opened, which the collector would close under a warning
-
-
-# Nothing of the gateway's keeps the development fleet off Discord: the approved copy's own rules do, and the
-# end-to-end tests check its stores for it after each path (`helpers.nothing_posted`). The check itself, on stores of
-# the test's own: it trips on each of the three things a copy that posted would leave.
-
-from tests.helpers import make_discussion_db, make_router_db, nothing_posted
-
-
-@pytest.mark.parametrize("left,says", [
-    (None, None),
-    ("a published question", "published a question"),
-    ("a queued post", "queued a post"),
-    ("a discussion with a thread", "has a thread")])
-def test_the_discord_tripwire_trips_on_a_published_question_a_queued_post_and_a_thread(tmp_path, left, says):
-    cfg = dev(tmp_path)
-    fleet.write_fleet(cfg)
-    director = data_dir(cfg)
-    make_router_db(director / "discord-qna.sqlite3", [router_row()])  # a question registered, and never published
-    bound = {"id": DISCUSSION_ID, "location": "local/dev-prose", "identity": {"session": PROSE_ID}, "state": "active",
-             "thread": "1444000000000000001" if left == "a discussion with a thread" else None}
-    make_discussion_db(director / "direct-threads.sqlite3", [bound], [])  # as dev-bind leaves one: no thread
-    if left == "a published question":
-        with closing(sqlite3.connect(director / "discord-qna.sqlite3")) as db, db:
-            db.execute("INSERT INTO messages VALUES ('1444000000000000002', ?, '1444000000000000003')",
-                       (router_row()["id"],))
-    if left == "a queued post":
-        with closing(sqlite3.connect(director / "direct-threads.sqlite3")) as db, db:
-            db.execute("INSERT INTO posts VALUES ('outcome:x', '1444000000000000003', 'text', 'new', NULL, 0, NULL)")
-    if says is None:
-        nothing_posted(cfg)
-    else:
-        with pytest.raises(AssertionError, match=says):
-            nothing_posted(cfg)
 
 
 # Task 12a of the dashboard plan: the fleet's sessions and files reach every status word (C4.6): a fifth pane,
@@ -1788,7 +1373,7 @@ def test_the_fixtures_are_the_table_s_and_each_conductor_names_its_own_session(t
 
 def test_a_listed_session_has_no_transcript_no_live_state_and_no_pane_of_its_own(tmp_path):
     cfg = dev_state(tmp_path)
-    assert len(list((tmp_path / "fleet/transcripts").iterdir())) == 3 and list((tmp_path / "fleet/live").iterdir()) == []
+    assert len(list((tmp_path / "fleet/claude/projects/dev-fleet").iterdir())) == 4 and list((tmp_path / "fleet/live").iterdir()) == []
     assert sorted(path.name for path in stewards_dir(cfg).iterdir()) == ["dev-quiet-steward", "dev-steward"]
     assert [fixture.title for fixture in fleet.FLEET] == ["dev-menu", "dev-prose", "conductor-dev-steward",
                                                           "dev-permission", "dev-positron"]
@@ -1883,10 +1468,7 @@ def test_seeding_makes_the_state_where_there_is_none_and_refuses_a_state_that_is
 
 def test_the_stall_is_asked_of_the_scanners_stand_in_while_its_session_runs(tmp_path):
     cfg = dev_state(tmp_path); (stall,) = fleet.stalls(cfg)
-    assert (stall["where"], stall["kind"], stall["session"]["id"]) == ("local/dev-stalled", "stall", "de0e001b-1794100000")
-    assert (stall["text"], stall["question"]) == ("", "")
-    assert stall["session"] == listed(tmp_path, "dev-stalled") and set(stall) == {"where", "session", "text", "question",
-                                                                                 "kind"}
+    assert stall == {"where": "local/dev-stalled", "question": "", "kind": "stall"}
     path = cfg.state_dir / "fleet" / "fleet.json"
     def written_with(**change):
         doc = fleet_doc(cfg)
@@ -2455,8 +2037,10 @@ def test_declare_refuses_before_it_writes_anything_and_names_the_tool_it_cannot_
     assert spooled(cfg) == [] and unchanged()
     # production's configuration is refused before the tool is looked for or the home's spool is named
     monkeypatch.setattr(fleet, "spool_dir", lambda cfg: pytest.fail("the spool was named"))
+    (tmp_path / "prod").mkdir(); (tmp_path / "prod/gateway.toml").write_text(REQUIRED_KEYS)
+    prod = load_config("prod", state_dir=tmp_path / "prod")
     with pytest.raises(fleet.FleetError, match="development"):
-        fleet.declare(scratch_production(tmp_path / "prod"), PROSE_TITLE, list(SHIP))
+        fleet.declare(prod, PROSE_TITLE, list(SHIP))
     # and a fleet that was never written has no session to declare for
     (tmp_path / "bare").mkdir(); (tmp_path / "bare" / "gateway.toml").write_text('')
     with pytest.raises(fleet.FleetError, match="not written"):
@@ -2815,7 +2399,7 @@ def test_c4_6_says_what_the_fleet_writes_what_its_stand_in_answers_and_what_set_
 @needs_tmux
 def test_down_touches_no_file_and_the_next_up_writes_the_fleet_again_and_keeps_the_directors_directory(tmp_path):
     # M11 of the dashboard's whole-branch review, as the README's step 8 says it
-    cfg = approve_stub_copy(dev(tmp_path), DEV_STUBS)
+    cfg = dev(tmp_path)
     short_tmux_dir(cfg)
     try:
         fleet.up(cfg)
@@ -2834,7 +2418,7 @@ def test_down_touches_no_file_and_the_next_up_writes_the_fleet_again_and_keeps_t
         assert listed(tmp_path, "dev-idle") == fleet._listed_row(fleet.LISTED[0], listed(tmp_path, "dev-idle")["last_activity_at"])
         assert talkback.read_live(cfg.state_dir, IDLE_ID) == {}
         assert "D-3" not in (steward / "DECISIONS.md").read_text() and "waiting-john=1" in (steward / "STATUS").read_text()
-        # the director's directory kept: its stores, and what else state.json held, the fleet's two sections seeded anew
+        # the director's directory kept, and what else state.json held, the fleet's two sections seeded anew
         assert sorted(path.name for path in data_dir(cfg).iterdir()) == director
         assert json.loads(state.read_text())["kept"] == 1
     finally:
@@ -2854,8 +2438,7 @@ def quiet_askers(tmp_path):
 def test_dev_fleet_set_hold_pages_a_held_key_and_none_ends_it(tmp_path, capsys):
     cfg = dev_state(tmp_path); ask = lambda *words: set_cli(tmp_path, capsys, *words)
     quiet_askers(tmp_path)
-    held = lambda reason: [{"where": "local/dev-limited", "session": listed(tmp_path, "dev-limited"), "text": "",
-                            "question": reason, "kind": "held"}]
+    held = lambda reason: [{"where": "local/dev-limited", "question": reason, "kind": "held"}]
     assert fleet.holds(cfg) == [] and "holds" not in fleet_doc(cfg)              # a fleet as written holds no key
     row = listed(tmp_path, "dev-limited")
     code, out, err = ask("dev-limited", "hold=a", "draft")                       # `dev-fleet set dev-limited hold=a draft`
@@ -2992,9 +2575,9 @@ def test_holds_reads_nothing_of_a_holds_that_is_out_of_its_form(tmp_path):
 
 @needs_tmux
 def test_a_set_hold_is_in_each_pass_of_the_stand_in_as_the_scanner_writes_one_until_none_ends_it(tmp_path):
-    # the whole of the fleet's part: `dev-fleet set` to fleet.json, `scan` to the launcher's `dev-scan`, and the pass
+    # the whole of the fleet's part: `dev-fleet set` to fleet.json, `scan`, and the pass
     # as `readers.scanstate` reads it, a held page keyed by the session's id whose hold the pass carries
-    cfg = approve_stub_copy(dev(tmp_path), DEV_STUBS)
+    cfg = dev(tmp_path)
     short_tmux_dir(cfg)
     try:
         fleet.up(cfg)
@@ -3002,17 +2585,17 @@ def test_a_set_hold_is_in_each_pass_of_the_stand_in_as_the_scanner_writes_one_un
         limited = listed(tmp_path, "dev-limited")["id"]
         passed = lambda: parse_view(json.loads((data_dir(cfg) / "state.json").read_text()), 0, cfg.tz).pass_result
         fleet.set_words(cfg, ["dev-limited", "hold=a", "draft"])
-        assert fleet.scan(cfg) == [None, None]                                   # the stall and the hold: no row for either
+        assert [page["kind"] for page in fleet.scan(cfg)] == ["stall", "held"]                                   # the stall and the hold
         first = passed()
         (page,) = [page for page in first.pages if page.kind == "held"]
         assert (page.where, page.detail, page.session_id) == (
             "local/dev-limited", "a draft; answer or recover it in the session.", limited)
         assert first.holds == {page.key}
-        assert fleet.scan(cfg) == [None, None]
+        assert [page["kind"] for page in fleet.scan(cfg)] == ["stall", "held"]
         again = passed()
         assert [p.key for p in again.pages if p.kind == "held"] == [page.key] and again.holds == {page.key}  # one hold
         fleet.set_words(cfg, ["dev-limited", "hold=none"])
-        assert fleet.scan(cfg) == [None]
+        assert [page["kind"] for page in fleet.scan(cfg)] == ["stall"]
         assert passed().holds == frozenset() and [p.kind for p in passed().pages] == ["stall"]
         # J92: that stall is no item, and the Fleet's word for dev-stalled, Stale, is read from this pass itself
         view = parse_view(json.loads((data_dir(cfg) / "state.json").read_text()), 0, cfg.tz)
@@ -3022,408 +2605,7 @@ def test_a_set_hold_is_in_each_pass_of_the_stand_in_as_the_scanner_writes_one_un
         fleet.down(cfg)
 
 
-# Phase 2E's handover, Task 6 (C8.7; rulings 10 and 14; Review Focus 1): the launcher stands Discord in for every
-# development subcommand, so that the copy's own `save`, `publish` and `post` run in development and nothing of
-# John's Discord is read or reached; `dev-bind`'s main-channel surface; `dev-later`. Each test that runs a copy
-# holding `notify_discord.py` runs it under a HOME of its own with a canary settings file (`fake_home`) and under
-# the recorder (`recorded`). No test calls `launcher.refuse_sockets` in its own process: an audit hook cannot be
-# taken out again.
-
-import launcher as launcher_module
-from launcher import NO_CONFIG, REFUSED_SOCKET, STAND_IN_SETTINGS
-from tests.helpers import fake_home, recorded
-
-# A copy that tries what no development subcommand may. Its probe lives in `pi_goal_context.py`, one of the copy's
-# six names (`routercopy.COPY_FILES`) and one that no stub uses otherwise, so that the same stubs serve an approved
-# copy: it tries a socket, a name and `urlopen`, on loopback alone, and with `config` the settings file and the
-# settings, and appends what each gave to `probes.jsonl` beside the copy's director/. `notify_discord` is imported
-# at one module's top, `direct_threads.py`'s, as at 10abc17, and that top tries the settings file and the settings
-# too, as no copy does at 10abc17 or 77796b7 and a later one may: the stand-in holds for a copy that reads at its
-# import (ruling 10; the parked finding of Task 6).
-# Its `direct_threads` keeps the tables with the columns that the gateway's reader reads, saves in the copy's three
-# steps that matter here, and publishes each part that has no receipt through `api`, which is its own until the
-# launcher stands it in. For the fleet's verbs (Task 7) it notes what `save` was given in `saved.json` beside its
-# director/, as DEV_STUBS' does, with `human` and `kind` after them; it has DEV_STUBS' `identity_for`; and its
-# `transcript` answers every read with the JSON object of `question.json` beside its director/, which a test writes.
-# Its `discord_qna` makes the router store with a `messages` table, which the tripwires read (`helpers.nothing_posted`,
-# `only_the_stand_in_posted`).
-CHANNEL_STUBS = {
-    **DEV_STUBS,
-    "notify_discord.py": textwrap.dedent("""\
-        import tomllib
-        from pathlib import Path
-        CONFIG = Path("~/.config/agent-deck/config.toml").expanduser()
-        def settings():
-            return tomllib.loads(CONFIG.read_text()).get("conductor", {}).get("discord", {})
-        """),
-    "pi_goal_context.py": textwrap.dedent("""\
-        import json, socket, urllib.request
-        from pathlib import Path
-        ROOT = Path(__file__).resolve().parent
-        def tried(call):
-            try:
-                call()
-            except Exception as error:
-                return [type(error).__name__, str(error)]
-            return "done"
-        def probe(where, config=True):
-            got = {"where": where, "socket": tried(lambda: socket.socket().close()),
-                   "resolve": tried(lambda: socket.getaddrinfo("localhost", 9)),
-                   "urlopen": tried(lambda: urllib.request.urlopen("http://127.0.0.1:9/", timeout=1))}
-            if config:
-                import notify_discord
-                got["config"] = tried(lambda: notify_discord.CONFIG.read_text())
-                got["settings"] = notify_discord.settings()
-            with open(ROOT.parent / "probes.jsonl", "a") as f:
-                f.write(json.dumps(got) + "\\n")
-        """),
-    "direct_threads.py": textwrap.dedent("""\
-        import hashlib, json, sqlite3, time
-        from contextlib import closing
-        from pathlib import Path
-        import notify_discord as discord
-        from pi_goal_context import probe
-        ROOT = Path(__file__).resolve().parent
-        DB = ROOT / "d.sqlite3"
-        probe("import")
-        def api(method, path, payload=None):
-            raise RuntimeError("the copy's own api")
-        def connect():
-            db = sqlite3.connect(DB)
-            db.executescript(
-                "CREATE TABLE IF NOT EXISTS discussions (id TEXT PRIMARY KEY, location TEXT, identity TEXT,"
-                " context TEXT, state TEXT, thread TEXT, created REAL);"
-                "CREATE TABLE IF NOT EXISTS surfaces (discussion TEXT PRIMARY KEY, kind TEXT, human TEXT);"
-                "CREATE TABLE IF NOT EXISTS request_owners (discussion TEXT PRIMARY KEY, request TEXT);"
-                "CREATE TABLE IF NOT EXISTS turns (event TEXT PRIMARY KEY, discussion TEXT, body TEXT, state TEXT,"
-                " created REAL, result TEXT);"
-                "CREATE TABLE IF NOT EXISTS turn_requests (event TEXT PRIMARY KEY, request TEXT);"
-                "CREATE TABLE IF NOT EXISTS surface_messages (discussion TEXT, digest TEXT, request TEXT,"
-                " context TEXT, created REAL, PRIMARY KEY (discussion, digest));"
-                "CREATE TABLE IF NOT EXISTS posts (key TEXT PRIMARY KEY, channel TEXT, state TEXT, message TEXT);")
-            return db
-        def save(where, identity, body, source_key, *, request_key=None, human=None, kind="thread"):
-            (ROOT.parent / "saved.json").write_text(
-                json.dumps([where, identity, body, source_key, request_key, human, kind]))
-            with closing(connect()) as db, db:
-                # the same words under the same request: the discussion as it stands, whatever its surface
-                owned = db.execute("SELECT d.id FROM discussions d JOIN request_owners o ON o.discussion = d.id"
-                                   " WHERE d.location = ? AND d.context = ? AND o.request IS ?",
-                                   (where, body, request_key)).fetchone()
-                if owned:
-                    return owned[0]
-                if human and request_key:  # a later message under a request of John's that has a surface
-                    under = db.execute(
-                        "SELECT d.id, d.context FROM discussions d JOIN surfaces s ON s.discussion = d.id"
-                        " WHERE d.location = ? AND s.human = ?"
-                        " UNION SELECT d.id, d.context FROM discussions d JOIN turns t ON t.discussion = d.id"
-                        " JOIN turn_requests r ON r.event = t.event WHERE d.location = ? AND r.request = ?",
-                        (where, human, where, human)).fetchone()
-                    if under:
-                        if " ".join(body.split()) != " ".join(under[1].split()):
-                            db.execute("INSERT OR IGNORE INTO surface_messages VALUES (?, ?, ?, ?, ?)",
-                                       (under[0], hashlib.sha256(body.encode()).hexdigest()[:16], request_key, body,
-                                        time.time()))
-                        return under[0]
-                key = hashlib.sha256(json.dumps([where, identity, request_key, body],
-                                                sort_keys=True).encode()).hexdigest()[:24]
-                db.execute("INSERT OR IGNORE INTO discussions VALUES (?, ?, ?, ?, 'new', NULL, ?)",
-                           (key, where, json.dumps(identity), body, time.time()))
-                db.execute("INSERT OR IGNORE INTO surfaces VALUES (?, ?, ?)", (key, kind, human))
-                if request_key:
-                    db.execute("INSERT OR IGNORE INTO request_owners VALUES (?, ?)", (key, request_key))
-            return key
-        def publish(key):
-            probe("publish")
-            channel_id = discord.settings()["channel_id"]
-            with closing(connect()) as db, db:
-                (opening,) = db.execute("SELECT context FROM discussions WHERE id = ?", (key,)).fetchone()
-                later = db.execute("SELECT digest, context FROM surface_messages WHERE discussion = ?"
-                                   " ORDER BY created, digest", (key,)).fetchall()
-                for post, content in [(f"surface:{key}:0", opening),
-                                      *((f"later:{key}:{digest}:0", said) for digest, said in later)]:
-                    if db.execute("SELECT 1 FROM posts WHERE key = ?", (post,)).fetchone():
-                        continue  # a receipt stands: nothing is posted again
-                    sent = api("POST", f"/channels/{channel_id}/messages", {"content": content})
-                    db.execute("INSERT INTO posts VALUES (?, ?, 'done', ?)", (post, channel_id, sent["id"]))
-                db.execute("UPDATE discussions SET state = 'active' WHERE id = ?", (key,))
-        def tick():
-            probe("tick")
-            channel_id = discord.settings()["channel_id"]
-            (ROOT.parent / "tick.json").write_text(json.dumps([
-                api("GET", "/users/@me"), api("GET", f"/channels/{channel_id}/messages?limit=100")]))
-        def identity_for(where, session):
-            return {"session": session["id"], "target": session["tmux_session"], "remote": where.split("/")[0]}
-        def transcript(identity, request):
-            return json.loads((ROOT.parent / "question.json").read_text())
-        """),
-    "discord_qna.py": DEV_STUBS["discord_qna.py"].replace(
-        "def register(where, session, text, question, db=None, notes=None):\n",
-        "from pi_goal_context import probe\n"
-        "def register(where, session, text, question, db=None, notes=None):\n    probe(\"register\")\n").replace(
-        "    return db\n",
-        "    db.execute(\"CREATE TABLE IF NOT EXISTS messages (message TEXT PRIMARY KEY, question TEXT)\")\n"
-        "    return db\n"),
-}
-assert 'probe("register")' in CHANNEL_STUBS["discord_qna.py"] and "EXISTS messages" in CHANNEL_STUBS["discord_qna.py"]
-
-IDENTITY = {"session": PROSE_ID, "tool": "claude", "runtime": {}}
-BIND = {"where": "local/dev-prose", "identity": IDENTITY, "context": panes.PROSE, "request": "t:r"}
-CHANNEL = {**BIND, "surface": "channel", "human": "t:r"}
-LATER = {"where": "local/dev-prose", "identity": IDENTITY, "context": "One more thing.", "request": "t:r", "human": "t:r"}
-ASKED = {"where": "local/dev-prose", "session": {"id": PROSE_ID}, "text": "no menu", "question": "q"}
-PAYLOADS = {"init-stores": None, "dev-bind": CHANNEL, "dev-later": LATER, "dev-tick": None,
-            "dev-scan": {"questions": [{**ASKED, "kind": "question"}], "sessions": {}}}
-
-
-def probes(code):
-    return [json.loads(line) for line in (code.parent / "probes.jsonl").read_text().splitlines()]
-
-
-def discussion_rows(data, sql):
-    with closing(sqlite3.connect(data / "direct-threads.sqlite3")) as db:
-        return db.execute(sql).fetchall()
-
-
-@pytest.mark.parametrize("sub", DEV_ONLY)
-def test_under_a_development_subcommand_no_socket_is_opened_and_the_settings_file_is_never_opened(tmp_path, sub):
-    home, canary = fake_home(tmp_path)                                       # Review Focus 1; rulings 10 and 14
-    code, data = code_and_data(tmp_path, CHANNEL_STUBS)
-    if sub == "dev-later":                                                   # it needs a main-channel discussion to stand
-        assert recorded(sys.executable, code, data, "dev-bind", CHANNEL, home)[0].returncode == 0
-    out, events = recorded(sys.executable, code, data, sub, PAYLOADS[sub], home)
-    assert out.returncode == 0, out.stderr
-    tried = probes(code)
-    assert tried[-1]["where"] != "import" or sub == "init-stores"            # the subcommand's own function tried too
-    assert tried[0]["where"] == "import"                                    # the copy's own top tried first
-    for got in tried:
-        assert got["socket"] == got["resolve"] == got["urlopen"] == ["OSError", REFUSED_SOCKET], got
-        assert got["config"][0] == "FileNotFoundError" and got["settings"] == STAND_IN_SETTINGS, got
-    names = [event for event, _ in events]
-    assert "socket.__new__" in names and "socket.connect" not in names and "socket.bind" not in names
-    assert str(canary) not in [path for event, path in events if event == "open"]
-    assert not (data / NO_CONFIG).exists()
-
-
-def test_where_nothing_is_stood_in_the_recorder_sees_the_socket_and_the_settings_file(tmp_path):
-    # The control: `capabilities` runs everywhere and is not stood in (C8.7), so the copy's import opens its socket,
-    # and a read of the settings, here the canary's under the test's HOME, is an `open` that the recorder writes.
-    home, canary = fake_home(tmp_path)
-    code, data = code_and_data(tmp_path, {**CHANNEL_STUBS, "direct_threads.py": CHANNEL_STUBS["direct_threads.py"]
-                                          + "probe('everywhere')\n"})
-    out, events = recorded(sys.executable, code, data, "capabilities", None, home)
-    assert out.returncode == 0, out.stderr
-    got = probes(code)[-1]
-    assert got["socket"] == "done" and got["config"] == "done" and got["settings"]["bot_token"] == "canary"
-    assert str(canary) in [path for event, path in events if event == "open"]
-
-
-def test_each_module_of_the_copy_that_reads_the_settings_at_its_top_reads_the_stand_ins(tmp_path):
-    # The parked finding of Task 6 (ruling 10, fail closed): the settings are stood in before `monitor_sessions`,
-    # the first of the three that the launcher imports, `discord_qna` and `direct_threads`, so that a copy whose
-    # modules read John's settings as they are imported reads the stand-in's in each, and his file is never opened.
-    home, canary = fake_home(tmp_path)
-    reads = "import notify_discord\nfrom pi_goal_context import probe\nprobe({!r})\n"
-    code, data = code_and_data(tmp_path, {
-        **CHANNEL_STUBS, "monitor_sessions.py": CHANNEL_STUBS["monitor_sessions.py"] + reads.format("monitor_sessions"),
-        "discord_qna.py": CHANNEL_STUBS["discord_qna.py"] + reads.format("discord_qna")})
-    out, events = recorded(sys.executable, code, data, "init-stores", None, home)
-    assert out.returncode == 0, out.stderr
-    tried = probes(code)
-    assert [got["where"] for got in tried] == ["monitor_sessions", "discord_qna", "import"]
-    for got in tried:
-        assert got["config"][0] == "FileNotFoundError" and str(data / NO_CONFIG) in got["config"][1], got
-        assert got["settings"] == STAND_IN_SETTINGS, got
-    assert str(canary) not in [path for event, path in events if event == "open"]
-
-
-def test_a_copy_that_imports_notify_discord_only_inside_a_function_is_stood_in_all_the_same(tmp_path):
-    # At 10abc17 direct_threads.py imports notify_discord at its top, and discord_qna.py only inside functions. A copy
-    # whose direct_threads did the same would have no notify_discord imported when the launcher stands Discord in: the
-    # launcher imports the copy's own itself, so that the first import inside a function finds it stood in (ruling 10).
-    home, canary = fake_home(tmp_path)
-    top = "import notify_discord as discord\n"
-    late = CHANNEL_STUBS["direct_threads.py"].replace(top, "", 1).replace(
-        "def publish(key):\n", "def publish(key):\n    " + top, 1).replace(
-        'probe("import")\n', 'probe("import", config=False)\n', 1)        # nor does its import's probe import it
-    assert late.count(top) == 1 and "notify_discord" not in late.split("def publish(key):")[0]
-    assert 'probe("import", config=False)' in late
-    code, data = code_and_data(tmp_path, {**CHANNEL_STUBS, "direct_threads.py": late})
-    out, events = recorded(sys.executable, code, data, "dev-bind", CHANNEL, home)
-    assert out.returncode == 0, out.stderr
-    assert str(canary) not in [path for event, path in events if event == "open"]
-    (published,) = [got for got in probes(code) if got["where"] == "publish"]
-    assert published["config"][0] == "FileNotFoundError" and published["settings"] == STAND_IN_SETTINGS
-    assert discussion_rows(data, "SELECT channel, state FROM posts") == [("100", "done")]    # posted to the stand-in
-
-
-def test_the_stood_in_api_answers_three_calls_and_refuses_every_other():
-    first = launcher_module.stand_in_api("POST", "/channels/100/messages", {"content": "x"})
-    second = launcher_module.stand_in_api("POST", "/channels/100/messages", {"content": "y"})
-    assert set(first) == {"id"} and first["id"].isdigit() and int(second["id"]) > int(first["id"])
-    assert abs(((int(first["id"]) >> 22) + 1420070400000) / 1000 - time.time()) < 60       # on Discord's clock
-    assert launcher_module.stand_in_api("GET", "/users/@me") == {"id": "400"}
-    assert launcher_module.stand_in_api("GET", "/channels/100/messages?limit=100") == []
-    for method, path in (("POST", "/channels/100/threads"), ("PUT", "/channels/1/thread-members/200"),
-                         ("GET", "/channels/100"), ("DELETE", "/channels/100/messages/1")):
-        with pytest.raises(ValueError):
-            launcher_module.stand_in_api(method, path, {})
-
-
-def test_dev_bind_with_a_main_channel_surface_publishes_its_opening_to_the_stand_in(tmp_path):
-    home, _ = fake_home(tmp_path)
-    code, data = code_and_data(tmp_path, CHANNEL_STUBS)
-    out, _ = recorded(sys.executable, code, data, "dev-bind", CHANNEL, home)
-    key = json.loads(out.stdout)["discussion_id"]
-    ((state, created),) = discussion_rows(data, "SELECT state, created FROM discussions")
-    assert state == "active" and time.time() - created < 60                 # as `save` made it: not put 60 s back
-    assert discussion_rows(data, "SELECT kind, human FROM surfaces") == [("channel", "t:r")]
-    ((post, channel, posted, message),) = discussion_rows(data, "SELECT key, channel, state, message FROM posts")
-    assert (post, channel, posted) == (f"surface:{key}:0", "100", "done") and message.isdigit()
-
-
-@pytest.mark.parametrize("bad", [{**BIND, "surface": "forum"}, {**BIND, "surface": "channel"},
-                                 {**BIND, "surface": "channel", "human": ""}])
-def test_dev_bind_refuses_a_surface_it_does_not_know_and_a_channel_without_its_human_request(tmp_path, bad):
-    home, _ = fake_home(tmp_path)
-    code, data = code_and_data(tmp_path, CHANNEL_STUBS)
-    out, _ = recorded(sys.executable, code, data, "dev-bind", bad, home)
-    assert (out.returncode, out.stdout) == (1, "") and not (data / "direct-threads.sqlite3").exists()
-
-
-def test_dev_later_saves_and_publishes_a_later_message_and_never_opens_a_discussion(tmp_path):
-    home, _ = fake_home(tmp_path)
-    code, data = code_and_data(tmp_path, CHANNEL_STUBS)
-    key = json.loads(recorded(sys.executable, code, data, "dev-bind", CHANNEL, home)[0].stdout)["discussion_id"]
-    digest = hashlib.sha256(b"One more thing.").hexdigest()[:16]
-    out, _ = recorded(sys.executable, code, data, "dev-later", LATER, home)
-    assert json.loads(out.stdout) == {"discussion_id": key, "digest": digest}
-    posts = dict(discussion_rows(data, "SELECT key, message FROM posts"))
-    assert set(posts) == {f"surface:{key}:0", f"later:{key}:{digest}:0"}
-    assert int(posts[f"later:{key}:{digest}:0"]) > int(posts[f"surface:{key}:0"])
-    again, _ = recorded(sys.executable, code, data, "dev-later", {**LATER, "context": panes.PROSE}, home)
-    assert json.loads(again.stdout) == {"discussion_id": key, "digest": None}          # the opening's own words
-    before = discussion_rows(data, "SELECT COUNT(*) FROM discussions")
-    for refused in ({**LATER, "human": "t:other"}, {**LATER, "where": "local/dev-menu"}):
-        out, _ = recorded(sys.executable, code, data, "dev-later", refused, home)
-        assert (out.returncode, out.stdout) == (1, "")
-    assert discussion_rows(data, "SELECT COUNT(*) FROM discussions") == before
-    assert len(discussion_rows(data, "SELECT 1 FROM surface_messages")) == 1
-
-
-def test_dev_later_ends_before_any_publish_where_save_names_a_discussion_that_is_no_main_channels(tmp_path):
-    home, _ = fake_home(tmp_path)
-    code, data = code_and_data(tmp_path, CHANNEL_STUBS)
-    words = "A thread's own opening."
-    thread = json.loads(recorded(sys.executable, code, data, "dev-bind", {**BIND, "context": words}, home)[0].stdout)
-    assert recorded(sys.executable, code, data, "dev-bind", CHANNEL, home)[0].returncode == 0
-    posts = discussion_rows(data, "SELECT COUNT(*) FROM posts")
-    out, _ = recorded(sys.executable, code, data, "dev-later", {**LATER, "context": words}, home)
-    assert (out.returncode, out.stdout) == (1, "") and thread["discussion_id"]
-    assert discussion_rows(data, "SELECT COUNT(*) FROM posts") == posts
-
-
-def test_dev_bind_with_channel_ends_before_any_publish_where_the_sessions_discussion_is_a_threads(tmp_path):
-    # A session bound without the flag keeps that discussion: the copy's `save` names it again for the same words and
-    # request, and its `publish` of a thread's discussion that is `active` with no thread raises `Thread creation
-    # outcome uncertain` (direct_threads.py:368-370 and 540-544 at 10abc17). The launcher says why, in its own words.
-    home, _ = fake_home(tmp_path)
-    code, data = code_and_data(tmp_path, CHANNEL_STUBS)
-    thread = json.loads(recorded(sys.executable, code, data, "dev-bind", BIND, home)[0].stdout)["discussion_id"]
-    out, _ = recorded(sys.executable, code, data, "dev-bind", CHANNEL, home)
-    assert (out.returncode, out.stdout) == (1, "")
-    assert "dev-bind: the session's discussion is a thread's; reset the fleet to bind it a main-channel surface" in out.stderr
-    assert discussion_rows(data, "SELECT id, state FROM discussions") == [(thread, "active")]
-    assert discussion_rows(data, "SELECT kind FROM surfaces") == [("thread",)]
-    assert discussion_rows(data, "SELECT COUNT(*) FROM posts") == [(0,)]
-    assert "publish" not in [got["where"] for got in probes(code)]          # the copy's publish was never called
-
-
-@pytest.mark.parametrize("lacking", ["request", "human"])
-@pytest.mark.parametrize("value", ["", None])
-def test_dev_later_ends_before_the_copy_is_called_where_its_request_or_its_human_is_no_name(tmp_path, lacking, value):
-    # The copy's `save` looks for a surface under a human request only where it is given both names, and opens a
-    # discussion otherwise (direct_threads.py:375 and 387 at 10abc17): `dev-later` never opens one (C8.7).
-    home, _ = fake_home(tmp_path)
-    code, data = code_and_data(tmp_path, CHANNEL_STUBS)
-    assert recorded(sys.executable, code, data, "dev-bind", CHANNEL, home)[0].returncode == 0
-    before = discussion_rows(data, "SELECT id, state FROM discussions")
-    out, _ = recorded(sys.executable, code, data, "dev-later", {**LATER, lacking: value}, home)
-    assert (out.returncode, out.stdout) == (1, "") and "dev-later: " in out.stderr
-    assert discussion_rows(data, "SELECT id, state FROM discussions") == before
-    assert discussion_rows(data, "SELECT COUNT(*) FROM surface_messages") == [(0,)]
-
-
-# `dev-later`'s first check, the launcher's own read of the store (the second parked finding of Task 6): a
-# main-channel discussion of the same location and identity stands under `human`, as its surface's request or as
-# the request of one of its turns. Each of its three conditions decides a case here.
-
-def under_a_turn(data, discussion, request):
-    """A turn of `discussion` and its request, written as the worker leaves a sent one."""
-    with closing(sqlite3.connect(data / "direct-threads.sqlite3")) as db, db:
-        db.execute("INSERT INTO turns VALUES ('1435990000000000001', ?, 'Yes.', 'done', ?, 'Done.')",
-                   (discussion, time.time()))
-        db.execute("INSERT INTO turn_requests VALUES ('1435990000000000001', ?)", (request,))
-
-
-def test_dev_later_takes_the_request_of_a_turn_of_a_main_channel_discussion_as_human(tmp_path):
-    home, _ = fake_home(tmp_path)
-    code, data = code_and_data(tmp_path, CHANNEL_STUBS)
-    key = json.loads(recorded(sys.executable, code, data, "dev-bind", CHANNEL, home)[0].stdout)["discussion_id"]
-    under_a_turn(data, key, "t:turn")
-    out, _ = recorded(sys.executable, code, data, "dev-later", {**LATER, "request": "t:next", "human": "t:turn"}, home)
-    assert out.returncode == 0, out.stderr
-    assert json.loads(out.stdout) == {"discussion_id": key, "digest": LATER_DIGEST}
-    assert discussion_rows(data, "SELECT discussion, request FROM surface_messages") == [(key, "t:next")]
-    assert f"later:{key}:{LATER_DIGEST}:0" in dict(discussion_rows(data, "SELECT key, state FROM posts"))
-
-
-def test_dev_later_refuses_another_identity_than_the_discussions_with_nothing_written(tmp_path):
-    home, _ = fake_home(tmp_path)
-    code, data = code_and_data(tmp_path, CHANNEL_STUBS)
-    assert recorded(sys.executable, code, data, "dev-bind", CHANNEL, home)[0].returncode == 0
-    before = discussion_rows(data, "SELECT id, state FROM discussions")
-    other = {**IDENTITY, "session": "de0e00ff-1794100000"}                  # the same location, another session
-    out, _ = recorded(sys.executable, code, data, "dev-later", {**LATER, "identity": other}, home)
-    assert (out.returncode, out.stdout) == (1, "")
-    assert "dev-later: no main-channel discussion stands under that request" in out.stderr
-    assert discussion_rows(data, "SELECT id, state FROM discussions") == before
-    assert discussion_rows(data, "SELECT COUNT(*) FROM surface_messages") == [(0,)]
-    assert [got["where"] for got in probes(code)].count("publish") == 1    # dev-bind's: the copy was not called again
-
-
-@pytest.mark.parametrize("under", ["surface", "turn"])
-def test_dev_later_refuses_a_threads_discussion_alone_under_human_with_nothing_written(tmp_path, under):
-    home, _ = fake_home(tmp_path)
-    code, data = code_and_data(tmp_path, CHANNEL_STUBS)
-    thread = json.loads(recorded(sys.executable, code, data, "dev-bind", BIND, home)[0].stdout)["discussion_id"]
-    if under == "surface":                                                  # its own surface stands under the request
-        with closing(sqlite3.connect(data / "direct-threads.sqlite3")) as db, db:
-            assert db.execute("UPDATE surfaces SET human = 't:r' WHERE discussion = ? AND kind = 'thread'",
-                              (thread,)).rowcount == 1
-    else:                                                                   # or one of its turns does
-        under_a_turn(data, thread, "t:r")
-    out, _ = recorded(sys.executable, code, data, "dev-later", LATER, home)
-    assert (out.returncode, out.stdout) == (1, "")
-    assert "dev-later: no main-channel discussion stands under that request" in out.stderr
-    assert discussion_rows(data, "SELECT id FROM discussions") == [(thread,)]
-    assert discussion_rows(data, "SELECT COUNT(*) FROM surface_messages") == [(0,)]
-    assert discussion_rows(data, "SELECT COUNT(*) FROM posts") == [(0,)]
-
-
-def test_dev_later_makes_no_store_where_there_is_none(tmp_path):
-    home, _ = fake_home(tmp_path)                                            # C8.7: it ends with nothing written
-    code, data = code_and_data(tmp_path, CHANNEL_STUBS)
-    out, _ = recorded(sys.executable, code, data, "dev-later", LATER, home)
-    assert (out.returncode, out.stdout) == (1, "")
-    assert "dev-later: no main-channel discussion stands under that request" in out.stderr
-    assert not (data / "direct-threads.sqlite3").exists()
-
-
-# `dev-fleet later` has a fixture session say a further completed response (C4.6).
-
-LATER_DIGEST = hashlib.sha256(b"One more thing.").hexdigest()[:16]
-
+# `dev-fleet later`: a further response of a fixture session's with no prompt before it.
 
 def says_once_more(cfg, held, text):
     """Whether dev-prose has said `text` as a further completed response since its transcript held `held`: one
@@ -3439,7 +2621,7 @@ def says_once_more(cfg, held, text):
 @needs_tmux
 @needs_venv
 def test_later_says_the_text_and_refuses_before_the_session_says_anything(tmp_path, capsys):
-    cfg = approve_stub_copy(dev(tmp_path), DEV_STUBS)
+    cfg = dev(tmp_path)
     short_tmux_dir(cfg)
     try:
         fleet.up(cfg)
@@ -3461,29 +2643,6 @@ def test_later_says_the_text_and_refuses_before_the_session_says_anything(tmp_pa
             fleet.later(cfg, "dev-prose", "One more thing.")
     finally:
         fleet.down(cfg)
-
-
-def test_dev_scan_writes_a_questions_discussion_on_its_page_and_refuses_one_out_of_form(tmp_path):
-    code, data = code_and_data(tmp_path, DEV_STUBS)
-    entry = {"where": "local/dev-prose", "session": {"id": PROSE_ID}, "text": "no menu", "question": "Which one?",
-             "kind": "question", "discussion_id": DISCUSSION_ID}
-    assert launcher(code, data, "dev-scan", {"questions": [entry], "sessions": {}}).returncode == 0
-    page = json.loads((data / "state.json").read_text())["last_full_monitor_pass"]["questions"]
-    assert page == [{"where": "local/dev-prose", "question": "Which one?", "discussion_id": DISCUSSION_ID}]
-    # beside a registered question's `question_id`, and on no entry that carries none
-    menu = {**entry, "where": "local/dev-menu", "session": {"id": MENU_ID}, "text": MENU}
-    plain = {name: value for name, value in entry.items() if name != "discussion_id"}
-    assert launcher(code, data, "dev-scan", {"questions": [menu, plain], "sessions": {}}).returncode == 0
-    state = (data / "state.json").read_bytes()
-    assert json.loads(state)["last_full_monitor_pass"]["questions"] == [
-        {"where": "local/dev-menu", "question": "Which one?", "question_id": ROUTER_ID, "discussion_id": DISCUSSION_ID},
-        {"where": "local/dev-prose", "question": "Which one?"}]
-    offered = (code.parent / "registered.jsonl").read_bytes()
-    # any other value ends it before any question is registered, the entry before it too, and STATE is as it was
-    for bad in ("not-an-id", DISCUSSION_ID.upper(), DISCUSSION_ID + "0", DISCUSSION_ID + "\n", "", None, 7):
-        out = launcher(code, data, "dev-scan", {"questions": [plain, {**entry, "discussion_id": bad}], "sessions": {}})
-        assert (out.returncode, out.stdout) == (1, "") and "dev-scan: " in out.stderr, bad
-    assert (code.parent / "registered.jsonl").read_bytes() == offered and (data / "state.json").read_bytes() == state
 
 
 # W7, Task 5 (C4.6): the fixture steward asks its question again under the next id (`dev-fleet ask`), is refused while

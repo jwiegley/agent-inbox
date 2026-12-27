@@ -1,6 +1,5 @@
-// What the chat's end-to-end tests ask of a page beyond support/page.ts: the
-// capabilities of the router copy that the run approved, as a sync names
-// them; a chat's row found and its chat opened, from the stream or from an
+// What the chat's end-to-end tests ask of a page beyond support/page.ts:
+// a chat's row found and its chat opened, from the stream or from an
 // item's menu; a message written and sent, and what the chat lists read off
 // the document; the newest agent message that the document listed at each
 // sending click, recorded in the page before the page's own listener hears
@@ -49,28 +48,6 @@ export function pinnedOf(page: Page, id: string): Locator {
 }
 export function pinnedOption(page: Page, id: string, key: string): Locator {
   return pinnedOf(page, id).getByTestId("option").and(page.locator('[data-key="' + key + '"]'));
-}
-
-// The capabilities of the approved router copy (C8.9), each by its name
-// (`r1`, `r2`, `r6`, `r8`, `no_then_chat`, `handover`): the
-// `health.router_copy.capabilities` of the first sync that the page makes
-// after it is loaded again, paced. The page must be the client's already. A
-// sync that was refused, or that names no capabilities, is thrown.
-export async function capabilities(page: Page): Promise<Record<string, boolean>> {
-  await paced(page);
-  const [synced] = await Promise.all([
-    page.waitForResponse((response) => response.request().method() === "GET" && new URL(response.url()).pathname === "/v1/sync", { timeout: LIVE_WAIT_MS }),
-    page.reload(),
-  ]);
-  const read = synced.ok() ? member(member(member(await synced.json(), "health"), "router_copy"), "capabilities") : undefined;
-  if (typeof read !== "object" || read === null)
-    throw new Error("the first sync after the reload, answered " + String(synced.status()) + ", names no capabilities of the router copy");
-  const carried: Record<string, boolean> = {};
-  for (const [name, value] of Object.entries(read)) {
-    if (typeof value !== "boolean") throw new Error("the router copy's capability " + name + " is no boolean");
-    carried[name] = value;
-  }
-  return carried;
 }
 
 // The row of the chat of the session `title`: the last row of that title whose kind is `chat`.

@@ -102,8 +102,7 @@ function startedBefore(rans: Ran[], file: string, other: string, project = "chro
 const SIX = ["vitest", "build", "pytest", "pytest-hera", "ha", "e2e"];
 const STEPS: Record<string, number> = { vitest: 0, build: 0, pytest: 0, "pytest-hera": 0, ha: 0, e2e: 0 };
 
-// The router copy's commit that a run is given, and the worktree's HEAD as the stand-in for git says it.
-const COMMIT = "01a6eb017f8efa90f23ce33d40b2a11ce0ceebcc";
+// The worktree's HEAD as the stand-in for git says it.
 const HEAD = "0123456789abcdef0123456789abcdef01234567";
 // The HEAD of a tree that was committed to under the run.
 const MOVED = "89abcdef0123456789abcdef0123456789abcdef";
@@ -159,7 +158,7 @@ const NPM = [
   "#!/bin/sh",
   'echo "npm $* [in $(basename "$(pwd)")]" >> "$STUB/calls"',
   'if [ "$1 ${2:-}" = "run e2e" ]; then',
-  '  echo "out ${INBOX_ACCEPTANCE_OUT:-} json ${PLAYWRIGHT_JSON_OUTPUT_NAME:-} commit ${AGENT_INBOX_DIALOG_COMMIT:-}" >> "$STUB/calls"',
+  '  echo "out ${INBOX_ACCEPTANCE_OUT:-} json ${PLAYWRIGHT_JSON_OUTPUT_NAME:-}" >> "$STUB/calls"',
   '  if [ -f "$STUB/report.json" ]; then cp "$STUB/report.json" "$PLAYWRIGHT_JSON_OUTPUT_NAME"; fi',
   "  for file in run.json loop; do",
   '    if [ -f "$STUB/$file" ]; then cp "$STUB/$file" "$INBOX_ACCEPTANCE_OUT/$file"; fi',
@@ -218,9 +217,7 @@ function tree(): string {
 interface Done { status: number | null; stdout: string; stderr: string }
 
 // A program run to its end with an environment of the test's own making:
-// the stand-ins first on the path, and nothing of the caller's, whose
-// AGENT_INBOX_DIALOG_COMMIT is set when this suite is itself a step of an
-// acceptance run.
+// the stand-ins first on the path, and nothing of the caller's.
 function started(root: string, program: string, args: string[], env: Record<string, string>): Done {
   const done = spawnSync(program, args, {
     cwd: root,
@@ -381,9 +378,8 @@ describe("the acceptance run's summary (W7, Task 44)", () => {
   });
 
   // The whole-branch review's L1. pytest exits 0 however many of its tests
-  // skipped themselves, and the tests marked hera skip where the conductor's
-  // repository is absent, where the store holds no approved copy, and where
-  // the router copy lacks a capability: so a step's status says nothing of
+  // skipped themselves, and the tests marked hera skip where what they
+  // stand on is absent: so a step's status says nothing of
   // what ran. The summary carries pytest's own count, the last line of each
   // of the two logs, and holds each suite as a project is held.
   it("aPytestSuiteThatPassedNothingIsNotGreen", () => {
@@ -545,14 +541,12 @@ describe("the acceptance run's two programs (W7, Task 44)", () => {
     }
   });
 
-  it("theScriptRefusesWithoutTheRouterCopysCommitAndWithoutWebKit", () => {
+  it("theScriptRefusesWithoutWebKit", () => {
     const root = tree(), kept = root + "/web/acceptance-out/kept";
     writeText(kept, "kept\n");
     const refusals: [env: Record<string, string>, says: string][] = [
-      [{}, "AGENT_INBOX_DIALOG_COMMIT"],
-      [{ AGENT_INBOX_DIALOG_COMMIT: "" }, "AGENT_INBOX_DIALOG_COMMIT"],
-      [{ AGENT_INBOX_DIALOG_COMMIT: COMMIT, INBOX_E2E_NO_WEBKIT: "1" }, "INBOX_E2E_NO_WEBKIT"],
-      [{ AGENT_INBOX_DIALOG_COMMIT: COMMIT, INBOX_E2E_NO_WEBKIT: "" }, "INBOX_E2E_NO_WEBKIT"],
+      [{ INBOX_E2E_NO_WEBKIT: "1" }, "INBOX_E2E_NO_WEBKIT"],
+      [{ INBOX_E2E_NO_WEBKIT: "" }, "INBOX_E2E_NO_WEBKIT"],
     ];
     for (const [env, says] of refusals) {
       const done = script(root, env);
@@ -571,7 +565,7 @@ describe("the acceptance run's two programs (W7, Task 44)", () => {
     writeText(stub + "/report.json", JSON.stringify(report(whole())));
     writeText(stub + "/run.json", JSON.stringify({ servePid: ended(), loopPid: ended(), pushPid: 0, haPid: null }) + "\n");
     writeText(stub + "/loop", "alive 4242\n");
-    const done = script(root, { AGENT_INBOX_DIALOG_COMMIT: COMMIT, TMUX: "/tmp/a-socket-of-the-callers,1,0" });
+    const done = script(root, { TMUX: "/tmp/a-socket-of-the-callers,1,0" });
 
     expect(done.stderr).toBe("");
     // Each step by its own command, from its own directory, and the run's two variables given to the end-to-end step alone.
@@ -583,16 +577,15 @@ describe("the acceptance run's two programs (W7, Task 44)", () => {
       "TMUX for hera: unset",
       "python -I -m unittest discover -s homeassistant/tests -q [in " + basename(root) + "]",
       "npm run e2e -- --reporter=list,json [in web]",
-      "out " + out + " json " + out + "/report.json commit " + COMMIT,
+      "out " + out + " json " + out + "/report.json",
       "",
     ]);
     expect(exists(out + "/stale")).toBe(false);
-    // The tree as the run began and as it ended, and the router copy's commit that the run was given.
+    // The tree as the run began and as it ended.
     expect(wrote(root, "commit")).toBe(HEAD + "\n");
     expect(wrote(root, "dirty")).toBe("");
     expect(wrote(root, "commit-after")).toBe(HEAD + "\n");
     expect(wrote(root, "dirty-after")).toBe("");
-    expect(wrote(root, "dialog-commit")).toBe(COMMIT + "\n");
     expect(wrote(root, "steps")).toBe("vitest 0\nbuild 0\npytest 0\npytest-hera 0\nha 0\ne2e 0\n");
     expect(wrote(root, "vitest.log")).toBe("npm ran: test\n");
     expect(wrote(root, "pytest.log")).toBe("python ran: -m pytest -W error -q -rs -m not hera\n" + PYTEST_ENDS + "\n");
@@ -616,7 +609,7 @@ describe("the acceptance run's two programs (W7, Task 44)", () => {
     // The serve and the fake Home Assistant still there, by this test's own process; the loop and the push service gone. No `loop` was left.
     writeText(stub + "/run.json", JSON.stringify({ origin: "http://127.0.0.1:1", servePid: process.pid, loopPid: gone, pushPid: gone, haPid: process.pid, haPort: 2 }) + "\n");
     writeText(stub + "/dirty", " M web/README.md\n");
-    const done = script(root, { AGENT_INBOX_DIALOG_COMMIT: COMMIT, STUB_FAIL: "-m pytest -W error -q -rs -m hera" });
+    const done = script(root, { STUB_FAIL: "-m pytest -W error -q -rs -m hera" });
 
     expect(done.stderr).toBe("");
     expect(wrote(root, "steps")).toBe("vitest 0\nbuild 0\npytest 0\npytest-hera 1\nha 0\ne2e 0\n");
@@ -636,7 +629,7 @@ describe("the acceptance run's two programs (W7, Task 44)", () => {
     // And a run whose teardown left nothing at all: no process could be looked for, which is not green.
     removeDir(stub + "/run.json");
     removeDir(stub + "/dirty");
-    expect(script(root, { AGENT_INBOX_DIALOG_COMMIT: COMMIT }).status).toBe(1);
+    expect(script(root, {}).status).toBe(1);
     expect(exists(root + "/web/acceptance-out/run.json")).toBe(false);
     expect(JSON.parse(wrote(root, "summary.json"))).toEqual({ ...WHOLE, left: true, loopAlive: false, green: false });
   });
@@ -655,11 +648,10 @@ describe("the acceptance run's two programs (W7, Task 44)", () => {
     // A commit made under the run.
     leaves();
     writeText(stub + "/head-after", MOVED + "\n");
-    const moved = script(root, { AGENT_INBOX_DIALOG_COMMIT: COMMIT });
+    const moved = script(root, {});
     expect(moved.stderr).toBe("");
     expect([wrote(root, "commit"), wrote(root, "commit-after")]).toEqual([HEAD + "\n", MOVED + "\n"]);
     expect([wrote(root, "dirty"), wrote(root, "dirty-after")]).toEqual(["", ""]);
-    expect(wrote(root, "dialog-commit")).toBe(COMMIT + "\n");
     expect(wrote(root, "steps")).toBe("vitest 0\nbuild 0\npytest 0\npytest-hera 0\nha 0\ne2e 0\n");
     expect(JSON.parse(wrote(root, "summary.json"))).toEqual({ ...WHOLE, dirty: true, left: strays(wrote(root, "left")).length > 0, green: false });
     expect(moved.stdout).toContain("\ndirty: true\n");
@@ -669,7 +661,7 @@ describe("the acceptance run's two programs (W7, Task 44)", () => {
     // An edit made under the run: the tree was clean as it began.
     leaves();
     writeText(stub + "/dirty-after", " M web/src/main.tsx\n");
-    const edited = script(root, { AGENT_INBOX_DIALOG_COMMIT: COMMIT });
+    const edited = script(root, {});
     expect([wrote(root, "commit"), wrote(root, "commit-after")]).toEqual([HEAD + "\n", HEAD + "\n"]);
     expect([wrote(root, "dirty"), wrote(root, "dirty-after")]).toEqual(["", " M web/src/main.tsx\n"]);
     expect(JSON.parse(wrote(root, "summary.json"))).toEqual({ ...WHOLE, dirty: true, left: strays(wrote(root, "left")).length > 0, green: false });
@@ -685,7 +677,7 @@ describe("the acceptance run's two programs (W7, Task 44)", () => {
     writeText(stub + "/run.json", JSON.stringify({ servePid: ended(), loopPid: ended(), pushPid: 0, haPid: null }) + "\n");
     writeText(stub + "/loop", "alive 4242\n");
     writeText(stub + "/hera-ends", SKIPPED_BY + "\n59 skipped, 8454 deselected in 3.10s\n");
-    const done = script(root, { AGENT_INBOX_DIALOG_COMMIT: COMMIT });
+    const done = script(root, {});
     expect(done.stderr).toBe("");
     expect(wrote(root, "steps")).toBe("vitest 0\nbuild 0\npytest 0\npytest-hera 0\nha 0\ne2e 0\n");
     expect(wrote(root, "pytest-hera.log")).toBe("python ran: -m pytest -W error -q -rs -m hera\n" + SKIPPED_BY + "\n59 skipped, 8454 deselected in 3.10s\n");

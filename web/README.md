@@ -249,8 +249,8 @@ Python.
 ## End-to-end tests
 
 ```sh
-AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e                           # all four projects
-AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- --project=webkit-phone # one project
+npm run e2e                           # all four projects
+npm run e2e -- --project=webkit-phone # one project
 INBOX_E2E_NO_FLEET=1 npm run e2e                                     # without the fixture fleet
 ```
 
@@ -295,27 +295,6 @@ before failed the same five. Before a failure of a whole run is read as
 a fault, its case is run in its own file's run: a case that passes there
 failed for what an earlier case left.
 
-**The two router copies.** `AGENT_INBOX_DIALOG_COMMIT` names one of two
-commits of the conductor's repository, and the suite is right for either:
-`abe264a777681d92969d10dae91ef60ae1f66f46`, against which every spec was
-first written, whose Health reads `R1 R2 R6 R8 Handover`; and
-`01a6eb017f8efa90f23ce33d40b2a11ce0ceebcc`, the director's corrected answer
-path, whose Health reads `R1 R2 R6 R8 (answers only) Handover`. Both carry
-the handover, so no test skips at one that runs at the other. No spec turns on
-what else tells them apart, C8.9's `no_then_chat`: since CC-271 no card is
-answered through a copy, and since CC-272 the fleet's questions are its
-sessions' own calls. The second
-commit's other changes have no case of their own: a reply after a hold that
-followed a send is typed only where it names a message made after the hold
-(C8.4), and `e2e/handover.spec.ts`, `e2e/zzz-handover-rows.spec.ts` and the
-chat's specs run at it as they are; and its refusals `box_card` and
-`pane_in_mode` (C8.2), which send an item back to open under lines the app
-has, are provoked by no session of the fleet. Seen on 2026-11-20, each file
-in a run of its own: every spec file at the second commit in
-`chromium-desktop`, and what skips there in `chromium-phone`; the two files
-that were changed, at the second commit in the four projects and at the
-first in `chromium-desktop`.
-
 **What a run starts, and removes.** `npm run e2e` is `scripts/e2e.sh`: it
 builds the client (`npm run build`) and runs Playwright with `TMUX` removed.
 The global setup (`e2e/global-setup.ts`) then makes a development gateway of
@@ -324,16 +303,11 @@ a new state directory `/tmp/aiw-<random>`, whose `gateway.toml` says
 `listen = "loopback"` and a port found free, `web_root`, the run's own copy
 of the bundle, `push_contact` (below, "The bundle a run serves, and web
 push") and `address_per_minute = 3000`, the run's own limit by address
-(below, "The gateway's limit by address"); the fixture fleet, on the commit
-of the conductor's repository that `AGENT_INBOX_DIALOG_COMMIT` names by its
-full id (`approve-router <id>`, `dev-fleet up`, then `dev-fleet run` left
-running), the same variable and the same commit as the gateway's own tests
-marked `hera` take (`gateway/README.md`, "Set up and test"); and
+(below, "The gateway's limit by address"); the fixture fleet (`dev-fleet up`, then `dev-fleet run` left
+running); and
 `agent-inbox --env dev --state-dir <dir> serve`, awaited until
-`/build.json` answers with the bundle just built. The approval reads the
-conductor repository's git objects and writes nothing there. Without the
-variable the setup refuses, naming it and `INBOX_E2E_NO_FLEET`; with
-`INBOX_E2E_NO_FLEET=1` no fleet is started and no commit is asked for, which
+`/build.json` answers with the bundle just built. With
+`INBOX_E2E_NO_FLEET=1` no fleet is started, which
 serves the tests that need no fleet. The teardown stops `serve`, the fleet's fake push service and the fleet's loop (SIGTERM, then
 SIGKILL after 10 s), brings the fleet's tmux server down and removes the
 state directory, the browsers' profiles under it included. It reads the
@@ -758,15 +732,7 @@ menu (`dev-fleet menu dev-menu`) and, where the fleet refuses, types Return
 into the pane, which takes the selected row there (a form's tab, its
 review's Submit, a menu's first option), and waits a second, so a form is
 through after three, and it throws if the fifth try is refused;
-`reviewChange()` makes one commit more for the router review to show
-(`dev-fleet review`) and gives what the command printed, `{ repo, base,
-parent, head, file, line }`: every page of the run shows that commit from
-then on, so a case that calls it stands in a spec that sorts last: its one
-caller is `aChangeIsReviewedAndApprovedAndAnswersGoOn` of
-`e2e/zzzz-review-approve.spec.ts`, and `e2e/parity-harness.spec.ts` does
-not call it (seen once on 2026-11-23, in
-a run of its own: `base` and `parent` the approved commit, `head` a new
-one, `file` `director/notify_discord.py`); `fleetFile(name)` says whether
+`fleetFile(name)` says whether
 the fleet's directory holds a file, as `ALWAYS-ALLOW-CHOSEN`, which no test
 may find there; `askSteward()` has the steward ask its question again
 (`dev-fleet ask`), scans, and gives the new question's id, `dev-<n>`, or
@@ -863,15 +829,13 @@ its start alone: a case that needs the gateway stopped, started on another
 configuration or posting to the fleet's fake Home Assistant restarts it.
 Such a case stands in a file whose name sorts after
 `zzz-handover-rows.spec.ts`: `zzzz-harness.spec.ts`, and behind it the
-files that the parity pass names for the notifier, a restart, the review
-and the log (`zzzz-notifier.spec.ts`, `zzzz-restart.spec.ts`,
-`zzzz-review-approve.spec.ts` and `zzzzz-gateway-log.spec.ts`). Each
+files that the parity pass names for the notifier, a restart
+and the log (`zzzz-notifier.spec.ts`, `zzzz-restart.spec.ts`
+and `zzzzz-gateway-log.spec.ts`). Each
 begins, in a `beforeEach`, with
 `test.skip(test.info().project.name !== "chromium-desktop", "restarts the
-run's one gateway")`, and each but the last is serial. Two of them restart
-nothing and carry the group's line all the same: the review's file, whose
-approval changes the approved router copy for whatever runs behind it, and
-the log's, which reads what the others left and allows the service worker
+run's one gateway")`, and each but the last is serial. One of them restarts
+nothing and carries the group's line all the same: the log's, which reads what the others left and allows the service worker
 so as to be the run's last file (below, "A restart, an approval and the
 log").
 
@@ -893,8 +857,7 @@ log").
   project (above, "No service worker over a test's page"): in
   `chromium-desktop` `harness-app`, `install`, `look`, `offline`, `policy`,
   `push`, `update` and `worker` run behind these files, on a gateway that a
-  test restarted and through the router copy that
-  `zzzz-review-approve.spec.ts` approved, and `zzzzz-gateway-log.spec.ts`,
+  test restarted, and `zzzzz-gateway-log.spec.ts`,
   which allows the worker for that reason alone, runs behind those eight
   and is what a whole run ends with. So a restart
   leaves the gateway as the setup had it, the same `gateway.toml` and no
@@ -979,14 +942,14 @@ time on where one is given; and `logText()` the text whole. A restart goes
 on in the same file, so a run's log holds every start's lines.
 
 **A restart, an approval and the log** (`e2e/zzzz-restart.spec.ts`,
-`e2e/zzzz-review-approve.spec.ts`, `e2e/zzzzz-gateway-log.spec.ts`; the
+`e2e/zzzzz-gateway-log.spec.ts`; the
 parity pass's Task 39). Eight tests, in `chromium-desktop` alone: two under
 a gateway that is stopped and started while a page runs the client, one
 that approves a change of the router from the page for real, and five that
 read what the run left, in the run's last file.
-`AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/zzz-handover-rows.spec.ts
+`npm run e2e -- e2e/zzz-handover-rows.spec.ts
 e2e/zzzz-harness.spec.ts e2e/zzzz-restart.spec.ts
-e2e/zzzz-review-approve.spec.ts e2e/zzzzz-gateway-log.spec.ts
+e2e/zzzzz-gateway-log.spec.ts
 --project=chromium-desktop` runs them behind the two files whose lines the
 log's tests read, in some six minutes, close to four of them the
 handover's rows (18 tests; seen green so on 2026-11-26, and again on
@@ -1000,7 +963,6 @@ sources").
 | `aRestartedGatewayBringsAFreshSnapshot` (restart) | phase 2B's row 7, its restart (the gateway's row 6). With the Fleet open, each snapshot reaches the page with its `fleet_rev` raised by 1,000,000 until the gateway is gone, so that the page holds a revision that no gateway of a run comes to. `stopServing()`: within 50 s the freshness line begins `Offline`. `dev-idle` is set `running` while no gateway runs. `startServing()`: within 60 s the line begins `Live` and `dev-idle` reads `Working`, `turn running`, in the document that stood before the stop; every snapshot that the new gateway served has a revision below the one the page held. The fleet is put back in a `finally`, and the gateway started there where the test failed between its stop and its start |
 | `aPairedPageNeverReadsUnpairedAcrossARestart` | the terminal runbook's row of a pairing that outlives a restart, in the web's form. The worker's page at the stream, live; a recorder made by `page.evaluate` keeps every value that `data-phase` of `app` takes, at each change of the document, a value replaced within one turn of the page among them. `restartGateway()`: with no load the page opens its stream anew and reads live, and the phases are `paired` alone. Then the page is loaded again, the recorder in the new document from its first moment (`page.addInitScript`): live, Health's `device-id` reads the worker's device, the last phase is `paired`, and neither record holds `unpaired` |
 | `hisReloadWhileNoGatewayListensWaitsForOneAndLoadsThePage` | the fast path's gap (2026-12-03): the second bundle served under the worker's page at the stream, which reads `Update ready`; `serve` stopped, and the line reads `Offline`; `freshness-update` pressed: it is drawn waiting, and for 2 s the page asks for no document and is the document it was; `serve` started on the second bundle: the page is loaded once, after that start, and is the second bundle's page, live, with no update to read. The page has no service worker, so a load made into the gap would have been the browser's own error. The first bundle is served again and the page loaded on it at the end |
-| `aChangeIsReviewedAndApprovedAndAnswersGoOn` (review-approve) | `reviewChange()` makes one commit on what is approved, in development's stand-in for the conductor's repository. The review shows that commit, and for `director/notify_discord.py` a diff that is one text node and holds the added line; `Approve <seven characters>?`; confirmed, one `POST /v1/router/approve` with `{"commit": <the head, whole>, "write_id"}`, answered 200 with that commit; the review, read again, offers no Approve and no line; Health's `Router copy` reads those seven characters after a sync; and `dev-menu`'s menu, asked anew, takes option 1, 202, the strip reads `\u2713 Recorded` and the pane `Using Strict (Recommended) for the evaluation.`: the copy approved from the page runs |
 | `theLogHoldsNoWordOfAPositronSessionOrOfASearch` (gateway-log) | the gateway runbook's row 8 of phase 2B. The log's text holds none of the words the spec lists, each with where it comes from: `dev-positron` and `fixture evaluation`, the runbook's own two; every question, label and consequence that a spec declares for `dev-positron`, `lane nine` of the parity pass's Task 37 among them; what a spec types for a Positron item or chat; `kept across a resize` and `zqxj-kept-nowhere`; and every word a spec types into `history-search`. **A spec that declares for `dev-positron` anew, or types other words into a search, adds them to that list** |
 | `noLoopFailedAndNothingFailedToShape` | no line whose event is `server.loop_failed`, `shape.failed` or `fleet.refresh_failed` |
 | `theBreakerReadsNotTrippedAtTheRunsEnd` | the plan's decision 18. On the worker's page, Health: the row `breaker` of the writes begins `not tripped` and carries no note of where it is reset. A run that ends with the breaker tripped fails here |
@@ -1068,7 +1030,7 @@ coordinator's. So the file, as committed, was run behind such specs in six
 runs of `chromium-desktop`,
 each on a gateway and a fleet of its own, on 2026-11-27 between 00:03 and
 00:52 PST at loads of 4 to 13, at the director's `01a6eb0`:
-`AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- <the files>
+`npm run e2e -- <the files>
 e2e/zzzzz-gateway-log.spec.ts --project=chromium-desktop --grep-invert
 'theHandoversHeldLinesHoldIdsAlone|noStartFailedButThePlantedOne'`. The
 flag leaves out the two tests that fail by name in a run without the
@@ -1402,17 +1364,7 @@ failed by its own assertion, in `chromium-desktop` on 2026-11-23.
 `e2e/chat-harness.spec.ts`, in the four projects). It holds `ON_ITS_WAY`
 too, hera's lines for a message on its way as one expression, which
 `e2e/chat.spec.ts` and, since the parity pass's Task 39,
-`e2e/fleet.spec.ts` read. **`AGENT_INBOX_DIALOG_COMMIT`
-must name a router copy that carries the handover**, one whose Health reads
-`R1 R2 R6 R8 Handover` (`gateway/README.md`, "The development gateway",
-step 2), as `abe264a777681d92969d10dae91ef60ae1f66f46`, or `R1 R2 R6 R8
-(answers only) Handover`, as `01a6eb017f8efa90f23ce33d40b2a11ce0ceebcc`
-(above, "The two router copies"): what a message
-names is judged by hera only while the copy carries that marker (C8.9).
-`theApprovedCopyCarriesTheHandover`, the first test of a project, reads the
-copy's capabilities from a sync (`capabilities(page)`) and fails with
-`AGENT_INBOX_DIALOG_COMMIT names a router copy without the handover: see row
-X9 of the chat plan` where it does not.
+`e2e/fleet.spec.ts` read.
 
 What the chat's specs meet in the fleet, beside its limits above:
 
@@ -1819,7 +1771,7 @@ each row that concerns the stream and the item is a test named for it,
 against the fixture fleet, and skipped where the run has no fleet. A test
 runs in the projects that have what it needs: a pointer that hovers and a
 keyboard in the two desktop projects, a finger in the two phone projects.
-`AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/stream.spec.ts
+`npm run e2e -- e2e/stream.spec.ts
 e2e/item.spec.ts e2e/dialog.spec.ts` runs the three, in some five minutes
 for a phone project and eight for a desktop one as their tasks timed them.
 With what the fix waves and the parity pass added, as timed on 2026-11-26 at
@@ -2043,7 +1995,7 @@ them what a chat sends and keeps, and the proof, in every project, that
 what a request names is what the document listed at its click. Each test
 pairs a device of its own, since a screen spends several of a device's 30
 reads of an item a minute as it opens, and runs
-under no hold unless it undoes. `AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e
+under no hold unless it undoes. `npm run e2e
 -- e2e/chat.spec.ts` runs the first file, in some two minutes for a phone
 project and three for a desktop one as its task timed it, with the fix
 wave's four held presses, at background priority on a loaded machine, in
@@ -2307,7 +2259,7 @@ reads it through the History's own screen and holds the row's reason to the
 bytes that `GET /v1/history` served the page (`watch`), and then to the
 words the native run read. Where the plan's table and the native run's
 Result column differ, the Result column stands (the pre-flight ruling for
-the task). `AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e --
+the task). `npm run e2e --
 e2e/phase2d.spec.ts --project=<name>` runs it for one project, fourteen
 tests in some six and a half minutes at background priority, of which row 10
 is three quarters of one.
@@ -2574,7 +2526,7 @@ stored, and step 1 found that card. After its last, whatever happened, it
 enables answers, resets the breaker, stops the fake, starts the gateway
 again on the `gateway.toml` that the setup wrote, and revokes the phone,
 and then holds that the file is the setup's and holds no `ha_` line.
-`AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/zzzz-notifier.spec.ts
+`npm run e2e -- e2e/zzzz-notifier.spec.ts
 e2e/zzzz-harness.spec.ts --project=chromium-desktop` runs it, fourteen
 tests in some ten minutes, of which the outage's test waits three.
 
@@ -2740,7 +2692,7 @@ hera's, the same for every device, so each test makes what it reads: a poll
 declared for `dev-prose` and answered, a notice of `dev-limited`'s marked
 read, `dev-menu`'s menu answered in its pane; and a row's reason is held to
 the bytes that `GET /v1/history` served the page (`watch`).
-`AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/history.spec.ts
+`npm run e2e -- e2e/history.spec.ts
 --project=<name>` runs the file for one project, seventeen tests in a desktop
 project and eighteen in a phone project (2026-12-14: 3.1 minutes in
 `chromium-desktop` and 3.5 in `webkit-phone`, at loads of 10 and more), in five to six minutes at background
@@ -2911,14 +2863,14 @@ What the tests found of the page, of hera and of the engines:
   so the decision stays listed.
 
 **Health, the alarms, the review and Settings, end to end**
-(`e2e/health.spec.ts`, `e2e/review.spec.ts`, `e2e/settings.spec.ts`; the
+(`e2e/health.spec.ts`, `e2e/settings.spec.ts`; the
 design's 5.3 to 5.5, section 8 and 10.2; S12.1). Twenty-seven tests against
 the fixture fleet: twenty-four in the four projects, the double click on
 Acknowledge in the two desktop projects, the strip over Settings in
 `chromium-desktop` and `webkit-phone`, and the lines over Settings in the
 two phone projects.
-`AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/health.spec.ts
-e2e/review.spec.ts e2e/settings.spec.ts --project=<name>` runs the three
+`npm run e2e -- e2e/health.spec.ts
+e2e/settings.spec.ts --project=<name>` runs the three
 files for one project, in a little over two minutes as W5 built them. Since
 the parity pass `e2e/health.spec.ts` alone takes some four minutes for a
 project (2026-11-27, at background priority and loads of 4 to 8: 3.6 in
@@ -2939,11 +2891,6 @@ on one fleet, in 3.3 minutes).
 | `aLinkThatDoesNotVerifyRaisesItsAlarmAndIsNotVerifiedPast` | one audit record is served with a hash of 64 `a`: `chain:<seq>`, `The audit chain broke at record <seq>.`; the sync that was served it asked `audit_after=<seq - 1>`, and so does the next |
 | `anAcknowledgedBreakIsAdoptedAndListedAndTheNextIsItsOwn` | the parity pass's Task 47 (J50), in the four projects, on a device of the test's own. The staging of the test above, to its alarm `chain:<seq>`, and a second answer of the device's own, so that hera's audit holds a record after it; the alarm stands as it stood, and the last sync asked `audit_after=<seq - 1>`. Acknowledge, once it takes a press: the alarm stands no more, and the section `Acknowledged in the last 30 days` holds one row, `The audit chain broke at record <seq>.`, and no button. The next sync asks `audit_after=<seq>`: the record after the adopted one links from hera's true hash and not from the 64 `a` that was served, so one alarm stands, `chain:<seq + 1>`, and the line reads `data-alarms="1"`. Its Acknowledge, and a sync: no alarm, `data-alarms="0"`, `audit_after=<seq + 1>`, two rows listed, the later acknowledged first, and Health fits its window at every width with the list drawn (`fits`). One sync more asks from past `<seq>` and no alarm stands |
 | `aRewoundAuditOffersANewPairingAndNoAcknowledge` | the parity pass's Task 46 (J51), in the four projects, on a device of the test's own that has verified hera's audit past its start. Every sync is then served an audit of no record whose head is 0 (`alter`): one alarm, `rewind:<n>`, `n` the `audit_after` of each sync since, reading `The audit ends before this device's checkpoint at record <n>. Pair this browser again.`, with no Acknowledge and one `Pair this browser`; the line reads `data-alarms="1"` and live. That control, once it takes a press, opens the pairing screen over the paired page: the paste field under its hint, no line that the browser is not paired, `Cancel`, and the page fits its window at every width (`fits`). Cancel shows Health again with the alarm standing. The control again, hera's audit served as it stands, and a pairing link pasted: `Replace this browser's pairing?`, Replace, the terminal's code the page's, and the page is the new device, live, with no alarm, whose engine's first sync asked `audit_after=0` |
-| `theReviewReadsAsHeraServesIt` (review) | `Review router` on Health: the review, at Health's own path, with as many commits and files as `GET /v1/router` served and no line of a failed read; its way back shows Health |
-| `eachDiffIsOneTextNode` | the sample `router` (`alter`), one diff of which spells `<img src=x onerror="document.title='x'">` and a Markdown link: the `pre` holds that string as one text node and no element, the title stays the app's own, and the guard holds nothing |
-| `approveNamesTheHeadAndSendsItOnlyAfterTheAnswer` | the sample's head: the question reads `Approve 9e8d7c6?`; Cancel sends nothing; the confirmation sends `POST /v1/router/approve` once, `{"commit":"9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d"}`, which hera refuses 422 `unknown_commit`, and the review reads `Unknown commit.` and was read again |
-| `aDoublePressOnApproveSendsOne` | the parity pass's Task 40, in the four projects, on a device of the test's own, whose clock is the test's, with the sample's head offered. Under the page's stopped clock Approve is pressed, and 150 ms of that clock later the question stands, `Approve 9e8d7c6?`, its act disabled and `aria-busy`: a press at the act's middle sends nothing, and the question stands; so too a millisecond short of the settle time's end. Once that time was let pass one press there sends `POST /v1/router/approve` once, for the head whole, which hera refuses 422 `unknown_commit`, once; the review reads `Unknown commit.`, the question is gone, and 2 s on no second approval was sent |
-| `anAlteredReviewOffersNoApprove` | one file of the sample `diff_altered`: `Masked or invisible content in the diff: approve it at hera's terminal.` in Approve's place, and no Approve |
 | `theHoldIsWhatTheNextAnswerCarries` (settings) | Settings' own controls on a device of the test's own, each change kept through a reload: `Hold 5 s`, and the next answer's body carries `"hold_ms":5000`; `Double the hold`, 10000; `Hold 0 s`, 0. The first two answers are undone inside their holds, and the third is recorded |
 | `theDeviceListIsReadOnly` | as many rows as the sync's roster has devices, this device first, its line ending `this device`, with the 64 hex of its key as served; the list holds no control |
 | `theFullSwipeSwitchIsKept` | `Off` chosen: after a reload the store's record reads `full_swipe` `off`, the select says so, and no line of a trip stands |
@@ -3055,7 +3002,7 @@ What the tests found of the page, of hera and of the engines:
 design's section 8, its key rows; S11; the addendum's section 7). Seventeen
 tests against the fixture fleet: sixteen in the two desktop projects, by the
 keyboard, and one in the two phone projects, which have none.
-`AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/keys.spec.ts
+`npm run e2e -- e2e/keys.spec.ts
 --project=<name>` runs the file for one project, a desktop's sixteen tests
 in four to seven minutes on a loaded hera and a phone's one in seconds. The
 table lists W5's twelve, the two of the parity pass's Task 25 and the one of
@@ -3074,7 +3021,7 @@ own head describes.
 | `anArrowPressedAsThePaletteOpensMovesItsHighlight` | eight openings of the palette in a row, each: Cmd-K, the focus in its field, the down arrow with nothing waited for between, and the second entry is the highlighted one. The palette tells the page's listener of itself in the commit that draws it, where its sheet puts the focus in the field (`useLayoutEffect` of `src/ui/keys/Palette.tsx`); told after the paint, the listener knew of no palette for a frame and the first arrow moved nothing, on seven openings of the eight here, which also made `thePaletteFindsAnActionASessionAndAnItemById` fail at its first arrow now and then |
 | `commandKWorksInsideAFieldAndABareKeyDoesNot` | with the focus in `history-search`: `J` is the field's text and selects no row; Ctrl-K opens nothing, and the field keeps its focus and its text; Cmd-K opens the palette, the field's text as it was typed | the desktops |
 | `aComposerKeepsItsKeysWithControl` | on a device of the test's own, in the composer of `dev-menu`'s chat, opened from its question's menu, with `jk` typed: Ctrl-A, Ctrl-N and Ctrl-K are each a `keydown` that no listener of the page kept from the browser (`defaultPrevented` false, read by a listener of the test's on the window a task later); the composer keeps the focus, no palette opens, and the chat and the history's entry stand as they stood. Cmd-K from the same field opens the palette, and that `keydown` was kept from the browser, which the same record reads | the desktops |
-| `escapeIsTheBrowsersOnTheHistorysListAndGoesBackFromTheReview` | on a device of the test's own. On the History, the focus outside its search: Escape is a `keydown` that the page keeps from no one, and `location.pathname`, `history.length` and `history.state` are what they were, the History still in front. On the router review, pushed over Health: Escape goes back, the review is gone and Health stands at `/health` | the desktops |
+| `escapeIsTheBrowsersOnTheHistorysList` | on a device of the test's own. On the History, the focus outside its search: Escape is a `keydown` that the page keeps from no one, and `location.pathname`, `history.length` and `history.state` are what they were, the History still in front. | the desktops |
 | `zUndoesOnEveryScreen` | under a hold of 5 s a notice of `dev-limited`'s is marked read on the stream, by its row's own button, and leaves; `G` then `R`, and `Z` on the History: hera's hold `cancelled`; `G` then `I`: the notice is in the stream | the desktops |
 | `commandOneToThreeActWhereThePageReceivesThem` | a `keydown` made in the page with `metaKey`, since a tab's browser keeps the real press: `2` shows the History, `1` the stream and `3` the Fleet, each kept from the browser | the desktops |
 | `theFleetsChordOpensTheFleetFromAnotherRoot` | the parity pass's Task 39, the dashboard run's row 16. The chord is read from the key map's own help (`keyHelp()`): the one press with Command held that shows the Fleet on every screen, `3`. Made in the page with `metaKey` on the stream's root and on Settings', it is kept from the browser and shows the Fleet at `/fleet` in one new entry, and one Back is the root it was pressed on, at its own path and with its entry's state. With `showFleet` made to show nothing, planted in `src/ui/keys.ts` and put back, the test failed: the root stayed `stream` | the desktops |
@@ -3156,7 +3103,7 @@ fixture fleet, each on a page that its service worker controls: seven in the
 four projects, and one in the two Chromium projects. Every test of the
 worker and of the app offline runs in WebKit as in Chromium: WebKit
 registers the worker (below, "Spikes", S4), so nothing of them is left to
-the Chromium projects. `AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e --
+the Chromium projects. `npm run e2e --
 e2e/install.spec.ts e2e/worker.spec.ts e2e/offline.spec.ts --project=<name>`
 runs the three files for one project, in about a minute.
 `nothingIsWrittenOutsideTheOneDatabase` of `e2e/policy.spec.ts` holds the
@@ -3280,7 +3227,7 @@ worker controls, with the second bundle of `e2e/support/bundle.ts` served in
 the first's place and the first served again at each test's end, and once
 more after each test by the file's `afterEach`, whatever became of that end
 (above, "A second bundle, served and taken back").
-`AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/update.spec.ts
+`npm run e2e -- e2e/update.spec.ts
 --project=<name>` runs the file for one project, in about three minutes on
 a desktop project and two on a phone project. `e2e/worker.spec.ts` is the
 next file of a project's order, and its first test holds the served bundle
@@ -3557,7 +3504,7 @@ section 11's push testing; the contracts' C7.10; Review Focus 4). Nine tests
 against the fixture fleet and its fake push service, four in the four
 projects and five in the two Chromium projects, each on a device of its
 own whose page its service worker controls. No real push service is ever
-called. `AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/push.spec.ts
+called. `npm run e2e -- e2e/push.spec.ts
 --project=<name>` runs the file for one project, in about a minute and a
 half in a WebKit project and six in a Chromium project (measured in the two
 desktop projects on 2026-11-27, at a load of 5 to 10).
@@ -3750,7 +3697,7 @@ the page hashed what hera holds, and a 409 `item_changed` that it hashed
 what it showed. What a digest must be is said by the client's own
 `digestOfItem`, run in Node on the item as hera served it to the page
 (`watch`).
-`AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/digest.spec.ts
+`npm run e2e -- e2e/digest.spec.ts
 e2e/form.spec.ts e2e/zz-steward.spec.ts` runs them, in about a minute for
 each project, and for `form.spec.ts` a minute more in a phone project and a
 minute and a half in a desktop one.
@@ -3861,7 +3808,7 @@ changed on its way (`alter`); and the states of the stream and of the item's
 screen for which the fleet has no fixture, each drawn from a wire sample
 (`test/fixtures/wire`) that is joined to hera's own answer to the page's
 syncs. All three need the fleet.
-`AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/positron.spec.ts
+`npm run e2e -- e2e/positron.spec.ts
 e2e/hostile.spec.ts e2e/states.spec.ts` runs them, in some four minutes
 for each project.
 
@@ -4239,9 +4186,8 @@ number of its own:
   they are placed side by side, the scroller in a column of its own that
   takes the pane's width from every other part, which the builder met and
   the sheets' pins now hold. And Health's head keeps a row for its acts
-  always, a control tall (`health-acts`): Review router first, which
-  stands always, so that no row of hera's snapshot moves it, then Reload,
-  with the button or without, so that Reload's coming moves no
+  always, a control tall (`health-acts`): Reload,
+  or nothing, so that Reload's coming moves no
   Acknowledge. So none of those lines is a reason for a wait, and a spec
   may read where a control of such a screen stands across them. Held, on
   the phones, by
@@ -5182,7 +5128,7 @@ eye, on pictures (the addendum's 10.2). The matrix is made by one test,
 which every other run skips:
 
 ```sh
-INBOX_SHOTS=1 AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/look.spec.ts -g theScreenshotMatrix
+INBOX_SHOTS=1 npm run e2e -- e2e/look.spec.ts -g theScreenshotMatrix
 ```
 
 `theScreenshotMatrix` removes the pictures of the run before, opens each row
@@ -10295,7 +10241,7 @@ fixture fleet, whose router copy must carry the handover (above, "The
 chat's harness"): the harness's own proof (`chat-harness`); the chat's rows
 of phase 2A and the handover's rows (`chat`, `handover`,
 `zzz-handover-rows`), with their table above ("The W3 runbook rows"); and
-the scroll and a Positron chat, here. `AGENT_INBOX_DIALOG_COMMIT=<id> npm
+the scroll and a Positron chat, here. `npm
 run e2e -- e2e/chat-positron.spec.ts` runs the last, in under two minutes a
 project as its task timed it, and in two and a half at background priority
 on a loaded machine.
@@ -10900,7 +10846,7 @@ command, run three times, the middle of the three medians being the
 number:
 
 ```
-cd web && AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/zz-measure-detail.spec.ts --project=chromium-phone
+cd web && npm run e2e -- e2e/zz-measure-detail.spec.ts --project=chromium-phone
 ```
 
 It read 50.4 ms (62.4, 50.4 and 46.4), on hera on 2026-11-25 at a load
@@ -10951,7 +10897,7 @@ draws the other-window line while the other page shows no pane. Its
 command, once in each of the two desktop projects:
 
 ```
-cd web && AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/m25-measure.spec.ts --project=chromium-desktop
+cd web && npm run e2e -- e2e/m25-measure.spec.ts --project=chromium-desktop
 ```
 
 It counted 0 of 40 in `chromium-desktop` and 0 of 40 in `webkit-desktop`,
@@ -10978,7 +10924,7 @@ the harness's own proof (`fleetHarness`), the dashboard's run (`fleet`,
 the pane in two windows, the wide layout, and what a Positron session and
 hostile text leave (`fleet-stale`, `pane`, `fleet-wide`, and the tests
 that `positron` and `hostile` gained), with their tables below.
-`AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/fleet-stale.spec.ts
+`npm run e2e -- e2e/fleet-stale.spec.ts
 e2e/pane.spec.ts e2e/fleet-wide.spec.ts` runs the three new files, in some
 six minutes for each project and eleven in `chromium-desktop`.
 
@@ -11528,29 +11474,19 @@ acknowledgement, with no control (J50; below, "The security checks"); then
 one section for each
 block of C10.1 that the snapshot holds, in C10.1's order, every value of
 hera's shown as it was served and a value the snapshot gives as null as the
-dash of an absent value, its row standing; `Review router` in the router
-copy's section; Reload while an update is ready; and at the foot this device:
+dash of an absent value, its row standing; Reload while an update is ready; and at the foot this device:
 its id, its key's fingerprint whole, the storage line and the build. A tripped
 breaker carries the note that it is reset at hera's terminal, since no browser
 clears it. Not carried from the native Health, by the design: the builds, the
 listener, and the roster's acts.
 
-**The router review** (`side/review.ts`, `health/reviewScreen.ts`;
-`ReviewScreen.tsx`; S12.1; C3.2, C3.5). A state of `/health` pushed over it
-(the client's word `review` in the entry's state), and no route. It lists what
-changed in the conductor's repository since the copy of the router that John
-approved, the commits and the files with their diffs, in memory only. A diff
-reaches the page as one text node of a `pre`, through no parser: never
-Markdown, never a link, never an attribute (`scanTextOnly`). Approve is
-offered for the review's head and no other commit, while a commit was approved
-before, the head is not that commit and no file's diff is altered; it asks
-`Approve {c}?` first, and after every approval that was sent the review is
-read again. An approval that hera accepts is held end to end since the parity
-pass's Task 39, by `aChangeIsReviewedAndApprovedAndAnswersGoOn` of
-`e2e/zzzz-review-approve.spec.ts`, on a commit that the fixture fleet makes
-for it (`dev-fleet review`), in `chromium-desktop` alone, since it changes the
-approved copy for the rest of a run; `e2e/review.spec.ts` shows hera's
-refusal, in the four projects, and the unit tests hold both in core.
+**The router review is gone** (CC-276): with the copy of the director's code
+that it approved went its screen (`side/review.ts`, `health/reviewScreen.ts`,
+`wire/review.ts`, `ui/health/ReviewScreen.tsx`), `Review router` on Health,
+Health's section `Router copy`, the paused paths of its Writes, and the specs
+`review.spec.ts` and `zzzz-review-approve.spec.ts`. No run needs
+`AGENT_INBOX_DIALOG_COMMIT` any more. What this file says of any of them
+elsewhere is the record of its day.
 
 **Settings** (`settings/rules.ts`, `quickReplies.ts`, `screen.ts`;
 `SettingsScreen.tsx` and its parts; S5.6, S6.6; the design's 5.3, 5.4, 10.2
@@ -13243,7 +13179,7 @@ for each step.
   fleet at `http://127.0.0.1:<port>`: a loopback run, and none against staging
   (the plan's decision 15). John's rows stand beside it and are his (below,
   "John's rows").
-- **The command.** `AGENT_INBOX_DIALOG_COMMIT=<the router copy's commit> sh
+- **The command.** `sh
   scripts/acceptance.sh`, from `web/`.
 - **The commit.** `e800a768e794d447998d5d7363817e5997d3767e` of
   `work/web-app`: a clean tree at the run's start, and the same clean commit
@@ -14078,7 +14014,6 @@ section, `JS5`, `J8.1` and `J8.2`.
 |---|---|---|---|---|
 | JU.1 | Only where a browser is paired with a store that has been in use: a production store carried over from earlier use, or a browser paired anew after long use, as after a restore (the runbook's K6) or a lost pairing. Then, once the gateway has run (the runbook's D6: before it the store's file does not exist, and the command fails to open it), and before that browser's first sync, so before its pairing (`JW2.1`), count the records of hera's production audit, at hera's terminal: `sqlite3 -readonly ~/.local/share/agent-inbox/inbox.sqlite3 'select count(*) from audit'`. At first use the row is not run: the runbook's D3 has production begin with no store, and the audit of a store just made holds a handful of records | A number, which is written down. Past about 100,000 records he tells the coordinator before he pairs. The first verification is paced either way, 150 ms between its pages (the parity pass's Task 28), and is begun in one window of a browser: two windows that verify a long audit at once ask hera for more pages than a device is allowed, and are refused now and then, each refusal waited out as hera says | | |
 | JU.2 | At the first deploy that holds W5 or later, where a browser was paired on an earlier version: once the new bundle is served, reload or close every open window of each paired browser (the runbook's "After each later update") | Each window's `Build`, at the foot of Health, is the bundle that is served, and no alarm is raised for an answer of his own given from a window left behind. A window left on an earlier bundle does not reload by itself at this deploy: one from before W5 is told nothing; one from before the parity pass's build reads `Update ready` and waits for his Reload; and hera refuses such a window's marks, undos and approvals as `malformed` until it is reloaded | | |
-| JU.3 | After the first Approve in a page, in the router review | The review no longer offers Approve, and Health's `Router copy` names the commit. If not, he approves at hera's terminal (the runbook's F3) and tells the coordinator | | |
 | JU.4 | Through first real use, note each time a page reads `Too many requests: wait 2 s.`, and what he was doing | What he met of it is written down. It is what the plan's Q9 waits on: whether 30 whole reads of items and 10 pages of the history a minute are right for a device (J48) | | |
 
 ## Rules

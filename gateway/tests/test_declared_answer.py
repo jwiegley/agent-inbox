@@ -51,7 +51,6 @@ FAILED = {"test_an_answer_from_a_notification_whose_executor_fails_is_settled_at
           "test_a_settle_that_fails_too_is_kept_and_made_again_at_the_next_look": ["ha.dispatch_failed", "ha.settle_failed"],
           "test_an_answer_from_a_notification_whose_first_write_fails_leaves_its_item_open_at_once": ["ha.dispatch_failed"]}
 
-IDENTITY = {"session": ARES, "tool": "claude"}
 SENT = {"success": True, "tagged": False, "submitted": True}
 SEND_ARGV = ["session", "send", "--json", "--no-tag", "--message-file", "-", "--no-wait", "--require-input-prompt", "--", ARES]
 
@@ -69,7 +68,7 @@ def accept_poll(ctx, tmp_path, *, sent=SENT, version="v1"):
     made = declare(sources.spool().path, ARGV, now=now - 6)
     said(sources, BODY, at=now - 2, version=version); run(ctx.engine.tick())
     ctx.calls = []
-    ctx.run = answering(ctx.calls, identity=IDENTITY, sent=sent)
+    ctx.run = answering(ctx.calls, sent=sent)
     return made, get_item(ctx.db, "ask:" + made["id"])
 
 def declared_poll(tmp_path, *, sent=SENT, version="v1"):
@@ -393,7 +392,7 @@ def test_the_sessions_reply_joins_its_chat_only_where_the_store_holds_one(tmp_pa
         if case == "a_chat":
             blocking_chat(ctx)                                   # helpers': ARES's chat, stored
         answer(ctx, item, "B")
-        ctx.run = answering(ctx.calls, identity=IDENTITY, transcript={"outcome": "completed", "content": "Holding."})
+        ctx.run = answering(ctx.calls, transcript={"outcome": "completed", "content": "Holding."})
         ctx.clock.t = ctx.sources.now = CTX_NOW + 10
         run(ctx.engine.tick())                                   # the route matches the reply to the send's row
         assert ctx.db.execute("SELECT state FROM conductor_sends").fetchone()["state"] == "replied", case
@@ -411,7 +410,7 @@ def test_the_reply_to_a_polls_label_brings_back_the_chat_that_the_poll_supersede
     chat = blocking_chat(ctx)
     put_item(ctx.db, close(chat, state, code, CTX_NOW, ctx.cfg.tz), CTX_NOW, ctx.tag_key)
     answer(ctx, item, "B")
-    ctx.run = answering(ctx.calls, identity=IDENTITY, transcript={"outcome": "completed", "content": "Holding. Shall I rebase meanwhile?"})
+    ctx.run = answering(ctx.calls, transcript={"outcome": "completed", "content": "Holding. Shall I rebase meanwhile?"})
     ctx.clock.t = ctx.sources.now = CTX_NOW + 10
     run(ctx.engine.tick())                                       # the session's next message: the reply to the label
     after = get_item(ctx.db, CHAT)
@@ -424,7 +423,7 @@ def test_a_reply_that_says_nothing_brings_no_superseded_chat_back(tmp_path):
     chat = blocking_chat(ctx)
     put_item(ctx.db, close(chat, "resolved_elsewhere", "superseded", CTX_NOW, ctx.cfg.tz), CTX_NOW, ctx.tag_key)
     answer(ctx, item, "B")
-    ctx.run = answering(ctx.calls, identity=IDENTITY, transcript={"outcome": "completed", "content": "  "})
+    ctx.run = answering(ctx.calls, transcript={"outcome": "completed", "content": "  "})
     ctx.clock.t = ctx.sources.now = CTX_NOW + 10
     run(ctx.engine.tick())                                       # matched, and no message of the agent's: nothing has come
     assert ctx.db.execute("SELECT state FROM conductor_sends").fetchone()["state"] == "replied"
@@ -440,7 +439,7 @@ def test_an_uncertain_answers_reply_runs_no_steward_settle_on_it(tmp_path, monke
         settled_for.append(item_id)
         return settle(ctx, item_id, *args)
     monkeypatch.setattr(conductor, "settle_unapplied", noting)
-    ctx.run = answering(ctx.calls, identity=IDENTITY, transcript={"outcome": "completed", "content": "closed nix-4 D-9, nothing applied"})
+    ctx.run = answering(ctx.calls, transcript={"outcome": "completed", "content": "closed nix-4 D-9, nothing applied"})
     ctx.clock.t = ctx.sources.now = CTX_NOW + 10
     run(ctx.engine.tick())                                       # the reply says a steward's S2 line, which is nothing to an `ask:` item
     assert ctx.db.execute("SELECT state FROM conductor_sends").fetchone()["state"] == "replied" and settled_for == []
@@ -496,7 +495,7 @@ def test_an_answer_from_a_notification_goes_the_same_way_not_held(tmp_path):
 def blocked_at(ctx, where, started):
     """`accept_poll`'s runner, but that a call of `where`, the launcher's `identity` or agent-deck's `send`, is
     recorded and then never answered: `started` is set once it is there, for the test to cut its executor off."""
-    answers = answering(ctx.calls, identity=IDENTITY)
+    answers = answering(ctx.calls)
 
     async def runner(argv, *, stdin=None, timeout, env=None):
         if ("send" if "send" in argv else "output" if "output" in argv else argv[-1]) == where:
@@ -545,7 +544,7 @@ def test_an_answer_whose_executor_is_cut_off_is_settled_from_its_sends_row_and_n
     assert ctx.db.execute("SELECT state FROM conductor_sends").fetchone()["state"] == ("refused" if where == "output" else "uncertain")
     typed = len(sends(ctx))                                      # the one call that was cut off, or none
     assert typed == (1 if where == "send" else 0)
-    ctx.run = answering(ctx.calls, identity=IDENTITY)
+    ctx.run = answering(ctx.calls)
     for t in (20, 40, 700):
         ctx.clock.t = ctx.sources.now = CTX_NOW + t
         run(ctx.engine.tick())

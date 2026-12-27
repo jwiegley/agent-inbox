@@ -139,7 +139,7 @@ def test_a_chat_back_for_a_message_not_sent_stays_while_an_earlier_message_of_hi
 def test_the_sessions_answer_ends_the_stay_and_the_chat_is_judged_as_any_again(tmp_path):
     ctx, d = two_messages(tmp_path)
     assert stands_undelivered(ctx.db, get_item(ctx.db, CHAT)) is True
-    ctx.run = answering(ctx.calls, identity={"session": WORKER, "tool": "claude", "thread": "t-1"},
+    ctx.run = answering(ctx.calls,
                         transcript=completed("I stopped at the review step."))
     assert run(match_replies(ctx, NOW + 30)) == 1
     chat = get_item(ctx.db, CHAT)

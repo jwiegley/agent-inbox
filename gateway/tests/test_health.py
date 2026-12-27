@@ -24,7 +24,7 @@ def test_episodes_open_update_and_clear(tmp_path):
 def test_snapshot_shape(tmp_path):
     ctx = make_ctx(tmp_path)
     snap = Health(ctx).snapshot(T0)
-    assert set(snap) == {"at", "gateway", "scanner", "hosts", "sources", "unread_sessions", "writes", "router_copy",
+    assert set(snap) == {"at", "gateway", "scanner", "hosts", "sources", "unread_sessions", "writes",
                          "notifier", "executors", "auto_approve", "auto_approve_protected",
                          "session_flags", "web", "proxy"}
     assert snap["notifier"]["state"] == "off" and snap["writes"]["kill_switch"] is False
@@ -41,6 +41,7 @@ def test_report_command(tmp_path, capsys):
 
 import dataclasses
 import hashlib
+import subprocess
 import logging
 import types
 import re
@@ -61,10 +62,9 @@ from agent_inbox.limits import UNTRIPPED, make_kill_switch
 from agent_inbox.model import blank_item, blank_message
 from agent_inbox.readers.catalog import HostState
 from agent_inbox.readers.scanstate import StateView, parse_pass
-from agent_inbox.routercopy import COPY_KEY, NO_COPY, CopyGuard
 from agent_inbox.store import meta_set, prune, put_item, put_message, txn
 from tests.fakes import FIXTURES
-from tests.helpers import (BUNDLE_ID, WEB_ORIGIN, ApprovedCopy, contract_blocks, enrol,
+from tests.helpers import (BUNDLE_ID, WEB_ORIGIN, contract_blocks, enrol,
                            fake_runner)
 
 TZ = "America/Los_Angeles"
@@ -83,16 +83,6 @@ class CountingBus(Bus):
     def notify(self):
         self.words += 1
         super().notify()
-
-
-class Copy:
-    """A router copy's guard whose C10.1 status the test sets."""
-
-    def __init__(self, **status):
-        self.state = {**NO_COPY, "commit": "0" * 40, "approved_at": ts(T0), **status}
-
-    def status(self):
-        return dict(self.state)
 
 
 def stored(ctx, item_id, *, kind="poll", source="menu", host="hera", since=T0, state="open", **fields):
@@ -305,33 +295,6 @@ def test_a_host_whose_check_makes_no_c0_5_id_is_logged_and_has_no_notice(tmp_pat
         {"event": "health.host_unnamed", "host": {"len": 8, "sha256": hashlib.sha256(b"Clio.lan").hexdigest()}}]
 
 
-def test_router_changed_stands_while_commits_since_the_approval_do_and_a_drift_raises_nothing(tmp_path):
-    ctx = make_ctx(tmp_path)
-    ctx.copy = Copy(commits_since=3, files_changed=2)
-    h = Health(ctx)
-    check(h, T0)
-    assert notices(ctx) == {"pipe:router-changed:1": "Router changed: 2 files, 3 commits · Review"}
-    changed = get_item(ctx.db, "pipe:router-changed:1")
-    assert (changed["notice_action"], changed["time_sensitive"]) == ("review-router", {"value": False, "how": None})
-    ctx.switches.pause_path("router", "router_drift", T0)
-    ctx.copy.state.update(drift=True, commits_since=0, files_changed=0)
-    check(h, T0 + 5)
-    assert notices(ctx) == {} and get_item(ctx.db, "pipe:router-changed:1")["state"] == "cleared"
-
-
-def test_a_copy_not_approved_carries_no_capability(tmp_path):
-    ctx = make_ctx(tmp_path)
-    with txn(ctx.db):
-        ctx.db.execute("DELETE FROM meta WHERE key = ?", (COPY_KEY,))
-    ctx.copy = CopyGuard(ctx.db, ctx.cfg, ctx.switches, run=fake_runner({}, []))
-    assert ctx.copy.check_files(T0) is False
-    assert (ctx.copy.status()["commit"], ctx.copy.status()["drift"]) == (None, False)
-    # Task 2 of the dialog plan (C8.9, C10.1)
-    assert Health(ctx).snapshot(T0)["router_copy"]["capabilities"] == {"r1": False, "r2": False, "r6": False,
-                                                                        "r8": False, "no_then_chat": False,
-                                                                        "handover": False}
-
-
 def test_the_breaker_notice_is_raised_at_the_trip_and_cleared_once_the_breaker_is_reset(tmp_path):
     ctx = make_ctx(tmp_path)
     h = Health(ctx)
@@ -407,14 +370,15 @@ def test_a_device_paired_and_a_build_approved_over_a_year_ago_stay_seen_and_appr
 def test_a_check_that_fails_is_logged_and_keeps_no_other_from_its_turn(tmp_path, caplog, monkeypatch):
     caplog.set_level(logging.INFO, logger="agent_inbox")
     ctx = make_ctx(tmp_path)
-    ctx.copy = Copy(commits_since=1, files_changed=1)
+    for _ in range(3):
+        ctx.switches.note_digest_mismatch(T0)
     h = Health(ctx)
 
     def broken(snap, now):
         raise RuntimeError("no")
     monkeypatch.setattr(h, "_scanner_silent", broken)
     check(h, T0 + 600)
-    assert list(notices(ctx)) == ["pipe:router-changed:1"]
+    assert list(notices(ctx)) == ["pipe:breaker:1"]
     assert [{key: e[key] for key in ("event", "check", "error")} for e in events(caplog)] == [
         {"event": "health.check_failed", "check": "scanner-silent", "error": "runtimeerror"}]
 
@@ -434,7 +398,8 @@ def test_the_context_takes_its_snapshot_and_its_notices_from_attach_health(tmp_p
 def test_the_engine_runs_the_checks_at_each_tick_once_the_context_has_them(tmp_path, caplog, monkeypatch):
     caplog.set_level(logging.INFO, logger="agent_inbox")
     ctx = make_ctx(tmp_path)
-    ctx.copy = Copy(commits_since=1, files_changed=1)
+    for _ in range(3):
+        ctx.switches.note_digest_mismatch(T0)
     engine = Engine(ctx, FakeSources(now=T0, stewards={}))
     run(engine.tick())
     assert open_ids(ctx) == []
@@ -442,7 +407,7 @@ def test_the_engine_runs_the_checks_at_each_tick_once_the_context_has_them(tmp_p
     ctx.attach_health(h)
     ctx.bus = CountingBus()
     run(engine.tick())
-    assert open_ids(ctx) == ["pipe:router-changed:1"] and ctx.bus.words >= 1
+    assert open_ids(ctx) == ["pipe:breaker:1"] and ctx.bus.words >= 1
 
     async def broken(snap, now):
         raise RuntimeError("no")
@@ -456,7 +421,7 @@ def test_the_engine_runs_the_checks_at_each_tick_once_the_context_has_them(tmp_p
 def test_the_snapshot_emits_every_key_of_c10_1_with_null_where_nothing_is_known_yet(tmp_path):
     ctx = make_ctx(tmp_path)
     snap = Health(ctx).snapshot(T0)
-    assert list(snap) == ["at", "gateway", "scanner", "hosts", "sources", "unread_sessions", "writes", "router_copy",
+    assert list(snap) == ["at", "gateway", "scanner", "hosts", "sources", "unread_sessions", "writes",
                           "notifier", "executors", "auto_approve", "auto_approve_protected",
                           "session_flags", "web", "proxy"]
     assert snap["session_flags"] is True                                                 # CC-248
@@ -473,14 +438,7 @@ def test_the_snapshot_emits_every_key_of_c10_1_with_null_where_nothing_is_known_
         "channels": "unreadable", "mail_doctor": "unreadable", "session_output": "ok"}   # the dashboard's Task 9
     assert snap["writes"] == {"enabled": True, "kill_switch": False, "breaker": UNTRIPPED, "paused": [],
                               "maintenance": False, "maintenance_id": None}
-    assert snap["router_copy"] == ApprovedCopy().status() and snap["notifier"] == NOTIFIER_OFF
-    # Task 2 of the dialog plan: make_ctx's copy carries the slice-1 copy's markers, R1 and R2 (C8.9)
-    assert snap["router_copy"]["capabilities"] == {"r1": True, "r2": True, "r6": False, "r8": False,
-                                                   "no_then_chat": False, "handover": False}
-    ctx.copy = None  # a context with no guard: C10.1's router_copy before any approval
-    assert Health(ctx).snapshot(T0)["router_copy"]["capabilities"] == {"r1": False, "r2": False, "r6": False,
-                                                                        "r8": False, "no_then_chat": False,
-                                                                        "handover": False}
+    assert snap["notifier"] == NOTIFIER_OFF
     assert snap["executors"] == {"conductor": 0}
     assert floats(snap) == []
     assert (snap["web"], snap["proxy"]) == ({"bundle": None, "origin": WEB_ORIGIN}, "ok")   # before the app is built
@@ -534,10 +492,10 @@ def test_a_commit_set_in_the_environment_asks_git_nothing(monkeypatch):
     # The whole-branch review's pin: a packaged gateway is no checkout, and a read that asked git first and then
     # preferred the variable would give every answer of the test above.
     asked = []
-    def git(repo, rev):
-        asked.append(rev)
-        return "f" * 40
-    monkeypatch.setattr(health_module, "resolve_commit", git)
+    def git(argv, **_):
+        asked.append(argv[-1])
+        return subprocess.CompletedProcess(argv, 0, "f" * 40 + "\n", "")
+    monkeypatch.setattr(health_module.subprocess, "run", git)
     try:
         monkeypatch.setenv("AGENT_INBOX_COMMIT", "0123456789abcdef0123456789abcdef01234567")
         gateway_commit.cache_clear()
@@ -605,14 +563,13 @@ def test_session_output_is_unreadable_while_heras_last_three_reads_failed(tmp_pa
 def test_the_snapshot_reports_the_switches_and_the_executors(tmp_path):
     ctx = make_ctx(tmp_path)
     make_kill_switch(ctx.cfg)
-    ctx.switches.pause_path("conductor", "router_drift", T0)
     message = {**blank_message(CHAT, None, "john", ts(T0)), "text": "Go on.", "delivery": {"state": "sending"}}
     kept = put_message(ctx.db, message, T0, "turn:go-on", False)
     ctx.db.execute("INSERT INTO conductor_sends (send_id, session_id, chat_id, message_id, op, prompt, state) "
                    "VALUES ('s1', '48d63b54-1793914207', ?, ?, 'message', 'x', 'sending')", (CHAT, kept["message_id"]))
     got = Health(ctx).snapshot(T0)
     assert got["writes"] == {"enabled": False, "kill_switch": True, "breaker": UNTRIPPED,
-                             "paused": [{"path": "conductor", "cause": "router_drift", "since": ts(T0)}],
+                             "paused": [],
                              "maintenance": False, "maintenance_id": None}
     assert got["executors"] == {"conductor": 1}
 

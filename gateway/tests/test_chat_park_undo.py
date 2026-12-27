@@ -28,7 +28,7 @@ from tests.test_conductor_route import answering, completed
 from tests.test_devfleet import decoy_tmux, fleet_up, shown  # noqa: F401  (the fixtures)
 from tests.test_devfleet_warden import gateway_over
 from tests.test_devfleet_warden import tick as fleet_tick
-from tests.test_session_chats import MID, NOW, WORKER, agent_deck_sends, an_engine, calls, msg, tick
+from tests.test_session_chats import MID, NOW, agent_deck_sends, an_engine, calls, msg, tick
 
 OTHER_MID = "5d3e0b2f-9c4e-4a7b-8d2f-3e4f5a6b7c8d"
 
@@ -207,7 +207,7 @@ def test_a_parked_message_that_is_sent_leaves_the_chat_put_down_until_its_reply(
     in_the_stream(ctx)
     calls(ctx, d, (PATH, parking(hold_ms=3000)), tick=NOW + 4)
     assert lifecycle(ctx) == ("done_for_now", None, "done_for_now", True) and len(agent_deck_sends(ctx)) == 1
-    ctx.run = answering(ctx.calls, identity={"session": WORKER, "tool": "claude", "thread": "t-1"},
+    ctx.run = answering(ctx.calls,
                         transcript=completed("Resumed."))
     assert run(match_replies(ctx, NOW + 30)) == 1 and lifecycle(ctx) == ("open", "rest", None, False)
 

@@ -69,16 +69,13 @@ describe("what history.state keeps", () => {
   });
 
   // What W2 needs of the state (its plan's row N4): which screen an identifier is for.
-  // And W5's row N3: the router review, pushed over Health, is the third word, and names no identifier.
-  it("the state's view is one of the client's three words", () => {
+  // The router review's word, which an entry from before CC-276 may hold, is no word now: Health's own screen shows.
+  it("the state's view is one of the client's two words", () => {
     const pane = { v: 1, item_id: "qna:2b3b5c56de32", session_id: "48d63b54-1793914207", view: "pane" };
     expect(cleanHistoryState(pane)).toEqual(pane);
     expect(cleanHistoryState({ v: 1, view: "session" })).toEqual({ v: 1, view: "session" });
-    expect(cleanHistoryState({ v: 1, view: "review" })).toEqual({ v: 1, view: "review" });
-    expect(cleanHistoryState({ v: 1, view: "reviews" })).toEqual({ v: 1 });
+    expect(cleanHistoryState({ v: 1, view: "review" })).toEqual({ v: 1 });
     for (const view of ["Pane", "chat", "ares pipeline", "Review", "review ", 7, null]) expect(cleanHistoryState({ v: 1, view })).toEqual({ v: 1 });
-    // The review is a screen pushed over another, as the pane and the session are.
-    expect(pushedOver(cleanHistoryState({ view: "review" }))).toBe(true);
   });
 
   it("a view that is dropped is absent, and one that is inherited is none", () => {
@@ -762,8 +759,7 @@ describe("the layout", () => {
   // all, so all of those should be able to use the full area without
   // splitting the screen into two columns."): Read's list always; the Fleet's
   // while no screen stands over it, and its own column again while one does;
-  // the detail's pane on Health and on Settings, the router review over
-  // Health with it. The Inbox, an item's route and the pairing's keep what
+  // the detail's pane on Health and on Settings. The Inbox, an item's route and the pairing's keep what
   // they had; and one column has one pane anyway.
   it("oneRootsPaneTakesBothColumnsFrom700WhereItStandsAlone", () => {
     for (const layout of ["two", "three"] as const) {

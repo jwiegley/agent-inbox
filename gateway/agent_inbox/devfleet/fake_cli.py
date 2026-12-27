@@ -1,7 +1,7 @@
 """The development fleet's agent-deck (Task 39; Task 12b of the dashboard plan; contracts C4.6): `devbin/agent-deck`
 runs `main`, which answers from the fixture fleet that `fleet.write_fleet` wrote, `<state>/fleet/fleet.json`, `<state>`
 being `$AGENT_INBOX_STATE`, and reads and types into the fixture panes on the fleet's own tmux server alone. It takes
-these calls, each as agent-deck takes it, with agent-deck's `-p default` before any, as the copy's transcript reader
+these calls, each as agent-deck takes it, with agent-deck's `-p default` before any, as the director's transcript reader
 passes it:
 
 - `list --json`: hera's sessions, each row as agent-deck lists it, its live `status`, `substate` and
@@ -66,8 +66,7 @@ does a send to an open menu, with its JSON answer.
 Its tmux runs with `TMUX_TMPDIR=<state>/tmux` and `TMUX` empty, `launch.development_env`'s two, since tmux dials the
 socket that `TMUX` names before it looks in `TMUX_TMPDIR` (the coordinator's ruling on Task 17). And it answers nothing
 while `<state>/tmux` is not a directory: tmux takes a `TMUX_TMPDIR` that resolves to none as unset and dials /tmp's
-server, hera's live one, and the copy's own tmux calls that follow a listing, `Live.validate`'s among them, would go
-there too. The gateway's own code types into no pane; this stand-in is the one exception the Global Constraints make,
+server, hera's live one, and the gateway's own tmux calls that follow a listing would go there too. The gateway's own code types into no pane; this stand-in is the one exception the Global Constraints make,
 on the fixture socket alone."""
 import fcntl
 import hashlib

@@ -28,7 +28,7 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import type { BrowserContext, Locator, Page } from "@playwright/test";
-import { diffTruncated, done, hm, notificationsDown, notificationsLimited, select } from "../src/core/lines";
+import { done, hm, notificationsDown, notificationsLimited, select } from "../src/core/lines";
 import { formatWireTime, parseWireTime } from "../src/core/wire/time";
 import { fixture } from "../test/support/node";
 import { expect, LIVE_WAIT_MS, paced, pairIn, takeLines, test, UNAVAILABLE_LINE, VISIBILITY } from "./fixtures";
@@ -114,9 +114,8 @@ const PACE_ROOM_MS = 250;
 // Within how long the pane reads again once no route answers for hera.
 const READS_AGAIN_MS = 5_000;
 
-// The review's one read.
-const REVIEW_READ = "**/v1/router";
-const REVIEW_WAIT_MS = 30_000;
+// How long hera has to answer the History's search.
+const SEARCH_WAIT_MS = 30_000;
 
 // What joins two segments of the freshness line: a middle dot between spaces (C10.2).
 const JOINT = " \u00B7 ";
@@ -494,7 +493,7 @@ test("aResizeAcrossTheLayoutsKeepsTheScreen", async ({ fresh, guard, browserName
   await search.fill(SEARCHED);
   expect((await found).status(), "hera's answer to the search").toBe(200);
   await expect(history).toHaveAttribute("data-searching", "true");
-  await expect(page.getByTestId("history-progress")).toHaveCount(0, { timeout: REVIEW_WAIT_MS });
+  await expect(page.getByTestId("history-progress")).toHaveCount(0, { timeout: SEARCH_WAIT_MS });
   // What the search lists: each row's item, in order, and the line of a search that found nothing, where that stands.
   const listed = (): Promise<{ rows: (string | null)[]; nothing: string | null }> => history.evaluate((screen) => ({
     rows: [...screen.querySelectorAll('[data-testid="history-row"]')].map((row) => row.getAttribute("data-item")),
@@ -800,30 +799,6 @@ test("thePanesRefusalsShowHerLines", async ({ page, guard }) => {
   await takeStaged(guard, TOO_MANY_LINE, answered(PACED.status));
 });
 
-// D.32. A diff past its cap says so: the review that the page reads is the wire sample `router` with its first
-// file's `diff_truncated` true (by `alter`, as e2e/review.spec.ts draws the sample), and that file reads the line.
-test("aDiffPastItsCapSaysSo", async ({ page }) => {
-  const sample = objectOf(JSON.parse(fixture("router")));
-  const files: unknown = sample["files"];
-  if (!Array.isArray(files) || files.length === 0) throw new Error("the sample router lists no files");
-  const review = { ...sample, files: files.map((file: unknown, at) => (at === 0 ? { ...objectOf(file), diff_truncated: true } : file)) };
-  const end = await alter(page, REVIEW_READ, () => review);
-  try {
-    await openStream(page);
-    await openHealth(page);
-    await page.getByTestId("review-open").click();
-    await expect(page.getByTestId("review")).toBeVisible();
-    await expect(page.getByTestId("review-file")).toHaveCount(files.length, { timeout: REVIEW_WAIT_MS });
-    const truncated = page.getByTestId("review-truncated");
-    await expect(truncated).toHaveCount(1);
-    await expect(truncated).toHaveText(diffTruncated);
-    expect(diffTruncated).toBe("Diff truncated at 256 KiB");
-    await expect(page.getByTestId("review-file").first().getByTestId("review-truncated")).toHaveCount(1);
-  } finally {
-    await end();
-  }
-});
-
 // G2C.10, G2C.12, the page's half. The freshness line says what the notifier says: each sync of the page is
 // hera's own with the notifier of its health in one of three states (by `alter`), and the line reads the segment
 // that src/core/lines.ts composes for it: down, with since when; limited to summaries, 300 of 500; and limited to
@@ -978,7 +953,7 @@ test("noFieldsWordsAreKeptByTheBrowser", async ({ playwright }, info) => {
       // The History's search.
       await openHistory(page);
       await typeInto(page.getByTestId("history-search"));
-      await expect(page.getByTestId("history-progress")).toHaveCount(0, { timeout: REVIEW_WAIT_MS });
+      await expect(page.getByTestId("history-progress")).toHaveCount(0, { timeout: SEARCH_WAIT_MS });
 
       // The composer of a Positron session's chat, opened from its detail on the Fleet with nothing typed by hera.
       await page.getByTestId("nav-fleet").click();

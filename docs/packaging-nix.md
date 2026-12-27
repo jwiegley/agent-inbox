@@ -23,7 +23,6 @@ Eight things to know before the rest:
 - **The repository is private** on GitHub. The input is an ordinary `github:` input fetched with a read-only token (section 7).
 - There is no `agent-inbox doctor` and no command that prints health. The checks that exist are in section 2.4.
 - The repository has no `flake.nix`, no `default.nix` and no installable Python package: `gateway/pyproject.toml` has no `[build-system]`, no scripts and no entry points, and says "nothing installs this package".
-- The code finds `launcher.py` beside the `agent_inbox` package by path arithmetic (section 1.4), so the installed tree keeps that layout.
 - All state, every key and every record lives under the user's home and never in the store (section 3). The production secrets are read from the login keychain and, for the one key of a model's reading, from Pi's own auth file (section 3.3), and from nowhere else.
 - Any command that opens the production store read-write makes it where none stands, at the one version the build reads (section 6). Before John's switch, run nothing of the packaged tool against the default state directory but `--help`.
 
@@ -39,7 +38,7 @@ The repository's own wrapper is two lines: it runs the virtualenv beside it as `
 
 with the directory that holds `agent_inbox/` on the module path. `serve` takes no arguments. With no `--env` the gateway is production's, and with no `--state-dir` its state directory is `~/.local/share/agent-inbox` (`gw/cli.py`, `build_parser`; `gw/config.py`, `STATE_DIRS` and `default_state_dir`). `-P` is deliberate: the caller's working directory must not be first on `sys.path`.
 
-The repository's wrapper cannot be linked or copied as it stands, since it looks for `.venv` beside itself. The package needs a wrapper of its own that does what the two lines do. That wrapper, on John's `PATH` as `agent-inbox`, is also his command-line tool for `pair`, `approve-router` and the rest (section 4). The README's commands spell it `gateway/bin/agent-inbox`, from a checkout; under the package the same commands begin `agent-inbox`.
+The repository's wrapper cannot be linked or copied as it stands, since it looks for `.venv` beside itself. The package needs a wrapper of its own that does what the two lines do. That wrapper, on John's `PATH` as `agent-inbox`, is also his command-line tool for `pair` and the rest (section 4). The README's commands spell it `gateway/bin/agent-inbox`, from a checkout; under the package the same commands begin `agent-inbox`.
 
 ### 1.2 Python and its libraries
 
@@ -67,13 +66,11 @@ Nothing is found by any means but an absolute path or `PATH`.
 | `agent-deck` | `gateway.toml` key `agent_deck`, default the bare name on `PATH` | listing sessions and conductors, reading output, sending text; other hosts go over ssh inside agent-deck |
 | `agent-mail` | key `agent_mail`, default the bare name on `PATH` | `channels` and `doctor`, those two command lines and no other (`README`, "Serving") |
 | `git` | bare name on `PATH` (`gw/gitrepo.py`) | reading the conductor repository's objects; local only, 10 s each, with every `GIT_*` name taken out of its environment |
-| `<conductor_dir>/venv/bin/python3` | absolute, from `conductor_dir` (`gw/config.py`, `load_config`) | runs `python3 -I -B launcher.py --code <copy> --data <director> <subcommand>`, the approved router copy (`gw/launch.py`, `launcher_argv`). It is the conductor's own virtualenv, not this package's |
 | `/usr/bin/security` | absolute (`gw/config.py`, the three `*_KEYCHAIN_ARGV`) | reading the keychain items, once at each start, 30 s each |
 | `<state>/bin/hera-factor` | absolute, in the state directory (`gw/factor.py`) | hera's factor at `pair` and `breaker reset`, only where `factor = "localauth"`; from John's terminal only, never from `serve` |
 | `ykman` | bare name on `PATH` | only where `factor = "yubikey"`; from John's terminal only |
 | `qrencode` | bare name on `PATH` | the pairing link's QR code; without it the link is printed and pairing goes on (`README`, "Pairing a browser") |
 
-The approved router copy is the director's code, from the conductor repository, and runs as a child of the gateway with the gateway's environment. It calls `agent-deck` by bare name. What else it runs is in that repository and not in this one.
 
 The repository's plist therefore gives the agent this `PATH`, with the user's nix profile first: `/etc/profiles/per-user/<user>/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin` (`plist`, `EnvironmentVariables`). The agent as nix-config declares it keeps that order: its `PATH` starts with the per-user profile, which is where `agent-deck` is installed on hera (the nix-config session's report).
 
@@ -83,11 +80,10 @@ Paths computed from the package's own location:
 
 | Constant | Value | Needed in production |
 |---|---|---|
-| `LAUNCHER` (`gw/launch.py`) | `<dir that holds agent_inbox/>/launcher.py` | yes: every router call, discussion submit, transcript read and schema probe |
 | `DEV_AGENT_DECK`, `DEV_AGENT_MAIL`, `DEV_WEB_ROOT` (`gw/config.py`) | `<same dir>/devbin/...`, and `<repository>/web/dist` | no: development only |
 | `_GATEWAY_DIR` (`gw/health.py`) | `<same dir>`, asked of git for its HEAD | no: see below |
 
-So the installed tree is `gateway/` as it stands, at least `agent_inbox/` and `launcher.py` side by side. `launcher.py` is read by the conductor's interpreter, a different Python, so it is a plain readable file and not only bytecode.
+So the installed tree is `gateway/` as it stands, at least `agent_inbox/`. (Until CC-276 it held `launcher.py` beside it, which ran the approved copy of the director's code: a package that still copies or checks that file no longer builds.)
 
 **The commit.** Health's `gateway.commit` is the commit the gateway's code was built from. A packaged gateway runs from a store path, which is no git checkout, so its unit sets the environment variable `AGENT_INBOX_COMMIT` to the input's commit, 40 lowercase hex characters. The gateway reads it once a process, before it asks git. A value out of that form, the empty one among them, is ignored and logged as `health.commit_ignored`, with no field (`gw/health.py`, `gateway_commit`; `README`, "The commit in health").
 
@@ -258,7 +254,6 @@ The production state directory is `~/.local/share/agent-inbox`, mode 0700. The g
 |---|---|---|---|
 | `gateway.toml` | configuration (section 3.2) | John, by hand; rewritten in place by `agent-inbox factor install` | as John made it; kept on rewrite |
 | `inbox.sqlite3`, `-wal`, `-shm` | the item store, the paired devices, pairing codes, the audit chain, the approval records, notification nonces as hashes, push subscriptions | the gateway | 0600 |
-| `router/<commit>/director/` | the approved copy of the director's modules, from git objects | `approve-router` | directories 0700, files 0600 |
 | `bin/hera-factor` | the pairing factor's helper; runs only while its SHA-256 equals `factor_helper_sha256` in `gateway.toml` | `agent-inbox factor install` | directory and file 0700 |
 | `WRITES-DISABLED` | the kill switch: anything at this path refuses every write | `agent-inbox disable`, or John's `touch` | 0600 when the command makes it |
 | `serve.lock` | the one-gateway lock | the gateway | 0600 |
@@ -370,15 +365,10 @@ Activation may install the package and the unit and may restart the agent. It ne
 | hera's factor, only where `factor` is `"localauth"`: with `"none"`, as hera's file has it, there is no helper to install | `agent-inbox factor install <the built helper>`; then `~/.local/share/agent-inbox/bin/hera-factor "Test the agent inbox factor"; echo "exit $?"` | records a hash in `gateway.toml`; the check needs him and his Watch (`README`, "Hera's factor") |
 | pairing each browser | `agent-inbox pair --name <name>` | the comparison code confirmed at the terminal, with hera's factor twice where `factor` names one. No browser approves another; there is no second-device approval in the web mode |
 | revoking a device | `agent-inbox revoke <device id>` | the terminal's alone; it takes no factor |
-| the router copy | `agent-inbox approve-router <commit>` | approves the director's code that types into his sessions. It comes only after the live director is reloaded on that commit's line (below) |
 | the breaker | `agent-inbox breaker reset` | the terminal's alone, after hera's factor where `factor` names one |
 | the kill switch | `agent-inbox disable`, `agent-inbox enable` | the terminal's alone |
 | web push, only when it is wanted | `agent-inbox vapid new`, the keychain item, `push_contact`, a restart | his key, his address |
 | everything of Home Assistant | `homeassistant/README.md`, steps 1 to 10 | his host, his secrets |
-
-**The order at the router's landing matters.** The gateway drives the director's code through an approved copy. The line that carries what the inbox needs is, since 2026-11-20, the director's reviewed candidate, the conductor repository's branch `work/agent-inbox-r1-r8-on-main-8` at `01a6eb017f8efa90f23ce33d40b2a11ce0ceebcc`, the corrected line; it takes the place of `work/agent-inbox-r1-r8-on-main-7` at abe264a, which this brief named before. It is NOT landed yet: its landing is John's word, given in the director's own session, by the procedure of the paired landing package (`~/Products/agent-inbox-paired-landing-20261119/LANDING.md`, section 3; the coordinator's statement, and the conductor repository was not read for this brief). The live director is reloaded on that commit first, and only then does John approve the commit as the gateway's copy. A copy approved before the reload finds the live stores without the tables and the column that the reloaded code makes, the gateway takes that for drift, and answers are paused, with the line `Answers paused on router until you approve the refresh.` or the same of `discussion`, until the reloaded director has opened the stores; no second approval clears it, and it clears by itself at the gateway's next check of the stores after that (`README`, "Setting up hera", step 4; the contracts' C8.4). Until the first approval every write path stays paused, so a gateway may be switched in and paired before the director's line lands; it then shows items and takes no answer.
-
-**The approval also depends on the package.** The copy is approved only on a package whose pinned commit carries the gateway's changes for the corrected line, which `work/web-first-use` holds since its merge of `work/web-gateway` at 3a09c63 on 2026-11-20: `git merge-base --is-ancestor <change> <the pinned commit>` exits 0 for each of `ab968368220c4b31511028305584f5d4ac462383`, `0873a049d46b2d7aeaae2a503cd39f594bb3a79e` and `b0869ca3e3fbfbef437c76e7d93df569ebcf95c7`. The package pinned at `e6a5880` holds none of the three and must not be used for that approval, though it may be switched in, paired and read. This is no row of section 7.1 and no install check reads it; the coordinator names the commit that holds them, and only the pin and its lock node change.
 
 **`No, then chat` is off in the corrected line.** Its `APP_OPS` holds `answer`, `text` and `chat` and not `no-then-chat`, so the approved copy gives the capability `no_then_chat` as false and the app does not offer the operation, until a later change of the director's line enables it by a commit of its own. Nothing of the package changes for it.
 
@@ -476,7 +466,7 @@ The Home Assistant package's `link_re` holds the new origin, `https://inbox.hera
 
 ### 7.2 What the derivations do
 
-1. **The gateway.** Take `gateway/agent_inbox/` and `gateway/launcher.py`, kept side by side (section 1.4). Do not build a wheel: nothing declares how. Provide a Python 3.14 or later with aiohttp and cryptography. Write a wrapper `agent-inbox` equal to `exec <python> -P -m agent_inbox "$@"` with that directory on the module path. Do not hard-wire a `PATH` that hides the user's profile from the gateway's children (section 1.3).
+1. **The gateway.** Take `gateway/agent_inbox/` (section 1.4). Do not build a wheel: nothing declares how. Provide a Python 3.14 or later with aiohttp and cryptography. Write a wrapper `agent-inbox` equal to `exec <python> -P -m agent_inbox "$@"` with that directory on the module path. Do not hard-wire a `PATH` that hides the user's profile from the gateway's children (section 1.3).
 2. **The bundle.** Section 1.5.
 3. **`inbox-declare`.** Install `tools/inbox-declare` as `inbox-declare`, with an interpreter of 3.9 or later, as its own output or package, since it goes to hosts where the gateway does not.
 4. **Left out:** `gateway/.venv`, `gateway/tests`, `homeassistant/`, and `web/` from the gateway's tree. `gateway/devbin/` may come along or not; it works only from a checkout.
@@ -515,7 +505,7 @@ Not packaged, and not in the repository: the job that built the native app and i
 
 No step here touches a live session, the keychain, a browser, the conductor or the production state directory.
 
-1. The gateway's package builds. Its tree holds `agent_inbox/` and `launcher.py` in one directory, and `launcher.py` is a readable source file.
+1. The gateway's package builds. Its tree holds `agent_inbox/`.
 2. The bundle builds with the network off, and its install check passes (section 1.5). Its output holds `index.html`, `sw.js`, `manifest.webmanifest` and `build.json` as regular files of its own directory, and `assets/` beside them.
 3. `build.json`'s `bundle` is 64 lowercase hex, and the build's last line was `stamped` with the same value.
 4. `agent-inbox --help` exits 0 and prints text that begins `usage: agent-inbox`. The import pulls in aiohttp and cryptography, so this also proves both are present.

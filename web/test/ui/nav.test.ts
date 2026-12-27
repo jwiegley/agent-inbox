@@ -101,15 +101,13 @@ describe("the navigation", () => {
 
   // The fix wave's Task 54 (the whole-branch review's C13): the rule is the
   // routes' own sign of a screen pushed over another (pushedOver), and no
-  // longer the side screens' alone. So the router review over Health, which
-  // is no side screen, is left by Health's own entry as a row's screen on
-  // the Fleet is by the Fleet's (held whole by test/core/app/nav.test.ts);
+  // longer the side screens' alone. A row's screen on the Fleet is left by the
+  // Fleet's own entry (held whole by test/core/app/nav.test.ts);
   // and a state that carries the client's word for a screen with no session
   // beside it, which the page never writes, is judged by its word too.
   it("theRootsOwnEntryIsJudgedByTheRoutesOwnSignOfAPushedScreen", () => {
-    expect(rootStep("health", "health", { v: 1, view: "review" })).toEqual({ entry: true });
     for (const { root } of NAV)
-      for (const state of [{ v: 1, view: "pane" }, { v: 1, view: "session" }, { v: 1, view: "review" }] as const)
+      for (const state of [{ v: 1, view: "pane" }, { v: 1, view: "session" }] as const)
         expect(rootStep(root, root, state), root + " " + JSON.stringify(state)).toEqual({ entry: true });
   });
 

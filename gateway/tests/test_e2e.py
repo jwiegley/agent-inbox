@@ -2,10 +2,8 @@
 import json, subprocess
 from pathlib import Path
 import pytest
-from agent_inbox.routercopy import vendor, COPY_FILES
 from agent_inbox.server import startup
 from tests.helpers import REQUIRED_KEYS, run
-from tests.helpers import DIALOG_COMMIT_ENV, copy_imports_outside_it
 # The live checks' own, below the brief's three tests
 import os, shutil
 from agent_inbox.clock import Clock
@@ -19,15 +17,10 @@ from agent_inbox.readers.stewards import StewardReader
 
 
 CONDUCTOR = Path.home() / ".local/share/agent-deck/conductor"
-LAUNCHER = Path(__file__).parents[1] / "launcher.py"
 pytestmark = pytest.mark.hera
 # Amended for the coordinator's ruling on Task 40 (in 40d): every subprocess here has a bound, so that a hung git or
 # interpreter ends the run, and every interpreter runs as the gateway runs the launcher, `-I -B`.
 SUBPROCESS_TIMEOUT_S = 60
-
-def head():
-    return subprocess.run(["git", "-C", str(CONDUCTOR), "rev-parse", "HEAD"], check=True, capture_output=True,
-                          text=True, timeout=SUBPROCESS_TIMEOUT_S).stdout.strip()
 
 async def begun(ctx):
     """The catalog read, hera's listing and the conductors, as the gateway's loops read it first, then the startup and
@@ -38,42 +31,7 @@ async def begun(ctx):
     await startup(ctx)
     await ctx.engine.tick()
 
-TURN_ENDED = ("ready", "done", "notice", "held")  # the copy's states of a turn that the worker has finished with
 
-
-def test_the_copy_holds_every_director_module_its_files_import():
-    """At the commits these tests take the copy from, the conductor's HEAD and the dialog paths' commit when
-    AGENT_INBOX_DIALOG_COMMIT names one, no file of the copy imports a module of the director's that the copy does
-    not take (`copy_imports_outside_it`, from git objects alone): at 041c845 `direct_threads.py` began to import
-    `heartbeat_wake`, which the copy then lacked, and every launcher's run of that copy ended at the import."""
-    if not (CONDUCTOR / ".git").exists():
-        pytest.skip("needs hera's conductor")
-    commits = {"the conductor's HEAD": head()}
-    if os.environ.get(DIALOG_COMMIT_ENV):
-        commits[DIALOG_COMMIT_ENV] = os.environ[DIALOG_COMMIT_ENV]
-    for what, commit in commits.items():
-        assert copy_imports_outside_it(CONDUCTOR, commit) == [], f"{what}, {commit}"
-
-def test_copy_and_live_tree_share_one_store(tmp_path):
-    if not ((CONDUCTOR / ".git").exists() and (CONDUCTOR / "venv/bin/python3").exists()):
-        pytest.skip("needs hera's conductor and its venv")  # off hera (the coordinator's ruling on Task 40, in 40d)
-    commit = head()
-    live = tmp_path / "live" / "director"; live.mkdir(parents=True)
-    for name in COPY_FILES:                     # the "live tree": the same files, from git objects, in another place
-        (live / name).write_bytes(subprocess.run(["git", "-C", str(CONDUCTOR), "show", f"{commit}:director/{name}"],
-                                                 check=True, capture_output=True, timeout=SUBPROCESS_TIMEOUT_S).stdout)
-    copy = vendor(CONDUCTOR, commit, tmp_path / "router")
-    # the columns named, so that one the conductor adds to the table at its HEAD breaks nothing here (40d's ruling)
-    scanner = ("import sys; sys.path.insert(0, sys.argv[1]); import discord_qna as q; db = q.connect(); "
-               "db.execute(\"INSERT INTO questions (id, location, identity, snapshot, fingerprint, status, created, "
-               "reply, result) VALUES ('0123456789ab','local/x','{}','{}','f','pending',1.0,NULL,NULL)\"); db.commit()")
-    subprocess.run([str(CONDUCTOR / "venv/bin/python3"), "-I", "-B", "-c", scanner, str(live)], check=True,
-                   timeout=SUBPROCESS_TIMEOUT_S)
-    out = subprocess.run([str(CONDUCTOR / "venv/bin/python3"), "-I", "-B", str(LAUNCHER), "--code",
-                          str(copy.dir / "director"), "--data", str(live), "probe"], check=True, capture_output=True,
-                         text=True, timeout=SUBPROCESS_TIMEOUT_S)
-    probe = json.loads(out.stdout)
-    assert probe["router_db"] == str(live / "discord-qna.sqlite3") and probe["question_ids"] == ["0123456789ab"]
 
 # Beyond the brief's three tests: the live checks that the coordinator's rulings carry to Task 40 (progress.md, the
 # rulings on Tasks 32 and 34 and the entry that carries them here). The first runs the agent-deck that hera has

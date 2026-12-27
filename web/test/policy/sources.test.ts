@@ -15,7 +15,7 @@
 import { describe, expect, it } from "vitest";
 import { listFiles, nodePath, readBytes, readText, run, webRoot } from "../support/node";
 import { scanAscii, scanChatScroll, scanCore, scanDetailWire, scanDigestRead, scanHref, scanJsxHref, scanKind, scanOneDoor, scanOutsideImport, scanPaneParser,
-  scanPushCheck, scanServedWords, scanShownCast, scanSideStore, scanSinks, scanStyleWrite, scanTap, scanTextOnly, scanTitleAndHistory, scanWorker } from "./scan";
+  scanPushCheck, scanServedWords, scanShownCast, scanSideStore, scanSinks, scanStyleWrite, scanTap, scanTitleAndHistory, scanWorker } from "./scan";
 import type { Finding } from "./scan";
 
 // Every file under src, named from web/ as the scans expect.
@@ -310,7 +310,7 @@ describe("the scans, on planted text", () => {
       expect(scanHref(file, 'ok();\nlink.setAttribute("href", address)\n'), file).toEqual([{ file, line: 2, rule: "href" }]);
     expect(scanHref("src/ui/settings/saveFile.ts", 'a.setAttribute("href", url)')).toEqual([]);
     expect(scanHref("src/ui/settings/SettingsScreen.tsx", "a.setAttribute('href', url)")).toHaveLength(1);
-    expect(scanHref("src/ui/health/ReviewScreen.tsx", "a.href = u")).toHaveLength(1);
+    expect(scanHref("src/ui/health/HealthScreen.tsx", "a.href = u")).toHaveLength(1);
     expect(scanHref("src/ui/settings/saveFile.ts", "a.href = url;\na[`href`] = url;")).toEqual([]);
     expect(scanHref("src/core/markdown/links.ts", 'a.setAttribute("href", url);\na.href = url;')).toEqual([]);
     for (const file of ["src/ui/settings/saveFile.tsx", "src/ui/settings/saveFiles.ts", "src/ui/saveFile.ts", "src/core/settings/saveFile.ts"])
@@ -355,29 +355,6 @@ describe("the scans, on planted text", () => {
     for (const file of ["src/sw.ts", "src/sw/handlers.ts"]) expect(scanOneDoor(file, "event.respondWith(fetch(event.request));"), file).toEqual([]);
     expect(scanOneDoor("src/swipe.ts", "fetch(url);")).toHaveLength(1);
     expect(scanOneDoor("src/styles/base.css", "a { fetch(url); }")).toEqual([]);
-  });
-
-  // W5's Global Constraints (P1, S12.1): a diff is text, and reaches the page
-  // through no parser. The review's model and its screen ask for no module of
-  // the Markdown's, and the screen names no parser and gives nothing an
-  // address.
-  it("aDiffIsDrawnThroughNoParser", () => {
-    expect(scanTextOnly("src/ui/health/ReviewScreen.tsx", 'import { Markdown } from "../markdown/Markdown";')).not.toEqual([]);
-    expect(scanTextOnly("src/ui/health/ReviewScreen.tsx", "<a href={x}>")).toHaveLength(1);
-    expect(scanTextOnly("src/ui/health/ReviewScreen.tsx", '<pre data-testid="review-diff">{file.diff}</pre>')).toEqual([]);
-
-    const screen = "src/ui/health/ReviewScreen.tsx", model = "src/core/side/review.ts";
-    for (const file of [screen, model])
-      expect(scanTextOnly(file, 'ok();\nimport { blocks } from "../../core/Markdown/blocks";\n'), file).toEqual([{ file, line: 2, rule: "text-only" }]);
-    for (const line of ["<Markdown text={file.diff} />;", "parseInline(file.diff);", "parseBlocks(file.diff);", "setLinkTarget(anchor, target);", '<Link href="/health" />;',
-      "<a href={routePath(route)} />;", "<a xlink:href={target} />;"])
-      expect(scanTextOnly(screen, "ok();\n" + line + "\n"), line).toEqual([{ file: screen, line: 2, rule: "text-only" }]);
-    for (const line of ["const parseInlines = 1; // no Markdown, no parseInline", 'const href = "markdown";', "<pre>{file.diff}</pre>;"])
-      expect(scanTextOnly(screen, line), line).toEqual([]);
-    // The parser's names are the screen's rule alone, and the rule is the review's two files' alone.
-    expect(scanTextOnly(model, "export const parseBlocks = 1;")).toEqual([]);
-    for (const file of ["src/ui/health/HealthScreen.tsx", "src/core/side/reviews.ts", "src/ui/side/PaneScreen.tsx"])
-      expect(scanTextOnly(file, 'import { Markdown } from "../markdown/Markdown";\n<a href={x} />;'), file).toEqual([]);
   });
 
   // What W2 needs of the scans (its plan's row N5; its Review Focus 1 and 5).
@@ -626,7 +603,7 @@ describe("the project's own sources", () => {
         ...scanTitleAndHistory(file, text), ...scanWorker(file, text), ...scanStyleWrite(file, text), ...scanOutsideImport(file, text),
         ...scanShownCast(file, text), ...scanJsxHref(file, text), ...scanTap(file, text), ...scanChatScroll(file, text),
         ...scanSideStore(file, text), ...scanServedWords(file, text), ...scanPaneParser(file, text), ...scanDetailWire(file, text),
-        ...scanOneDoor(file, text), ...scanTextOnly(file, text), ...scanPushCheck(file, text));
+        ...scanOneDoor(file, text), ...scanPushCheck(file, text));
     }
     expect(findings).toEqual([]);
   });

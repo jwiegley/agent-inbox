@@ -16,5 +16,5 @@ pythonpath = ["."]
 testpaths = ["tests"]
 filterwarnings = ["error"]
 markers = [
-    "hera: needs tmux and the conductor venv on hera",
+    "hera: needs tmux on hera",
 ]

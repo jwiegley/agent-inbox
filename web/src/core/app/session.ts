@@ -145,10 +145,9 @@
 // no item does, and whether its session is a Positron one, which the page's
 // title is judged by, so the snapshot is read for it as for any fleet view.
 //
-// The history and the router review (S5.4, S12.1; the design, 7.3). A
-// pairing has one model of the read history (history/model.ts) and one of the
-// router review (side/review.ts), each made with the session over the
-// session's own flow and offline line, and each memory only. The history is
+// The history (S5.4; the design, 7.3). A pairing has one model of the read
+// history (history/model.ts), made with the session over the session's own
+// flow and offline line, and memory only. The history is
 // handed each change's snapshots, so that what leaves the stream joins it
 // with no read, and is told to compose itself anew at each change that
 // carries a health and once for each minute of the clock, by which a day's
@@ -217,7 +216,6 @@ import { PaneModel } from "../side/pane";
 import { PaneLease } from "../side/paneLease";
 import { PaneScreenModel } from "../side/paneScreen";
 import { QuickSays } from "../side/quickSays";
-import { ReviewModel } from "../side/review";
 import type { FleetShown } from "../side/shown";
 import type { Cache, CacheSnapshot } from "../store/cache";
 import { DraftStore } from "../store/drafts";
@@ -505,8 +503,6 @@ export class InboxSession {
   // The read history of this pairing (S5.4): memory only, handed what leaves
   // the stream at each change, and emptied at every purge.
   readonly history: HistoryModel;
-  // The router review of this pairing (S12.1): memory only, and emptied at every purge.
-  readonly review: ReviewModel;
   // The tab's one lease of the lock `pane`, which every pane's screen model enters (7.8).
   readonly paneLease: PaneLease;
   // The page's sleep, which a pane's model waits by between two reads.
@@ -712,7 +708,6 @@ export class InboxSession {
     this.#historyMinute = Math.floor(this.#now() / MINUTE_MS);
     // The History's rows are owed their Positron text as the stream's are, as each page of them comes.
     this.history.view.subscribe(() => this.#rowsChanged());
-    this.review = new ReviewModel({ call: (endpoint) => this.flow.call(endpoint), offlineLine: () => this.offlineLine(), onFault: this.#fault });
     this.paneLease = new PaneLease({ locks: deps.locks, channel: deps.channel, now: this.#now, onFault: this.#fault });
     this.#voice = new PresenceVoice({
       locks: deps.locks, channel: deps.channel, now: this.#now,
@@ -1787,17 +1782,16 @@ export class InboxSession {
   // purge of ten idle minutes ended it, as J66's record had it: no such
   // purge is made any more. A covered chat that a screen holds is a chat
   // on screen, and keeps John's own words likewise.
-  // The history and the router review are emptied with it, of everything
-  // hera served for them and of the words John typed into the history's
+  // The history is emptied with it, of everything
+  // hera served for it and of the words John typed into the history's
   // search (the design, 7.3): a History that is still shown is read again at
   // its next refresh while the page may show text, so at John's return and
-  // not before. A listener of the fleet's, of a pane's, of the
-  // history's or of the review's that throws stops nothing of it.
+  // not before. A listener of the fleet's, of a pane's or of the
+  // history's that throws stops nothing of it.
   purge(): void {
     this.#guarded(() => this.fleet.forget());
     for (const open of [...this.#panes.values()]) this.#guarded(() => open.screen.purged());
     this.#guarded(() => this.history.forget());
-    this.#guarded(() => this.review.forget());
     this.#text.purge();
     this.#refusedReads.clear();
     this.#rows.forget();
@@ -1820,7 +1814,7 @@ export class InboxSession {
   // The pairing ended, at a revocation or before a replacing pairing's
   // commit: every chat's model is closed, the flow is closed, the page may
   // show Positron text no longer (`shows`), the Positron text goes, the fleet
-  // first, and the history and the router review with it (`purge`), every
+  // first, and the history with it (`purge`), every
   // open pane is closed, and is a view of the fleet no longer,
   // and the pane's lease stopped, so that the lock `pane` is let go, the
   // voice stops, and the four stores take no further write.

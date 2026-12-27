@@ -2,7 +2,7 @@
 // C10.2; the look-and-feel addendum, 4.3, 4.4 and 4.10): the freshness line
 // whole, the time of hera's snapshot, the device's alarms first, each with
 // its Acknowledge, one section for each block of the snapshot with its rows,
-// `Review router`, Reload and its question, and this device at the foot;
+// Reload and its question, and this device at the foot;
 // the freshness line as the control that opens Health, with its count of
 // alarms and whether an update is ready; and where the frame places the
 // screen. Vitest runs without a DOM: each component here is a function of
@@ -69,12 +69,12 @@ const ids = (nodes: Node[]): string[] => all(nodes, (el) => typeof el.props["dat
 const held = (el: El): [unknown, unknown] => [el.props.disabled, el.props["aria-busy"]];
 
 // What the view's hands were handed.
-interface Noted { acts: [string, number][]; reviews: number }
+interface Noted { acts: [string, number][] }
 
 // The view of `screen`, drawn, with what its hands were handed noted.
 function viewOf(screen: HealthScreenModel, more: Partial<HealthViewProps> = {}): { nodes: El[]; noted: Noted } {
-  const noted: Noted = { acts: [], reviews: 0 };
-  const nodes = expand(HealthView({ screen, waits: () => false, onAct: (id, clicks) => void noted.acts.push([id, clicks]), onReview: () => void (noted.reviews += 1), ...more })) as El[];
+  const noted: Noted = { acts: [] };
+  const nodes = expand(HealthView({ screen, waits: () => false, onAct: (id, clicks) => void noted.acts.push([id, clicks]), ...more })) as El[];
   return { nodes, noted };
 }
 
@@ -135,16 +135,15 @@ describe("Health's view (section 8; C10.1)", () => {
     expect([nodes.length, root!.tag, root!.props.class, root!.props["data-testid"]]).toEqual([1, "div", "health", "health"]);
     // The line, when hera's snapshot was made, Reload; the alarms first of what follows; the sections; this device.
     expect((root!.children as El[]).map((el) => el.props["data-testid"] ?? el.props.class)).toEqual(["health-head", "alarms",
-      ...Array.from({ length: 8 }, () => "health-section"), "the-device"]);
+      ...Array.from({ length: 7 }, () => "health-section"), "the-device"]);
     const [head] = all(nodes, (el) => el.props.class === "health-head");
-    expect(ids([head!])).toEqual(["health-freshness", "health-as-of", "review-open", "the-reload"]);
-    expect(withId(nodes, "health-section").map((section) => section.props["data-section"])).toEqual(["gateway", "scanner", "hosts", "sources", "writes", "router", "notifier", "executors"]);
+    expect(ids([head!])).toEqual(["health-freshness", "health-as-of", "the-reload"]);
+    expect(withId(nodes, "health-section").map((section) => section.props["data-section"])).toEqual(["gateway", "scanner", "hosts", "sources", "writes", "notifier", "executors"]);
   });
 
   // Reload is drawn only while an update is ready, over the alarms, whose Acknowledge takes a press at once: so
   // the head keeps the row of Health's controls always, the last of its parts, and the sheet keeps that row one
-  // row, a control tall, so that Reload's coming and its going move no alarm (W7's Task 17). `Review router` is
-  // the row's first, always, and Reload comes after it: it moves neither (2026-12-04).
+  // row, a control tall, so that Reload's coming and its going move no alarm (W7's Task 17).
   it("theHeadKeepsTheRowOfItsControlsWithReloadAndWithout", () => {
     const reload = h("div", { "data-testid": "the-reload" });
     const rowOf = (more: Partial<HealthViewProps>): El => {
@@ -154,11 +153,11 @@ describe("Health's view (section 8; C10.1)", () => {
       return parts[2]!;
     };
     const offered = rowOf({ reload });
-    expect([offered.tag, offered.props, ids(offered.children)]).toEqual(["div", { class: "health-acts" }, ["review-open", "the-reload"]]);
-    // With none handed, and with what a Reload that is not offered draws, which is nothing, the row holds `Review router` alone.
+    expect([offered.tag, offered.props, ids(offered.children)]).toEqual(["div", { class: "health-acts" }, ["the-reload"]]);
+    // With none handed, and with what a Reload that is not offered draws, which is nothing, the row stands empty.
     for (const nothing of [undefined, null, false]) {
       const bare = rowOf({ reload: nothing });
-      expect([bare.tag, bare.props, ids(bare.children)], String(nothing)).toEqual(["div", { class: "health-acts" }, ["review-open"]]);
+      expect([bare.tag, bare.props, ids(bare.children)], String(nothing)).toEqual(["div", { class: "health-acts" }, []]);
     }
     expect(Reload({ testid: "health-reload", offered: false, busy: false, onReload: () => undefined })).toBeNull();
     // The row is one row, which nothing wraps, and a control's least height, whatever it holds; and no rule gives it another form under a condition.
@@ -217,7 +216,7 @@ describe("Health's view (section 8; C10.1)", () => {
     expect([gateway.tag, gateway.props.class]).toEqual(["section", "card"]);
     const title = byTestId([gateway], "health-section-title");
     expect([title.tag, title.props.class, textOf(title)]).toEqual(["h2", "label", "Gateway"]);
-    expect(withId(nodes, "health-section-title").map((one) => textOf(one))).toEqual(["Gateway", "Scanner", "Hosts", "Sources", "Writes", "Router copy", "Notifier", "Executors"]);
+    expect(withId(nodes, "health-section-title").map((one) => textOf(one))).toEqual(["Gateway", "Scanner", "Hosts", "Sources", "Writes", "Notifier", "Executors"]);
     const rows = withId(gateway, "health-row");
     expect(rows.map((row) => [row.tag, row.props.class, row.props["data-row"], ids([row]), textOf(byTestId([row], "health-label")), textOf(byTestId([row], "health-value"))])).toEqual([
       ["div", "health-row", "env", ["health-row", "health-label", "health-value"], "Environment", "dev"],
@@ -225,7 +224,7 @@ describe("Health's view (section 8; C10.1)", () => {
       ["div", "health-row", "started", ["health-row", "health-label", "health-value"], "Started", "07:00"]]);
     // A label is the look's label over a value that is only read; a commit is in the mono face, and nothing else is.
     expect(byTestId([rows[0]!], "health-label").props.class).toBe("field-label");
-    expect(withId(nodes, "health-value").filter((value) => value.props.class === "health-value mono").map((value) => textOf(value))).toEqual(["9d1f3a5", "5c7dd70"]);
+    expect(withId(nodes, "health-value").filter((value) => value.props.class === "health-value mono").map((value) => textOf(value))).toEqual(["9d1f3a5"]);
     expect(new Set(withId(nodes, "health-value").map((value) => value.props.class))).toEqual(new Set(["health-value", "health-value mono"]));
     // No row of the sample has a note, and none is drawn.
     expect(withId(nodes, "health-note")).toEqual([]);
@@ -258,7 +257,7 @@ describe("Health's view (section 8; C10.1)", () => {
     const nodes = drawn(withList([{ session_id: "1f2a3b4c-1793950000", host: "clio", cause: "host_unread", since: "2026-11-07T21:02:00.000Z" },
       { session_id: "9b8a7c6d-1794005000", host: "hera", cause: "no_record", since: "2026-11-07T22:19:00.000Z" }]));
     const sections = withId(nodes, "health-section");
-    expect(sections.map((section) => section.props["data-section"])).toEqual(["gateway", "scanner", "hosts", "sources", "writes", "router", "notifier", "executors",
+    expect(sections.map((section) => section.props["data-section"])).toEqual(["gateway", "scanner", "hosts", "sources", "writes", "notifier", "executors",
       "unread_sessions"]);
     const block = sections.at(-1)!;
     expect([block.tag, block.props.class, textOf(byTestId([block], "health-section-title"))]).toEqual(["section", "card", "Sessions whose questions hera cannot read"]);
@@ -290,36 +289,17 @@ describe("Health's view (section 8; C10.1)", () => {
       expect(readText(file), file).not.toMatch(/dangerouslySetInnerHTML|innerHTML|<Markdown/);
   });
 
-  // `Review router` stands in the head, in the row of Health's controls, whatever the snapshot holds: over the
-  // alarms and over every section. A section's rows come and go with hera's snapshot, and the button stood at the
-  // foot of the router copy's, the sixth, where each of them moved it under a finger (2026-12-04; the browser's
-  // case is e2e/health.spec.ts's `theRowsThatComeAndGoInHealthMoveNoButtonOfIt`). No section holds a control now.
-  it("reviewRouterStandsInTheHeadOverTheAlarmsAndEverySectionWhateverTheSnapshotHolds", () => {
-    const { nodes, noted } = viewOf(model(HEALTH, TWO, false, ACKNOWLEDGED));
-    const open = byTestId(nodes, "review-open");
-    expect([open.tag, open.props.type, textOf(open)]).toEqual(["button", "button", "Review router"]);
-    const [head] = all(nodes, (el) => el.props.class === "health-head");
-    expect(all([head!], (el) => el === open)).toHaveLength(1);
-    expect(withId(nodes, "review-open")).toHaveLength(1);
-    const order = ids(nodes);
-    expect(order.indexOf("review-open")).toBeLessThan(order.indexOf("alarms"));
-    expect(order.indexOf("review-open")).toBeLessThan(order.indexOf("acknowledged-alarms"));
-    expect(order.indexOf("review-open")).toBeLessThan(order.indexOf("health-section"));
-    // Nothing in a section takes a press: the rows that come and go there move no control.
-    expect(withId(nodes, "health-section")).toHaveLength(8);
+  // Nothing in a section takes a press: its rows come and go with hera's snapshot, and move no control (2026-12-04).
+  it("noSectionHoldsAControlAndTheHeadStandsWithNoSnapshot", () => {
+    const { nodes } = viewOf(model(HEALTH, TWO, false, ACKNOWLEDGED));
+    expect(withId(nodes, "health-section")).toHaveLength(7);
     expect(all(withId(nodes, "health-section"), (el) => el.tag === "button" || el.tag === "a" || el.tag === "input" || el.props.onClick !== undefined)).toEqual([]);
-    (open.props.onClick as (event: unknown) => void)({});
-    expect(noted.reviews).toBe(1);
-    // With no snapshot it is where it was, in the same row of the same head, and nothing stands under the head.
     const none = viewOf(model(null));
     expect((byTestId(none.nodes, "health").children as El[]).map((el) => el.props["data-testid"] ?? el.props.class)).toEqual(["health-head"]);
     const [bare] = all(none.nodes, (el) => el.props.class === "health-head");
     expect((bare!.children as El[]).map((part) => part.props["data-testid"] ?? part.props.class)).toEqual(["health-freshness", "health-acts"]);
-    expect(ids((bare!.children as El[]).at(-1)!.children)).toEqual(["review-open"]);
     expect(withId(none.nodes, "health-section")).toEqual([]);
-    (byTestId(none.nodes, "review-open").props.onClick as (event: unknown) => void)({});
-    expect(none.noted.reviews).toBe(1);
-    // With alarms and no snapshot the alarms stand under the head, which holds it.
+    // With alarms and no snapshot the alarms stand under the head.
     expect((byTestId(viewOf(model(null, TWO)).nodes, "health").children as El[]).map((el) => el.props["data-testid"] ?? el.props.class)).toEqual(["health-head", "alarms"]);
   });
 
@@ -341,12 +321,11 @@ describe("Health's view (section 8; C10.1)", () => {
   // control, there being nothing to press.
   it("theAcknowledgedListStandsUnderTheAlarmsWithNoControlAndIsAbsentWhileEmpty", () => {
     const { nodes } = viewOf(model(HEALTH, TWO, false, ACKNOWLEDGED));
-    // Directly under the alarms, and above every section; `Review router` stands over both, in the head.
+    // Directly under the alarms, and above every section.
     expect((byTestId(nodes, "health").children as El[]).map((el) => el.props["data-testid"] ?? el.props.class)).toEqual(["health-head", "alarms", "acknowledged-alarms",
-      ...Array.from({ length: 8 }, () => "health-section")]);
+      ...Array.from({ length: 7 }, () => "health-section")]);
     const order = ids(nodes);
     expect(order.indexOf("alarms")).toBeLessThan(order.indexOf("acknowledged-alarms"));
-    expect(order.indexOf("review-open")).toBeLessThan(order.indexOf("alarms"));
     expect(order.indexOf("acknowledged-alarms")).toBeLessThan(order.indexOf("health-section"));
     expect(order.lastIndexOf("alarm-ack")).toBeLessThan(order.indexOf("acknowledged-alarms"));
     const section = byTestId(nodes, "acknowledged-alarms");
@@ -373,7 +352,7 @@ describe("Health's view (section 8; C10.1)", () => {
   it("theSlotsDrawNothingWhereTheScreenHandsNone", () => {
     for (const nothing of [false, null, undefined]) {
       const { nodes } = viewOf(model(null), { reload: nothing, device: nothing });
-      expect(ids(nodes), String(nothing)).toEqual(["health", "health-freshness", "review-open"]);
+      expect(ids(nodes), String(nothing)).toEqual(["health", "health-freshness"]);
     }
   });
 });
@@ -615,9 +594,7 @@ describe("Health's screen and its Reload: their wiring", () => {
     expect(screen).toContain("useSettled(() => acks.waitsFor());");
   });
 
-  it("reviewRouterPushesTheReviewOverHealthAndThisDeviceStandsAtTheFoot", () => {
-    expect(screen).toContain('onReview={() => push({ name: "health" }, { v: 1, view: "review" })}');
-    expect(screen.match(/push\(/g)).toHaveLength(1);
+  it("reloadStandsInTheHeadAndThisDeviceAtTheFoot", () => {
     expect(screen).toContain('reload={<ReloadButton app={app} hidden={hidden} now={now} testid="health-reload" />}');
     expect(screen).toContain("device={<ThisDevice app={app} />}");
     expect(screen).not.toMatch(/document\.title|location\.|history\.|setAttribute|RootHeading/);
@@ -643,7 +620,7 @@ describe("Health's screen and its Reload: their wiring", () => {
 
   it("theRootDrawsHealthOnItsRouteForTheFrameToPlace", () => {
     expect(shell).toContain('const healthDetail = framed && shown === "health" && (');
-    expect(shell).toContain("<HealthScreen app={app} session={session} hidden={covered.value} now={now} timeZone={timeZone} push={push} />");
+    expect(shell).toContain("<HealthScreen app={app} session={session} hidden={covered.value} now={now} timeZone={timeZone} />");
     expect(shell.match(/<HealthScreen /g)).toHaveLength(1);
     expect(shell).toContain("health={healthDetail}");
   });

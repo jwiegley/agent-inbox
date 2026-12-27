@@ -810,8 +810,8 @@ def test_the_line_of_each_refusal_from_h5_on_is_c7_3s():
     assert refusal_line(GatewayError("item_changed")) == ("changed", {})
     assert refusal_line(GatewayError("already_answered", {"winner": winner})) == ("resolved", {"winner": winner})
     assert refusal_line(GatewayError("already_answered")) == ("not_sent", {})
-    for code in ("writes_disabled", "breaker_tripped", "router_drift"):
-        assert refusal_line(GatewayError(code, path="router")) == ("paused", {})
+    for code in ("writes_disabled", "breaker_tripped"):
+        assert refusal_line(GatewayError(code)) == ("paused", {})
     for code in ("nonce_invalid", "nonce_expired", "risky_needs_unlock", "empty_text", "needs_pane", "not_answerable",
                  "device_rate", "target_paused", "host_unreachable", "use_done", "not_found"):
         assert refusal_line(GatewayError(code)) == ("not_sent", {})

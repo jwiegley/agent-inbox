@@ -450,7 +450,7 @@ def test_a_chat_closed_keeps_its_escapes_and_a_notice_with_no_chat_gains_none():
     chat = prose_chat()
     chat["escapes"]["chat"] = {"enabled": True, "via": "conductor", "reason": None}
     assert close(chat, "done_for_now", "done_for_now", NOW, TZ)["escapes"] == chat["escapes"]
-    notice = item("pipe:router-changed:1", kind="notice")
+    notice = item("pipe:breaker:1", kind="notice")
     assert close(notice, "cleared", "cleared", NOW, TZ, variant=1)["escapes"] == notice["escapes"]
 
 def test_mark_read_takes_its_callers_reach():
@@ -500,7 +500,7 @@ def test_an_item_whose_close_kept_its_escapes_and_a_chat_or_notice_reopened_keep
     chat = prose_chat(state="done_for_now")
     chat["escapes"]["chat"] = {"enabled": True, "via": "conductor", "reason": None}
     assert reopen(chat)["escapes"] == chat["escapes"]
-    notice = close(item("pipe:router-changed:1", kind="notice"), "marked_read", "marked_read", NOW, TZ, reach=LISTED)
+    notice = close(item("pipe:breaker:1", kind="notice"), "marked_read", "marked_read", NOW, TZ, reach=LISTED)
     assert reopen(notice)["escapes"] == {"reply": None, "chat": None, "more": None, "drop": None}
 
 

@@ -150,7 +150,7 @@ def build_app(ctx: Context) -> web.Application:
     `static.BundleError` where it is not whole; one that has a bundle keeps its own. Every response then takes the
     page's headers as it is prepared (`_headers`)."""
     # Each group of calls imports this module's helpers, so it comes in here.
-    from agent_inbox.api import chats, flagging, ha, push, reads, roster, router, writes
+    from agent_inbox.api import chats, flagging, ha, push, reads, roster, writes
     from agent_inbox.api import settings as settings_api
     from agent_inbox.api import fleet as fleet_api
     if ctx.fleet is None:
@@ -161,7 +161,6 @@ def build_app(ctx: Context) -> web.Application:
     app[IN_FLIGHT] = collections.Counter()
     app[REFUSED] = {}
     app.add_routes(roster.routes(ctx))
-    app.add_routes(router.routes(ctx))
     app.add_routes(reads.routes(ctx))
     app.add_routes(fleet_api.routes(ctx))
     app.add_routes(writes.routes(ctx))
@@ -295,8 +294,7 @@ def json_response(body: dict, status: int = 200) -> web.Response:
 
 async def read_off_loop(cfg: Config, read: Callable[[sqlite3.Connection, Config], T]) -> T:
     """`read(db, cfg)` run in a thread, on a read-only connection to the store of its own (`store.open_ro`), in one
-    read transaction and closed as soon as it returns: for a call whose read runs git, each command within
-    `gitrepo.GIT_TIMEOUT_S`, so that the event loop, and every stream with it, goes on meanwhile, as a page of the
+    read transaction and closed as soon as it returns: so that the event loop, and every stream with it, goes on meanwhile, as a page of the
     history is read. The context's own connection is the loop's, and is
     never used from a thread."""
     def in_thread() -> T:

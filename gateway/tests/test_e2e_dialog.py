@@ -1,9 +1,7 @@
 # gateway/tests/test_e2e_dialog.py
 """Every dialog path, end to end on the fixture fleet (Task 14 of the dialog plan): the development gateway's context
-over a copy of the director's commit that AGENT_INBOX_DIALOG_COMMIT names (`dialog_config`), the fleet up and scanned
-once (`dialog`), and the engine ticked once (`begun`), a device enrolled, and each path taken through the signed API
-with a hold of 0, its receipt waited for (`settled`), the fleet's stores checked for anything bound for Discord
-(`nothing_posted`) and the fleet brought down after it."""
+with the fleet up (`dialog_config`) and scanned once (`dialog`), and the engine ticked once (`begun`), a device enrolled, and each path taken through the signed API
+with a hold of 0, its receipt waited for (`settled`), and the fleet brought down after it."""
 import asyncio
 import json
 import os
@@ -27,7 +25,7 @@ from agent_inbox.launch import development_env
 from agent_inbox.server import build_context
 from agent_inbox.shape.pages import MISSED_MENU_AFTER_S
 from agent_inbox.store import get_item, get_messages
-from tests.helpers import client_for, dialog_config, enrol, nothing_posted, open_ids, run, settled, signed, until
+from tests.helpers import client_for, dialog_config, enrol, open_ids, run, settled, signed, until
 from tests.test_e2e import begun
 
 pytestmark = pytest.mark.hera
@@ -47,16 +45,14 @@ class Dialog:
 
 @contextmanager
 def dialog(tmp_path: Path):
-    """The fixture fleet up on the director's commit (`dialog_config`) and scanned once, and the development gateway's
-    context over it. After a test that passed, the fleet's stores hold nothing bound for Discord (`nothing_posted`);
-    the fleet is brought down after the test, pass, fail or skip, and the context's store closed."""
-    cfg, _ = dialog_config(tmp_path)
+    """The fixture fleet up (`dialog_config`) and scanned once, and the development gateway's
+    context over it. The fleet is brought down after the test, pass, fail or skip, and the context's store closed."""
+    cfg = dialog_config(tmp_path)
     ctx = None
     try:
         fleet.scan(cfg)
         ctx = build_context(cfg)
         yield Dialog(cfg, ctx)
-        nothing_posted(cfg)
     finally:
         fleet.down(cfg)
         if ctx is not None:

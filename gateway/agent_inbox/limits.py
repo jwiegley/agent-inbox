@@ -2,10 +2,10 @@
 every request passes before authentication; the signed requests of each device, which every verified
 request passes whatever address it came by (C3.1, CC-77); the pace of each device's item, history, pane, on-screen and
 detail reads, and its one capture of a pane in flight; and the switches every write passes: the typed operations per
-device, the global breaker, the kill switch, the write paths paused for router drift (C10.1's `writes.paused`) and the
+device, the global breaker, the kill switch and the
 sessions whose answers are paused after the router refused them.
 
-The breaker and the paused paths are kept in the store's `meta` table, so they hold across a restart, and each trip
+The breaker is kept in the store's `meta` table, so it holds across a restart, and each trip
 and reset of the breaker is recorded in the audit with the change (§12.9); `meta` also counts the breaker's resets, by
 which a gateway follows one made by another process (`Switches`). The kill switch is a file that only the terminal
 sets or clears. The buckets, the captures in flight, the counts that trip the breaker and the sessions' pauses
@@ -44,8 +44,6 @@ BREAKER_HOUR_MAX = 1200  # and within 3,600 s: above twenty minutes of a device'
 STRIKES, STRIKES_WITHIN_S = 3, 600
 REFUSALS, REFUSALS_WITHIN_S = 3, 600  # the router's refusals for one session that pause answers to it
 TARGET_PAUSE_S = 600  # for this long from the refusal that made them three
-PATHS = ("router", "discussion", "conductor")  # C10.1's write paths, in its order
-PAUSE_CAUSE = "router_drift"  # C10.1's one cause for a paused path
 UNTRIPPED = {"tripped": False, "since": None, "cause": None}
 RESETS_KEY = "breaker_resets"  # in `meta`: how many times the breaker has been reset, a decimal count, absent for 0
 MS_PER_MINUTE = 60_000
@@ -236,8 +234,7 @@ class Switches:
 
     def check_writes(self, now: float) -> None:
         """Refuse a write while a switch stands against it, in this order: `writes_disabled` while the kill switch is
-        set, and `breaker_tripped` while the breaker is. Neither depends on `now`, the time of the write. A path that
-        is paused refuses none (CC-271): no write goes through the approved copy."""
+        set, and `breaker_tripped` while the breaker is. Neither depends on `now`, the time of the write."""
         if self.kill_switch_on():
             raise GatewayError("writes_disabled")
         if self.breaker()["tripped"]:
@@ -309,33 +306,6 @@ class Switches:
                                              verdict="accepted"), now)
         return self.breaker()
 
-    def pause_path(self, path: str, cause: str, now: float) -> None:
-        """Pause the writes on `path`, one of C10.1's `router`, `discussion` and `conductor`, for `cause`, which C10.1
-        makes `router_drift`; any other path or cause is a ValueError. A path paused already keeps the time its
-        pause began. The pause is kept in `meta.paused_paths` until `resume_path`."""
-        _check_path(path)
-        if cause != PAUSE_CAUSE:
-            raise ValueError(f"a write path is paused for {PAUSE_CAUSE}, not {cause!r}")
-        with txn(self.db):
-            paused = self._paused_paths()
-            if path not in paused:
-                paused[path] = {"cause": cause, "since": ts(now)}
-                meta_set(self.db, "paused_paths", _json(paused))
-
-    def resume_path(self, path: str) -> None:
-        """Let the writes on `path` go on again; a path that is not paused stays as it is."""
-        _check_path(path)
-        with txn(self.db):
-            paused = self._paused_paths()
-            if paused.pop(path, None) is not None:
-                meta_set(self.db, "paused_paths", _json(paused))
-
-    def paused(self) -> list[dict]:
-        """C10.1's `writes.paused`: each paused path, with its cause and the C0.3 time its pause began, in C10.1's
-        order of the paths."""
-        paused = self._paused_paths()
-        return [{"path": path, **paused[path]} for path in PATHS if path in paused]
-
     def note_refusal(self, session_id: str, now: float) -> None:
         """Count the router's refusal of an answer to a session (§13.9: a router refusal pauses answers to that
         session, not every write). The third within 600 s pauses answers to the session for 600 s from itself."""
@@ -381,10 +351,6 @@ class Switches:
             self._resets_seen = resets
             for latest in (self._minute, self._hour, self._digest, self._ha):
                 latest.clear()
-
-    def _paused_paths(self) -> dict[str, dict]:
-        value = meta_get(self.db, "paused_paths")
-        return {} if value is None else json.loads(value)
 
 
 def make_kill_switch(cfg: Config) -> bool:
@@ -443,11 +409,6 @@ def _resets(db: sqlite3.Connection) -> int:
     key, as before its first reset and in a store that an earlier build kept."""
     value = meta_get(db, RESETS_KEY)
     return 0 if value is None else int(value)
-
-
-def _check_path(path: str) -> None:
-    if path not in PATHS:
-        raise ValueError(f"a write path is router, discussion or conductor, not {path!r}")
 
 
 def _json(doc: dict) -> str:

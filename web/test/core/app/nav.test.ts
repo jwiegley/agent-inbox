@@ -101,22 +101,17 @@ describe("the navigation's rules", () => {
   // The whole-branch review's C13 (the fix wave's Task 54). A root's own
   // entry, pressed while a screen pushed over that root is in front, returns
   // to the root's own screen by a new entry at its path (W7's Task 19). The
-  // rule read a side screen alone, a session's detail, a steward's, a topic
-  // or a pane, and the router review, pushed over Health with the client's
-  // word `review`, is none: Health's entry pressed under the review wrote
-  // nothing and changed nothing. The rule is the routes' own sign of a
-  // screen pushed over another (pushedOver), which the review's entry
-  // carries as a row's screen on the Fleet does.
-  it("healthsOwnEntryPressedUnderTheRouterReviewReturnsToHealth", () => {
-    const review = cleanHistoryState({ v: 1, view: "review" });
-    expect([review, pushedOver(review)]).toStrictEqual([{ v: 1, view: "review" }, true]);
-    expect(rootStep("health", "health", review)).toEqual({ entry: true });
-    // The entry written is Health's path with a state that holds nothing: Health's own screen is in front, and Back returns to the review.
+  // rule is the routes' own sign of a screen pushed over another
+  // (pushedOver).
+  it("aRootsOwnEntryPressedUnderAScreenPushedOverItReturnsToTheRoot", () => {
+    const pushed = cleanHistoryState({ v: 1, topic: "nix-config" });
+    expect([pushedOver(pushed), rootStep("fleet", "fleet", pushed)]).toEqual([true, { entry: true }]);
+    // The entry written is the root's path with a state that holds nothing: its own screen is in front, and Back returns to the other.
     const calls: unknown[][] = [];
-    const history: HistoryPort = { state: review, pushState: (...args) => void calls.push(["push", ...args]), replaceState: (...args) => void calls.push(["replace", ...args]) };
-    if (rootStep("health", "health", cleanHistoryState(history.state)).entry) pushRoute(history, { name: "health" });
-    expect(calls).toStrictEqual([["push", { v: 1 }, "", "/health"]]);
-    // Health itself in front: no second entry, as on every root with nothing pushed over it.
+    const history: HistoryPort = { state: pushed, pushState: (...args) => void calls.push(["push", ...args]), replaceState: (...args) => void calls.push(["replace", ...args]) };
+    if (rootStep("fleet", "fleet", cleanHistoryState(history.state)).entry) pushRoute(history, { name: "fleet" });
+    expect(calls).toStrictEqual([["push", { v: 1 }, "", "/fleet"]]);
+    // The root itself in front: no second entry, as on every root with nothing pushed over it.
     for (const { root } of NAV) expect(rootStep(root, root, cleanHistoryState(null)), root).toEqual({ entry: false });
     // Every screen pushed over a root is judged by that one sign, the Fleet's row's screens as before.
     for (const state of [{ v: 1, session_id: "48d63b54-1793914207", view: "session" }, { v: 1, session_id: "48d63b54-1793914207", view: "pane" }, { v: 1, steward: "nix-steward" },

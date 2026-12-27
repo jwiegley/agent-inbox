@@ -233,14 +233,6 @@ def test_a_session_of_another_host_takes_the_text_on_standard_input_and_never_as
         REMOTE_TYPE + TEXT + REMOTE_TYPE_END]
 
 
-def test_it_is_typed_with_no_router_copy_approved_and_nothing_of_the_directors(tmp_path):
-    ctx, pane = made(tmp_path)
-    ctx.copy = None
-    ctx.db.execute("DELETE FROM meta WHERE key LIKE 'router%'")
-    assert reply(ctx, TEXT)[0] == 202 and receipt(ctx)["state"] == "recorded"
-    assert not any("launcher" in " ".join(argv) for argv, _ in pane.calls)
-
-
 # What stops it, with nothing typed.
 
 def test_a_row_that_already_holds_words_gets_no_key(tmp_path):

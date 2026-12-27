@@ -6,7 +6,7 @@
 // through the suite's own script, which builds the client and names
 // nixpkgs' browsers, Firefox among them:
 //
-//   AGENT_INBOX_DIALOG_COMMIT=<id> sh scripts/e2e.sh -c e2e/flicker/flicker.config.ts \
+//   sh scripts/e2e.sh -c e2e/flicker/flicker.config.ts \
 //     --project=firefox-desktop e2e/stream.spec.ts
 //
 // The global setup and teardown are the suite's: a development gateway and

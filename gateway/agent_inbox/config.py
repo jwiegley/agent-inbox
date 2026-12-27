@@ -155,10 +155,6 @@ class StatePaths:
         return self.state_dir / "MAINTENANCE-DRAIN"
 
     @property
-    def router_copy_dir(self) -> Path:
-        return self.state_dir / "router"
-
-    @property
     def log_path(self) -> Path:
         return self.state_dir / "gateway.log"
 
@@ -225,7 +221,6 @@ class Config(StatePaths):
     name: str
     port: int
     conductor_dir: Path
-    conductor_python: Path
     tz: str
     positron_hosts: tuple[str, ...]
     factor: str  # "localauth", "yubikey" or "none"
@@ -523,7 +518,7 @@ def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
         raise ValueError("gateway.toml: positron_hosts must be a list of strings")
     if env == "dev":
         factor = "none"  # C4.6, whatever gateway.toml says
-        # Every agent-deck, agent-mail and tmux call reaches the fixture fleet, the router copy's too, whatever
+        # Every agent-deck, agent-mail and tmux call reaches the fixture fleet, whatever
         # gateway.toml says
         agent_deck, agent_mail, tmux_tmpdir = str(DEV_AGENT_DECK), str(DEV_AGENT_MAIL), state_dir / "tmux"
     else:
@@ -540,7 +535,6 @@ def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
         name=_setting(raw, "name", str, "hera"),
         port=port,
         conductor_dir=conductor_dir,
-        conductor_python=conductor_dir / "venv/bin/python3",
         tz=_setting(raw, "tz", str, "America/Los_Angeles"),
         positron_hosts=tuple(hosts),
         factor=factor,

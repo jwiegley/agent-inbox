@@ -10,8 +10,8 @@
 // awaited or while the test's next line runs, the fleet's loop held still,
 // and the fleet started again as new. And what the fleet does for the
 // parity pass: the steward's question asked again and dropped, a session
-// set to queue what it is sent, dev-menu's form and its menu of seven opened
-// and settled back to its own menu, and a commit made for the router review.
+// set to queue what it is sent, and dev-menu's form and its menu of seven
+// opened and settled back to its own menu.
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -307,29 +307,6 @@ export function settleMenu(): void {
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, SETTLE_WAIT_MS);
   }
   throw new Error("dev-menu did not come back to its own menu in " + String(SETTLE_TRIES) + " tries; the last refusal:\n" + refused);
-}
-
-// What `dev-fleet review` made: the stand-in's path, the approved commit, the new commit's parent and its id, and the file and the line it changed.
-export interface ReviewChange { repo: string; base: string; parent: string; head: string; file: string; line: string }
-
-// One commit more for the router review to show (`dev-fleet review`; the
-// contracts' C4.6): made on what is approved, in development's own stand-in
-// for the conductor's repository under the run's state directory, and
-// nothing is written in the conductor's own. What the command printed, its
-// one line of JSON. The review of every page of the run shows the commit
-// from then on, so a case that makes one stands in a spec that sorts last.
-// A refusal throws what the fleet printed, and so does a line that is not
-// in that form.
-export function reviewChange(): ReviewChange {
-  const done = fleet(["review"]);
-  if (done.status !== 0) throw new Error("dev-fleet review failed; it printed:\n" + said(done));
-  const made: unknown = JSON.parse(done.stdout);
-  const read = (key: keyof ReviewChange): string => {
-    const value: unknown = typeof made === "object" && made !== null ? Reflect.get(made, key) : undefined;
-    if (typeof value !== "string") throw new Error("dev-fleet review printed no " + key + ":\n" + done.stdout);
-    return value;
-  };
-  return { repo: read("repo"), base: read("base"), parent: read("parent"), head: read("head"), file: read("file"), line: read("line") };
 }
 
 // A question declared for the session `title`, by inbox-declare's own

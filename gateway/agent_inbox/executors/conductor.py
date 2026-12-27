@@ -80,8 +80,7 @@ leaves the answer that the send carries to it (`in_call`; the review of Task 35c
 registration's asked-again close do (the coordinator's ruling on Task 35c, in 40d).
 
 `match_replies` reads, at each engine tick, each `sent` row's transcript from its baseline for the turn that answers its
-prompt (`poll`, §7.5), at most two polls at a time, each up to the launcher's 30 s,
-and then writes what they found in the order of the sends; its new state is kept as the row's baseline while the turn
+prompt (`poll`, §7.5), at most two polls at a time, and then writes what they found in the order of the sends; its new state is kept as the row's baseline while the turn
 is still pending. A completed turn is the agent's message in the session's chat, its text
 sanitized first (§12.2 item 2, C0.4), under the source key `reply:send:<send_id>`, and the row turns `replied`; where a
 declaration that stands on the chat has already made that same response the chat's message, no second copy is stored,
@@ -97,7 +96,7 @@ coordinator's rulings on Task 34 and on Task 35c, in 40d): one whose poll is sti
 session naming no conductor, logged once as `conductor.no_chat`. The first is polled again from the baseline it kept,
 every five minutes for up to a day after its send, so that a reply that comes after the hour, a director's task that ran
 long, still joins the chat and John's message turns `replied`; a poll that answers `held` ends those polls as it ends a
-row within the hour (M22 of the whole-branch review). A poll that the launcher failed is made again a minute after the
+row within the hour (M22 of the whole-branch review). A poll whose record could not be read is made again a minute after the
 failure, on the monotonic clock, not at every tick, and is logged, `conductor.poll_failed`, once for its send for as
 long as its polls go on failing (CC-185). After a start, a send of the gateway's own way whose session the catalog lacks
 is not polled before its host's first listing, for at most LISTING_WAIT_S: it would have no row to ask by, and that is
@@ -250,9 +249,9 @@ REPLY_KEY = SEND_REPLY_KEY  # the source key's head of a reply to a send of the 
 # The source key's head of the response that a declaration with no options made its chat's message (C8.12),
 # `<it><the record's id>`, which `declared` writes: the reply matcher stores no second copy of that response.
 DECLARED_KEY = "declared:"
-POLLS_AT_ONCE = 2  # the replies' polls in flight at once, each up to the launcher's 30 s (`match_replies`)
+POLLS_AT_ONCE = 2  # the replies' polls in flight at once (`match_replies`)
 NO_REPLY_S = 3600.0  # a send whose reply has not come this long after it ends `held` (§7.6: the worker's own hour)
-POLL_RETRY_S = 60.0  # a poll that the launcher failed is made again this long after the failure, not at every tick
+POLL_RETRY_S = 60.0  # a poll whose record could not be read is made again this long after the failure, not at every tick
 LATE_POLL_S = 300.0  # a row held for want of a reply is polled again this long after its last poll (M22)
 LATE_REPLY_S = 86400.0  # ... for up to this long after its send, after which no late reply is looked for
 _LATE = "late"  # the baseline's mark of a row held for want of a reply in its hour, which is polled again (M22)
@@ -398,7 +397,7 @@ class _Flight:
 # The sends of this process that have a `sending` row and no settle yet, by their ids. None outlives the process: a
 # restart's sends are settled from their rows alone.
 _FLIGHTS: dict[str, _Flight] = {}
-# When the launcher last failed a `sent` row's poll, by the send's id, on the context's monotonic clock, so that a step
+# When a `sent` row's poll last failed, by the send's id, on the context's monotonic clock, so that a step
 # of the wall clock defers no poll (the coordinator's ruling on Task 35c, in 40d): the poll is made again only
 # POLL_RETRY_S after it. A restart forgets it, and polls at once.
 _POLL_FAILED: dict[str, float] = {}
@@ -824,7 +823,7 @@ def _wordless(baseline: dict) -> dict:
         return baseline
     return {**baseline, "state": {**state, _REPLY: {key: value for key, value in reply.items() if key != "said"}}}
 # A record that could not be read: a poll that failed, made again later.
-UNREAD = {"outcome": "held", "reason": "launcher_failed"}
+UNREAD = {"outcome": "held", "reason": "unread"}
 # How a Claude message says that it ended (`stop_reason`): the turn's last, and one that a tool's result follows.
 _CLAUDE_ENDED = ("end_turn", "stop_sequence", "max_tokens", "refusal")
 _CLAUDE_GOES_ON = ("tool_use", "pause_turn")
@@ -2418,7 +2417,7 @@ def _attempt_of(row: sqlite3.Row) -> _Send:
 
 async def match_replies(ctx: Context, now: float) -> int:
     """Settle the sends cut off before their settle (`settle_cut_off`), then read each `sent` row's transcript for its
-    reply, at most POLLS_AT_ONCE polls at a time, a row whose poll the launcher failed only POLL_RETRY_S after the
+    reply, at most POLLS_AT_ONCE polls at a time, a row whose poll failed only POLL_RETRY_S after the
     failure, and write what each found in the order of the sends, oldest first, so that the replies stand in the
     order John asked; and return how many rows turned `replied` (see the module's docstring). A row that cannot be read
     or written is logged and left for the next tick. A row whose session is gone from its host (`_gone_since`; CC-185)
@@ -2505,7 +2504,7 @@ async def _last_read(ctx: Context, row: sqlite3.Row, result: dict, since: float,
     """What the last poll `result` makes of a row whose session is gone from its host since `since` (CC-185), 1
     when the row turned `replied`, else 0. A completed poll is the row's reply, as it is for any row (`_match`):
     the reply wins. Anything else lets the send go (`_let_go`), a completed poll among it that could begin no chat
-    for its reply: a pending poll, one that the launcher failed, which is not logged as a poll that failed, and
+    for its reply: a pending poll, one that failed, which is not logged, and
     one that answered `held`, which makes no `Held: no reply yet` of it and brings no chat back, since there is no
     session left to check. But words that the session never took from its queue are held (`_match`; CC-235)."""
     replied = 0
@@ -2580,7 +2579,7 @@ def _let_go(ctx: Context, row: sqlite3.Row, since: float, now: float) -> None:
 
 
 def _poll_failed(ctx: Context, send_id: str, result: dict) -> bool:
-    """Whether the poll `result` of the send `send_id` is one that the launcher failed, logged as
+    """Whether the poll `result` of the send `send_id` is one that failed, logged as
     `conductor.poll_failed` once for the send for as long as its polls go on failing (CC-185): a poll that was
     read, whatever it says, ends that, and the next failure after it is logged again. A process that starts logs
     each anew (`context.SendPolls.failing`)."""
@@ -2602,7 +2601,7 @@ def _unseen(row: sqlite3.Row) -> bool:
 
 
 def _poll_due(ctx: Context, row: sqlite3.Row) -> bool:
-    """Whether the send's row is to be polled now, on the context's monotonic clock: a `sent` row unless the launcher
+    """Whether the send's row is to be polled now, on the context's monotonic clock: a `sent` row unless its last poll
     failed its last poll less than POLL_RETRY_S before (`_POLL_FAILED`); a row held for want of a reply, LATE_POLL_S
     after its last poll (`_LATE_POLLED`); and a row of the gateway's own way to a remote's session, whose poll is
     a command over ssh, OWN_REMOTE_POLL_S after the last of its session's (`context.SendPolls.own`). None of them while
@@ -2635,7 +2634,7 @@ def _awaits_listing(ctx: Context, row: sqlite3.Row) -> bool:
     failed, for at most LISTING_WAIT_S from the process's first reading of the replies, on the monotonic clock
     (`context.SendPolls.started`). A process has hera's listing before its loops begin, and each remote's only
     when the catalog's first round of them ends, after the engine's first tick: a poll before it would have no
-    row to ask by, and would be taken, and logged, for one that the launcher failed, the next put off as a
+    row to ask by, and would be taken, and logged, for one that failed, the next put off as a
     failure's is. The host is the one that the send's chat names, else its item, as `_session_gone` reads it; a
     send whose chat and item the store holds no more has no host whose listing could be told, and waits out the
     bound. Nothing is kept of the wait, and nothing of the row is changed by it: the tick after the listing polls
@@ -2654,7 +2653,7 @@ def _awaits_listing(ctx: Context, row: sqlite3.Row) -> bool:
 async def _match(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> int:
     """What one row's poll `result` makes of the row: 1 when the row turned `replied`, else 0. A completed poll's
     content is the reply. A pending poll keeps its
-    state as the row's baseline; one that the launcher failed is made again a minute on; a completed one to a More or a
+    state as the row's baseline; one that failed is made again a minute on; a completed one to a More or a
     Digest whose chat cannot be begun yet, its session naming no conductor (`_first_chat`), waits for it; each of the
     three, an hour after the send, ends the row `held` (`_unmatched`), the last logged as `conductor.no_chat`, once, so
     that the hour bounds every row not yet settled (the coordinator's ruling on Task 35c, in 40d); and a poll that
@@ -2777,7 +2776,7 @@ async def _late(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> int
     """What a poll `result` makes of a row held for want of a reply in its hour (M22 of the whole-branch review), 1
     when the row turned `replied`, else 0, and the poll's time kept for the next (`_LATE_POLLED`): a completed one is
     its reply, as within the hour (`_replied`), John's message `replied`, a reply to More or Digest whose chat cannot
-    be begun waiting for its next poll; a pending one keeps its state as the row's baseline; one that the launcher
+    be begun waiting for its next poll; a pending one keeps its state as the row's baseline; one that
     failed is made again at the next; and one that answered `held`, or out of form, ends the polls, the
     row staying `held`, as within the hour it ends the row at once. One that found the
     turn ended in an error (CC-212) keeps its state as a pending one does, and, where the row's line does not say so

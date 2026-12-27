@@ -1508,7 +1508,6 @@ describe("the frame's place for the item (3.2)", () => {
       ["an item's screen", { name: "item", tag: "0123456789abcdef" }, { item: screen }],
       ["a side screen over the stream", { name: "stream" }, { side: screen }],
       ["a side screen over the Fleet", { name: "fleet" }, { side: screen }],
-      ["the review over Health", { name: "health" }, { review: screen }],
     ];
     for (const [what, route, more] of wholes) {
       const keys = (["three", "two", "one"] as const).map((layout) => {

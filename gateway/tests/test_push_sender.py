@@ -98,7 +98,7 @@ def test_a_pushs_badge_is_the_number_on_the_pages_title_and_not_c2_6s(tmp_path):
     chat = blocking_chat(ctx)
     chat = {**chat, "blocking": {**chat["blocking"], "value": False}}
     put_item(ctx.db, {**chat, "stream": stream_of(chat)}, ctx.clock.now(), ctx.tag_key)
-    notice = {**blank_item("pipe:router-changed:1", "notice", "menu"), "since": ts(CTX_NOW), "ask": "Router changed"}
+    notice = {**blank_item("pipe:breaker:1", "notice", "menu"), "since": ts(CTX_NOW), "ask": "Answers paused"}
     put_item(ctx.db, {**notice, "stream": stream_of(notice)}, ctx.clock.now(), ctx.tag_key)
     held = open_items(ctx.db)
     assert sorted((one["kind"], one["stream"], one["blocking"]["value"]) for one in held) == [

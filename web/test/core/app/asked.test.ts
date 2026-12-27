@@ -1,11 +1,10 @@
 // The one record for a confirmation's wait and cover (W7's Task 27; the
 // pre-flight's F12 and F13 of W5, whose three records it was lifted from):
-// the question asked before `D-n undo` (UndoAsked of history/screen.ts),
-// before the approval of the router copy's head (ApproveAsked of
-// health/reviewScreen.ts) and before a Reload that would drop what only
-// memory holds (ReloadAsked of health/controls.ts). Each of the three keeps
+// the question asked before `D-n undo` (UndoAsked of history/screen.ts) and
+// before a Reload that would drop what only
+// memory holds (ReloadAsked of health/controls.ts). Each of the two keeps
 // its own cases, in its own file, and holds them through this record; this
-// file holds the record itself, with nothing of any of the three in it.
+// file holds the record itself, with nothing of either of them in it.
 import { describe, expect, it } from "vitest";
 import { Asked } from "../../../src/core/app/asked";
 import type { AskedHolder } from "../../../src/core/app/asked";

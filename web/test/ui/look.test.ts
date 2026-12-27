@@ -249,7 +249,7 @@ describe("the frame (3.2)", () => {
   // sheet keeps one height, so that nothing above it moves when a line comes
   // or goes. The frame draws it once: under 700 it is the last part of the
   // one pane, the list's, the frame's own detail's, or a whole pane's, an
-  // item's screen, a side screen or the review, which is handed it with what
+  // item's screen or a side screen, which is handed it with what
   // is pinned and whose sheet puts it at the screen's foot; from 700 it is
   // the detail's, the frame's own or a whole pane's, and the list has none.
   // It holds the page's one notice and then the undo strip, and nothing else.
@@ -297,11 +297,10 @@ describe("the frame (3.2)", () => {
         expect(parts(byTestId(panes, "detail")), layout + " " + route.name).toEqual(["bar", "scroll", "foot-band"]);
       }
     }
-    // A whole pane is handed the band with what is pinned: an item's screen, a side screen and the review draw it, and their own sheets put it at their foot.
+    // A whole pane is handed the band with what is pinned: an item's screen and a side screen draw it, and their own sheets put it at their foot.
     // In one column an item's screen is handed no room for the freshness line among them (J116; anItemsPageInOneColumnIsHandedTheLinesRoomApart, below).
     const screen = (pinned: unknown): unknown => h("div", { "data-testid": "whole" }, pinned as never);
-    for (const [route, more] of [[{ name: "item", tag: "0123456789abcdef" }, { item: screen }], [{ name: "fleet" }, { side: screen }], [{ name: "stream" }, { side: screen }],
-      [{ name: "health" }, { review: screen }]] as const) {
+    for (const [route, more] of [[{ name: "item", tag: "0123456789abcdef" }, { item: screen }], [{ name: "fleet" }, { side: screen }], [{ name: "stream" }, { side: screen }]] as const) {
       for (const layout of ["one", "two", "three"] as const) {
         const panes = drawn(layout, route, more);
         const detail = byTestId(panes, "detail");
@@ -344,7 +343,7 @@ describe("the frame (3.2)", () => {
     const covered = (pinned: unknown, room: unknown): unknown => h("div", { "data-testid": "whole" }, room as never, pinned as never);
     const failed = h(PairFailed, { line: FAILED });
     const details = [[{ name: "settings" }, {}], [{ name: "health" }, {}], [{ name: "item", tag: "0123456789abcdef" }, { item: covered }], [{ name: "fleet" }, { side: screen }],
-      [{ name: "stream" }, { side: screen }], [{ name: "health" }, { review: screen }]] as const;
+      [{ name: "stream" }, { side: screen }]] as const;
     for (const [route, more] of details) {
       const about = route.name + " " + Object.keys(more).join("");
       const whole = Object.keys(more).length > 0;
@@ -902,7 +901,7 @@ describe("what the screens share, each written once", () => {
     // Each caller asks only after it has told core of the drawing, so that the hook reads, in the drawing, the wait the drawing shows.
     for (const [file, told] of [["health/HealthScreen.tsx", "acks.drew("], ["history/HistoryScreen.tsx", "writes.drew(view);"],
       ["history/HistoryScreen.tsx", "undo.drawn(hidden);"], ["settings/SettingsScreen.tsx", "editor.drawn(settings.quick_replies);"],
-      ["health/ReviewScreen.tsx", "asked.drawn(hidden);"], ["health/Reload.tsx", "asked.drawn(hidden);"],
+      ["health/Reload.tsx", "asked.drawn(hidden);"],
       ["item/Strip.tsx", "const heldMs = stripHeldMs(place.current, read);"], ["side/FleetScreen.tsx", "const turned = turn.drew(alone, now());"],
       ["side/DetailParts.tsx", "const came = useMemo(() => new Came(now), []);"]] as const) {
       const text = textOfFile(file);
@@ -913,7 +912,6 @@ describe("what the screens share, each written once", () => {
     const callers: [string, string][] = [
       ["health/HealthScreen.tsx", "useSettled(() => acks.waitsFor());"],
       ["health/Reload.tsx", "useSettled(() => asked.waitsFor());"],
-      ["health/ReviewScreen.tsx", "useSettled(() => asked.waitsFor());"],
       ["history/HistoryScreen.tsx", "useSettled(() => {\n    const lefts = [writes.waitsFor(), undo.waitsFor()].filter((left): left is number => left !== null);\n"
         + "    return lefts.length === 0 ? null : Math.min(...lefts);\n  });"],
       ["item/Strip.tsx", "useSettled(() => (waitMs > 0 ? waitMs : null));"],
@@ -992,7 +990,7 @@ describe("the app's root (3.2, 4.15)", () => {
   // dot and one word (J116), which the item's screen is handed for its bar
   // and a chat's: there the frame hands that screen no room for the line.
   it("theFreshnessLineIsHandedToTheFrameAndToThePairingScreen", () => {
-    expect(shell).toContain("<Frame notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} strip={strip} stream={stream} beside={beside} streamTitle={streamTitle} history={historyList} health={healthDetail} review={reviewOver} settings={settingsDetail} item={item} side={side} fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} navToggle={navToggle} />");
+    expect(shell).toContain("<Frame notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} strip={strip} stream={stream} beside={beside} streamTitle={streamTitle} history={historyList} health={healthDetail} settings={settingsDetail} item={item} side={side} fleet={fleet} fleetNav={fleetNav} inspector={inspector} inspectorToggle={inspectorToggle} navToggle={navToggle} />");
     expect(shell).toContain("{pairing && <PairScreen app={app} freshness={freshness} />}");
     expect(shell.match(/freshness=\{freshness\}/g)).toHaveLength(2);
     expect(shell).toContain('const single = layout.value === "one";');

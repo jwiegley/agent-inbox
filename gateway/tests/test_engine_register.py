@@ -254,24 +254,6 @@ PERMISSION = {"body": "Bash command\n\nls\n\nDo you want to proceed?", "question
               "options": {"1": "Yes", "2": "No"}, "selected": 1, "confirmation": True, "command_permission": True,
               "fingerprint": "e" * 64}
 
-def test_each_tick_checks_the_stores_once_and_a_failed_check_loses_no_tick(tmp_path, caplog):
-    caplog.set_level(logging.INFO, logger="agent_inbox")
-    ctx = make_ctx(tmp_path)
-    checked = []
-    class Guard:
-        async def check_stores(self, now):
-            checked.append(now)
-            if len(checked) == 2:
-                raise OSError("git")
-            return []
-    ctx.copy = Guard()
-    engine = Engine(ctx, sources())
-    run(engine.tick())
-    run(engine.tick())
-    assert checked == [CTX_NOW, CTX_NOW] and get_item(ctx.db, "stq:nix-steward:nix-4") is not None
-    # Named for the copy's check (the coordinator's ruling on Task 25, the engine's edges).
-    assert [e["error"] for e in events(caplog) if e["event"] == "engine.copy_check_failed"] == ["oserror"]
-
 def test_run_ticks_until_stopped_and_a_failed_tick_is_not_the_last(tmp_path, monkeypatch, caplog):
     caplog.set_level(logging.INFO, logger="agent_inbox")
     monkeypatch.setattr(engine_module, "TICK_S", 0.01)
@@ -468,17 +450,6 @@ def test_a_q_line_page_of_a_steward_the_snapshot_lacks_is_logged_once(tmp_path, 
             if e["event"] == "engine.steward_unknown"] == [
         {"event": "engine.steward_unknown", "steward": "nix-steward"}]
     assert get_item(ctx.db, "stq:nix-steward:nix-4") is None  # no evidence of anything (the ruling on Task 26, (a))
-
-def test_a_locked_store_in_the_copy_check_leaves_the_tick_alive(tmp_path, caplog):
-    caplog.set_level(logging.INFO, logger="agent_inbox")
-    ctx = make_ctx(tmp_path)
-    class Locked:
-        async def check_stores(self, now):
-            raise sqlite3.OperationalError("database is locked")
-    ctx.copy = Locked()
-    run(Engine(ctx, sources()).tick())
-    assert get_item(ctx.db, "stq:nix-steward:nix-4") is not None
-    assert [e["error"] for e in events(caplog) if e["event"] == "engine.copy_check_failed"] == ["operationalerror"]
 
 def test_a_stale_steward_page_is_shaped_with_the_stewards_conductor_session(tmp_path):
     stale, error = "page:f3a6b69950122a7b95b648ffb8ad7214", "page:78e37fae28ad5fe631e18a68288d7f83"

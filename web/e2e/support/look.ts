@@ -446,7 +446,7 @@ function root(name: string, path: string, label: string, quiet = true, body?: (p
   };
 }
 
-// How long a screen has to end the one read it makes as it is shown: the History's first page, the review's copy.
+// How long a screen has to end the one read it makes as it is shown: the History's first page.
 const SCREEN_READ_MS = 30_000;
 
 // The History reads its first page once it is shown, and says so while it does: it is ready once that read is over.
@@ -456,49 +456,6 @@ async function historyBody(page: Page): Promise<void> {
 }
 
 const HEALTH = root("health", "/health", "Health", true, (page) => expect(page.getByTestId("health")).toBeVisible());
-
-// Whether `response` is hera's answer to the review's one read, `GET /v1/router`.
-function isReviewRead(response: Response): boolean {
-  return response.request().method() === "GET" && URL.canParse(response.url()) && new URL(response.url()).pathname === "/v1/router";
-}
-
-// Whether hera's answer to the review's read gives the screen neither a file
-// nor a line to draw: a review with nothing to compare, 200 with no file,
-// which is what hera answers before the first approval of a router copy, and
-// so in every run without the fixture fleet, whose setup approves none. Only
-// the number of the files is read, and no name among them.
-async function nothingToCompare(answer: Response): Promise<boolean> {
-  if (answer.status() !== 200) return false;
-  const body: unknown = await answer.json();
-  return typeof body === "object" && body !== null && "files" in body && Array.isArray(body.files) && body.files.length === 0;
-}
-
-// The router review is no root and has no path of its own: it is a state of
-// Health's entry of the history, pushed over Health by Health's own button
-// (the design, section 8). It reads the router copy's review once, as it is
-// shown, and is ready once hera has answered that read and the screen has
-// drawn what the answer gives it to draw: the copy's files, or hera's line
-// for a read that failed, or, for a review with nothing to compare, neither.
-// The answer is awaited from before the press that begins the read. What
-// the screen then shows is the conductor repository's own commits and diffs
-// as they stand on the day, so nothing here, and no row of a spec, reads a
-// commit, a file's name or a diff's text.
-const REVIEW: Screen = {
-  name: "review",
-  quiet: true,
-  open: async (page) => {
-    await HEALTH.open(page);
-    const [answer] = await Promise.all([
-      page.waitForResponse(isReviewRead, { timeout: SCREEN_READ_MS }),
-      (async () => {
-        await page.getByTestId("review-open").click();
-        await expect(page.getByTestId("review")).toBeVisible();
-      })(),
-    ]);
-    if (await nothingToCompare(answer)) return;
-    await expect(page.getByTestId("review-file").or(page.getByTestId("review-line")).first()).toBeVisible({ timeout: SCREEN_READ_MS });
-  },
-};
 
 // The fixture fleet's own names (gateway/README.md, "The web mode in
 // development"): the session that asks by its menu, the session whose chat
@@ -697,7 +654,6 @@ export const SCREENS: Screen[] = [
   // The Fleet reads its snapshot while it is shown, and the lines of the rows on screen: its own spec names those reads.
   root("fleet", "/fleet", "Fleet", false),
   HEALTH,
-  REVIEW,
   ITEM,
   CHAT,
   SESSION,

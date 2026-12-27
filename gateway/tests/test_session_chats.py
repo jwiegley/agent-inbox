@@ -16,7 +16,6 @@ from agent_inbox.api.app import build_app
 from agent_inbox.clock import ts
 from agent_inbox.engine import Engine
 from agent_inbox.executors.discussion import delivery
-from agent_inbox.launch import LAUNCHER
 from agent_inbox.model import blank_item, blank_message
 from agent_inbox.readers.catalog import Catalog, HostState
 from agent_inbox.readers.run import RunResult
@@ -25,7 +24,7 @@ from agent_inbox.server import startup
 from agent_inbox.shape.escapes import _off, session_chat_escape
 from agent_inbox.store import get_item, prune, put_item, put_message, txn
 from tests.fakes import FIXTURES, FakeSources
-from tests.helpers import (STOOD, client_for, enrol, fake_runner, make_ctx, run, signed, records)
+from tests.helpers import (POLL, STOOD, client_for, enrol, fake_runner, make_ctx, run, signed, records)
 from tests.helpers import scripted_polls  # noqa: F401  (autouse: this file scripts what a poll answers)
 
 NOW = 1794090010
@@ -57,14 +56,12 @@ WORKING = refused({"success": False, "delivery": "composer_blocked", "submitted"
 
 
 def direct(calls, sends=None):
-    """A stand-in for `run_json` that notes each call as `(argv, stdin)`: the launcher's `identity` answers with the
-    session it is asked of, its `transcript` with a pending read; and agent-deck's send by the next of `sends`, else as one typed and submitted. Any other call is a KeyError, the
+    """A stand-in for `run_json` that notes each call as `(argv, stdin)`: a scripted poll answered with a pending
+    read; and agent-deck's send by the next of `sends`, else as one typed and submitted. Any other call is a KeyError, the
     test's mistake."""
     async def runner(argv, *, stdin=None, timeout, env=None):
         calls.append((list(argv), stdin))
-        if str(LAUNCHER) in argv:
-            if argv[-1] == "identity":
-                return result({"session": json.loads(stdin)["session"]["id"], "tool": "claude", "thread": "t-1"})
+        if argv[0] == POLL:
             return result({"outcome": "pending", "state": {"cursor": 1}})
         if "output" in argv:
             return result(STOOD)
@@ -122,11 +119,11 @@ def calls(ctx, d, *requests, tick=None):
 
 
 def launcher_calls(ctx):
-    return [call for call in ctx.calls if str(LAUNCHER) in call[0]]
+    return [call for call in ctx.calls if call[0][0] == POLL]
 
 
 def agent_deck_sends(ctx):
-    return [call for call in ctx.calls if str(LAUNCHER) not in call[0] and "send" in call[0]]
+    return [call for call in ctx.calls if call[0][0] != POLL and "send" in call[0]]
 
 
 def empty_fields(chat):
@@ -410,13 +407,13 @@ def held_original(ctx, d, chat_id, binding=DISC):
 @pytest.mark.parametrize("chat,payload,after,status,code", [
     (f"chat:{BOUND}", {"resend_id": RESEND.upper(), "hold_ms": 11000}, ("kill",), 400, "malformed"),
     (f"chat:{BOUND}", {"resend_id": RESEND, "hold_ms": 11000}, ("kill",), 422, "invalid_hold"),
-    (f"chat:{BOUND}", AGAIN, ("kill", "drift"), 503, "writes_disabled"),
+    (f"chat:{BOUND}", AGAIN, ("kill",), 503, "writes_disabled"),
     (f"chat:{BOUND}", AGAIN, ("done", "taken"), 409, "already_answered"),
     (f"chat:{BOUND}", AGAIN, ("taken", "unlist"), 409, "resend_unavailable"),
     (f"chat:{BOUND}", AGAIN, ("unlist", "rate"), 422, "resend_needs_pane"),
     (f"chat:{BOUND}", AGAIN, ("unreachable", "rate"), 503, "host_unreachable"),
     (f"chat:{BOUND}", AGAIN, ("rate",), 429, "device_rate"),
-    (f"chat:{BOUND}", AGAIN, ("drift",), 202, None),
+    (f"chat:{BOUND}", AGAIN, (), 202, None),
 ])
 def test_send_again_of_a_discussions_message_checks_in_order(tmp_path, chat, payload, after, status, code):
     ctx, d = setup(tmp_path)
@@ -436,8 +433,6 @@ def test_send_again_of_a_discussions_message_checks_in_order(tmp_path, chat, pay
         unreachable(ctx, "hera")
     if "kill" in after:
         ctx.cfg.kill_switch_path.write_text("")
-    if "drift" in after:
-        ctx.switches.pause_path("discussion", "router_drift", float(NOW))
     if "rate" in after:
         from agent_inbox.limits import TYPED_BURST                 # the device's whole burst of typed operations
         for _ in range(TYPED_BURST):                               # (§13.9; CC-146)

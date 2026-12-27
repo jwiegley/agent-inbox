@@ -27,7 +27,7 @@
 //
 // Under 700 a detail's pane is the one pane, and has all that the frame
 // pins: the frame's own detail pane, where Health and Settings stand, and a
-// whole pane, an item's screen, a chat's, a side screen or the review. Each
+// whole pane, an item's screen, a chat's or a side screen. Each
 // holds controls that write under what is pinned, an item's options with its
 // context behind, a chat's list, a detail's panels, Health's Acknowledge,
 // Settings' own; a failed pairing's line comes with a link, and the
@@ -65,9 +65,7 @@
 // it holds nothing. On Health's route the detail's scroller holds Health,
 // which the app draws; in one column it is the one pane, and from 700 the
 // list beside it holds nothing under its heading and the freshness line.
-// The router review, which is pushed over Health, is given the detail whole
-// on Health's route, as a side screen is on the Fleet's, and in one column
-// the one pane; Health is not drawn under it. On Settings' route the
+// On Settings' route the
 // detail's scroller holds Settings, which the app draws, as it holds Health
 // on Health's, with nothing in the list beside it from 700.
 //
@@ -135,11 +133,6 @@ export interface FrameProps {
   // Health's screen, which the app draws and the frame places in the
   // detail's scroller on Health's route; nothing while none is handed.
   health?: ComponentChildren;
-  // The router review, on Health's route while it is pushed over Health: the
-  // app draws it, around what the frame pins under a bar, and the frame
-  // gives it the detail's pane whole, in Health's place; under 700 it takes
-  // the one pane. Nothing while it is not in front.
-  review?: ((pinned: ComponentChildren) => ComponentChildren) | false | null;
   // Settings' screen, which the app draws and the frame places in the
   // detail's scroller on Settings' route; nothing while none is handed.
   settings?: ComponentChildren;
@@ -198,7 +191,7 @@ function Pane(props: { which: "side" | "list" | "detail"; testid: string; head?:
   );
 }
 
-export function Frame({ notices, layout, route, freshness, failed, strip, stream, beside, streamTitle, item, fleet, history, health, review, settings, side, fleetNav, inspector, inspectorToggle, navToggle }: FrameProps): VNode {
+export function Frame({ notices, layout, route, freshness, failed, strip, stream, beside, streamTitle, item, fleet, history, health, settings, side, fleetNav, inspector, inspectorToggle, navToggle }: FrameProps): VNode {
   // The heading of the route's root, by the label its entry in the navigation
   // shows. The pairing route is no root's, and has none. The stream's root
   // has its own test id, and after its name what follows the name in the
@@ -231,8 +224,7 @@ export function Frame({ notices, layout, route, freshness, failed, strip, stream
   );
   // The detail as a screen of its own fills it: the pane, and in it the
   // screen whole. An item's screen on the item's route; on the Fleet's and
-  // the stream's, the side screen on top of the list; on Health's, the
-  // router review pushed over Health. The pane has a key, one in every
+  // the stream's, the side screen on top of the list. The pane has a key, one in every
   // layout: in one pane it is all that the frame draws, and beside a list it
   // is the third of the frame's places, two of which hold nothing at a width
   // of two panes. Preact gives a child that has no key the empty place of its
@@ -249,8 +241,7 @@ export function Frame({ notices, layout, route, freshness, failed, strip, stream
   // half-typed quick reply (the whole-branch review's U2).
   const onFleet = route.name === "fleet", onHistory = route.name === "history";
   const whole = route.name === "item" && typeof item === "function" ? item
-    : (onFleet || route.name === "stream") && typeof side === "function" ? side
-    : route.name === "health" && typeof review === "function" ? review : null;
+    : (onFleet || route.name === "stream") && typeof side === "function" ? side : null;
   const wholePane = (screen: (pinned: ComponentChildren) => ComponentChildren, under: ComponentChildren): VNode => (
     <section key="detail" class="col col--detail" data-testid="detail">
       {screen(under)}

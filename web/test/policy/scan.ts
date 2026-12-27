@@ -753,25 +753,6 @@ export function scanPaneParser(file: string, text: string): Finding[] {
   return PANE_FILES.includes(file) ? parserFound(file, text, "pane-parser", file === PANE_SCREEN) : [];
 }
 
-// W5's Global Constraint "A diff is text" (P1, S12.1): a review's diff
-// reaches the page as one text node, through no parser. In the review's two
-// files, its model and its screen, a module asked for, by any of the ways
-// there are, whose specifier holds `markdown`, in any case, is a finding; and
-// in the screen so are the names `Markdown`, `parseInline`, `parseBlocks` and
-// `setLinkTarget`, each as a whole identifier of the code, and an attribute
-// named `href`, on an element or on a component, whatever its value (rule
-// `text-only`). The rule is the pane's (scanPaneParser), under its own name
-// and for its own two files.
-// Not seen: a parser reached through a module of another name that hands it
-// on, a specifier that is no plain string, one of the four names under
-// another name, and an href given by a spread or by `h("a", { href })`.
-const REVIEW_FILES: readonly string[] = ["src/core/side/review.ts", "src/ui/health/ReviewScreen.tsx"];
-const REVIEW_SCREEN = "src/ui/health/ReviewScreen.tsx";
-
-export function scanTextOnly(file: string, text: string): Finding[] {
-  return REVIEW_FILES.includes(file) ? parserFound(file, text, "text-only", file === REVIEW_SCREEN) : [];
-}
-
 // W5's Review Focus 3 (the design, 5.5 and 7.8; S12.9): one door for a signed
 // request. Only core/net/client.ts signs and only it calls fetch for the
 // page, so that the journal's write, which stands in that door, comes before

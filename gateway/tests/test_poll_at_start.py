@@ -58,7 +58,7 @@ OUTPUT_CALL = ["remote", REMOTE, "session", "output", "--json", REMOTE_ID]  # th
 SUBMITTED = {"success": True, "session_id": REMOTE_ID, "session_title": "dev-remote-workflow",
              "message": "(echoed text)", "tagged": False, "delivery": "submitted", "submitted": True,
              "confirmation": "confirmed"}
-FAILED = {"outcome": "held", "reason": "launcher_failed"}
+FAILED = {"outcome": "held", "reason": "unread"}
 # The stand-in's wrapper, devbin/agent-deck, runs the interpreter of the venv beside it (`tests.test_devfleet`).
 needs_venv = pytest.mark.skipif(not (Path(__file__).resolve().parents[1] / ".venv/bin/python").exists(),
                                 reason="the stand-in's wrapper runs the venv's interpreter")

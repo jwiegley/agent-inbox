@@ -187,7 +187,7 @@ describe("LiveContractTests.swift: the frames", () => {
     const read: Counts = { unread: 45, blocking: 13, rest: 32, badge: 10, check: 1, unreachable: { "clio": 11, "andoria-08": 2 } };
     expect(counts).toEqual({ kind: "counts", counts: read });
 
-    const none: Health = { at: null, gateway: null, scanner: null, hosts: null, sources: null, unread_sessions: null, writes: null, router_copy: null,
+    const none: Health = { at: null, gateway: null, scanner: null, hosts: null, sources: null, unread_sessions: null, writes: null,
       notifier: null, executors: null, web: null, proxy: null, auto_approve: null, auto_approve_protected: null, session_flags: false };
     expect(decodeFrame({ id: null, event: "health", data: "{}" })).toEqual({ kind: "health", health: none });
     // hera's word that she takes a flag on a session (J272; CC-248): true alone says so, and an earlier gateway sends no such key.
@@ -229,9 +229,9 @@ describe("LiveContractTests.swift: the frames", () => {
   });
 
   it("aFrameThatCannotBeReadFailsAlone", () => {
-    // A health frame whose router copy has no commit (C10.1 has no Null column), between two frames that read.
+    // A health frame whose scanner lacks its hosts (C10.1), between two frames that read.
     const lines = ["id: 1043", "event: item", 'data: {"seq":1043,"at":"2026-11-07T22:10:02.000Z","type":"item","data":{}}', "",
-      "event: health", 'data: {"router_copy":{"commit":null}}', "",
+      "event: health", 'data: {"scanner":{"last_pass_at":null}}', "",
       "event: counts", 'data: {"unread":0,"blocking":0,"rest":0,"badge":0,"check":0,"unreachable":{}}', ""];
     const frames = parse(lines).map((output): StreamFrame | null => {
       try { return decodeFrame(messageOf(output)); } catch { return null; }

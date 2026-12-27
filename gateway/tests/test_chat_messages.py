@@ -238,10 +238,8 @@ def test_a_message_body_out_of_c3_4s_shape_is_refused_and_nothing_is_held(tmp_pa
     assert run(go()) == (status, code)
     assert johns(ctx) == [] and ctx.db.execute("SELECT COUNT(*) FROM holds").fetchone()[0] == 0
 
-def test_the_kill_switch_comes_before_the_chat_and_no_path_of_the_copys_is_asked_for(tmp_path):
+def test_the_kill_switch_comes_before_the_chat(tmp_path):
     ctx, d = setup(tmp_path)
-    ctx.copy.check_files = lambda now: False
-    ctx.switches.pause_path("discussion", "router_drift", NOW)
     async def go():
         async with client_for(build_app(ctx)) as c:
             ctx.cfg.kill_switch_path.write_text("")
@@ -544,7 +542,7 @@ def test_done_needs_a_chat_in_the_stream_that_no_hold_holds(tmp_path, chat_id, s
     (record,) = records(ctx, "done")
     assert (record["verdict"], record["code"], record["target"]) == ("refused", code, chat_id)
 
-def test_done_types_nothing_so_it_takes_no_path_and_no_token_but_meets_the_kill_switch(tmp_path):
+def test_done_types_nothing_so_it_takes_no_token_but_meets_the_kill_switch(tmp_path):
     ctx, d = setup(tmp_path)
     other, stored = "chat:0a1b2c3d-1794000000", get_item(ctx.db, CHAT)
     put_item(ctx.db, {**stored, "id": other, "seq": 0, "rev": 0, "display_digest": "", "tag": "",
@@ -552,9 +550,7 @@ def test_done_types_nothing_so_it_takes_no_path_and_no_token_but_meets_the_kill_
                       "chat": {**stored["chat"], "session_id": "0a1b2c3d-1794000000"}}, float(NOW), ctx.tag_key)
     async def go():
         async with client_for(build_app(ctx)) as c:
-            ctx.switches.pause_path("discussion", "router_drift", NOW)
             assert (await done(c, d)).status == 202
-            ctx.switches.resume_path("discussion")
             for _ in range(5):
                 assert (await message(c, d, mid=ids.new_uuid(), chat_id=other)).status == 202
             ctx.cfg.kill_switch_path.write_text("")

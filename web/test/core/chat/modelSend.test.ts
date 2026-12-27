@@ -341,13 +341,13 @@ describe("the plan's own cases", () => {
   // John's item of 2026-11-30: a send that hera refuses by a switch that does not end by itself says so by the field, and
   // from then on before he types: the reason stands in its own place, Send takes nothing, and hera's changed word frees it.
   it("aSwitchsRefusalStandsByTheFieldUntilHerasWordChanges", async () => {
-    const reason = "Answers paused on conductor until you approve the refresh.";
+    const reason = "Answers are switched off on hera.";
     let health: Health | null = HEALTH;
     const standing = new StandingRefusals(() => health);
     const given = { ...deps, standing };
     const model = await open(withChat(item("chat-handover"), { route: "conductor" }), rawMessagesOf(CHAT), given);
     expect(view(model).standing).toBeNull();
-    f.on("POST", POST, refuses(503, "router_drift", reason, { path: "conductor" }));
+    f.on("POST", POST, refuses(503, "writes_disabled", reason));
     model.typed("Skip them and migrate.");
     await model.send(tap(model));
     await settled();
@@ -359,17 +359,14 @@ describe("the plan's own cases", () => {
     await model.sendThenNext(tap(model));
     await model.sendQuickReply("Yes", tap(model));
     expect([posts().length, view(model).standing, view(model).draft]).toEqual([1, reason, "Skip them and migrate."]);
-    // Another chat of the route, opened afterwards, says it before John types.
+    // Another chat, opened afterwards, says it before John types.
     const other = await open(withChat(item("prose-chat"), { route: "conductor" }), [], given);
     expect([view(other).standing, view(other).line, view(other).draft]).toEqual([reason, null, ""]);
-    // A chat of another route is not held, hera having refused nothing by its path.
-    const elsewhere = await open(withChat(item("prose-chat"), { route: "discussion" }), [], given);
-    expect(view(elsewhere).standing).toBeNull();
     // And a chat that takes no text keeps its own reason alone.
     const pane = await open(withChat(item("prose-chat"), { route: "pane" }), [], given);
     expect([view(pane).standing, view(pane).bottom.type]).toEqual([null, "needsPane"]);
-    // hera's word changed: John approved the copy. The next sync frees Send, and the message goes under the id it was kept with.
-    health = HEALTH.router_copy === null ? null : { ...HEALTH, router_copy: { ...HEALTH.router_copy, commit: "f".repeat(40) } };
+    // hera's word changed: the switch is off. The next sync frees Send, and the message goes under the id it was kept with.
+    health = { ...HEALTH, writes: null };
     model.heardHera();
     await settled();
     expect(view(model).standing).toBeNull();
@@ -379,7 +376,7 @@ describe("the plan's own cases", () => {
   });
 
   it("aSwitchReadFromTheHealthStandsBeforeAnySend", async () => {
-    const killed: Health = { ...HEALTH, writes: { enabled: false, kill_switch: true, breaker: { tripped: false, since: null, cause: null }, paused: [] } };
+    const killed: Health = { ...HEALTH, writes: { enabled: false, kill_switch: true, breaker: { tripped: false, since: null, cause: null } } };
     let health: Health | null = killed;
     const model = await open(item("chat-handover"), rawMessagesOf(CHAT), { ...deps, standing: new StandingRefusals(() => health) });
     expect([view(model).standing, view(model).line]).toEqual(["Answers paused on hera", null]);

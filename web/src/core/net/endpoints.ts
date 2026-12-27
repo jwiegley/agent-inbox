@@ -13,8 +13,7 @@
 // chat calls, below); and so are a session's id and a steward's name in the
 // path or the query of a call of the fleet (the fleet's calls), and a
 // steward's name and a decision in the path of the decision's undo (the
-// history's calls), and the commit that an approval names in its body (the
-// router review's calls). The client proves each target again before it
+// history's calls). The client proves each target again before it
 // sends it (client.ts). Web push's four calls, last, name no id of hera's:
 // each is of the signing device's own subscription.
 //
@@ -58,8 +57,6 @@ import { decodeGatewaySettings } from "../wire/settings";
 import type { GatewaySettings } from "../wire/settings";
 import { decodeOpenItems, decodePairAccepted } from "../wire/responses";
 import type { OpenItemsResponse, PairAccepted } from "../wire/responses";
-import { decodeRouterApproved, decodeRouterReview } from "../wire/review";
-import type { RouterApproved, RouterReview } from "../wire/review";
 import { decodeSyncResponse } from "../wire/sync";
 import type { SyncResponse } from "../wire/sync";
 import { decodeChatOpened, decodeHoldAccepted, decodeHoldCancelled, decodeItemResponse, decodeItemsResponse, decodeRedelivered } from "../wire/writes";
@@ -852,44 +849,6 @@ export function history(q: { since?: string; q?: string; limit?: number; cursor?
 export function undoDecision(steward: string, decision: string, holdMs: number, writeId: string = newUuid()): Endpoint<HoldAccepted> {
   if (!isDecision(decision)) throw new RangeError("a decision out of form");
   return held("/v1/decisions/" + stewardNameOf(steward) + "/" + decision + "/undo", written({ confirmed: true, hold_ms: holdMs }, writeId), writeJournal(writeId));
-}
-
-// The router review's calls (C3.2's review, C3.5's approval; S12.1).
-
-// `GET /v1/router` (C3.2): what changed in the conductor's repository since
-// the copy of the router that John approved, the commits and the copy's
-// files with their diffs. A review decides what may be approved, so it is
-// one answer, and its whole document is checked.
-export function routerReview(): Endpoint<RouterReview> {
-  return {
-    method: "GET",
-    path: "/v1/router",
-    query: [],
-    body: null,
-    signWith: "sig",
-    journal: null,
-    decode: (answer) => decodeRouterReview(answer),
-  };
-}
-
-// `POST /v1/router/approve` (C3.5): the approval of `commit`, the head of
-// the review that hera served, which John has confirmed. It is not held:
-// hera answers 200 once the copy is taken. It names no answer and no
-// message, so it signs under its own `writeId` (C3.1): an approval made in
-// this device's name that it did not sign is how a copied key would show
-// (the design, 5.5). The commit is C0.5's, 40 lowercase hex digits, or the
-// call is refused.
-export function approveRouter(commit: string, writeId: string = newUuid()): Endpoint<RouterApproved> {
-  if (!isCommit(commit)) throw new RangeError("a commit out of form");
-  return {
-    method: "POST",
-    path: "/v1/router/approve",
-    query: [],
-    body: written({ commit }, writeId),
-    signWith: "sig",
-    journal: writeJournal(writeId),
-    decode: (answer) => decodeRouterApproved(answer),
-  };
 }
 
 // Web push's calls (C7.10; the design, 10.2), each of the signing device's

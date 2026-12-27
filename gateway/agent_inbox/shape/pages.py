@@ -77,7 +77,7 @@ GATEWAY_TITLE = "agent-inbox"  # the asker of the gateway's own notices
 PI_UNREAD = "pi-unread-"  # the head of the check of a remote whose Pi sessions' files cannot be read (C8.13)
 _MENU_SUBSTATE = "interactive-menu"  # agent-deck's substate of a session whose pane shows a menu
 _MENU_ASK = "Menu open {minutes} min, not read by the scanner"  # §4.3 row 19
-_NOTICE_ACTIONS = ("review-router", "undelivered")  # C1.1's `notice_action`
+_NOTICE_ACTIONS = ("undelivered",)  # C1.1's `notice_action`
 # The detail of a stale steward STATUS, `conductor-<steward> STATUS unchanged since <stamp> (...)` (the scanner's
 # `steward_status_alert`): only that line, from its start, names the steward that went quiet.
 _STALE_STEWARD = re.compile(r"conductor-(\S+) STATUS unchanged since ")
@@ -303,10 +303,10 @@ def shape_pipe(check: str, episode: int, ask: str, now: float, gateway_name: str
     them. `now` is the notice's `since`. The asker is the gateway itself, with no session, on `gateway_name`, the host
     it runs on.
 
-    A health notice says that the stream itself may be incomplete, so it is time-sensitive, `how` `health`; the two
-    that are not are `router-changed` (§4.5) and `pi-unread-<host>` (C8.13), a remote whose Pi sessions' files the
+    A health notice says that the stream itself may be incomplete, so it is time-sensitive, `how` `health`; the one
+    that is not is `pi-unread-<host>` (C8.13), a remote whose Pi sessions' files the
     gateway cannot read, which the scanner still watches. A notice is never blocking and stays `routine`. It is no
-    session's and holds none of a session's words, so it is not Positron's. `notice_action` is `review-router` or None
+    session's and holds none of a session's words, so it is not Positron's. `notice_action` is `undelivered` or None
     (C1.1); anything else is a ValueError, and so is a check and an episode that make no id of C0.5."""
     item_id = f"pipe:{check}:{episode}"
     if not ITEM_ID.fullmatch(item_id):  # the id's own prefix leaves its `pipe:` form the only one that can match
@@ -315,7 +315,7 @@ def shape_pipe(check: str, episode: int, ask: str, now: float, gateway_name: str
         raise ValueError(f"a notice's action is one of {', '.join(_NOTICE_ACTIONS)}, or none")
     item = blank_item(item_id, "notice", "pipeline", gateway_name)
     item["asker"]["title"] = GATEWAY_TITLE
-    health = check != "router-changed" and not check.startswith(PI_UNREAD)
+    health = not check.startswith(PI_UNREAD)
     item.update(since=ts(now), ask=_served(ask), notice_action=notice_action,
                 time_sensitive={"value": health, "how": "health" if health else None})
     return item

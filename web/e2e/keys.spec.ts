@@ -8,8 +8,8 @@
 // and an item by its id, and keeps no word typed into it; the palette's key
 // inside a field, where a bare key is the field's text; a composer, whose
 // keys with Control are the field's own and are kept from it by no listener
-// of the page; Escape, which the History's list leaves to the browser and
-// which goes back from the router review; Z on another screen than the one
+// of the page; Escape, which the History's list leaves to the browser;
+// Z on another screen than the one
 // the write was made on; Cmd-1 to Cmd-3 where the page receives them; and a
 // key held down, which acts once. In the phone projects, with no keyboard,
 // the two sheets open from Settings' foot. And W7's Task 19, in the desktop
@@ -561,7 +561,7 @@ test("aComposerKeepsItsKeysWithControl", async ({ fresh }, info) => {
   await composer.fill("");
 });
 
-test("escapeIsTheBrowsersOnTheHistorysListAndGoesBackFromTheReview", async ({ fresh }, info) => {
+test("escapeIsTheBrowsersOnTheHistorysList", async ({ fresh }, info) => {
   test.skip(onAPhone(info), "the desktop projects: a keyboard");
   test.setTimeout(KEYS_TEST_MS);
   const { page } = await ownDevice(fresh, NO_HOLD);
@@ -578,16 +578,6 @@ test("escapeIsTheBrowsersOnTheHistorysListAndGoesBackFromTheReview", async ({ fr
   await page.waitForTimeout(HAND_MS);
   expect(await entryOf(page), "the entry in front after Escape on the History's list").toEqual(before);
   await shows(page, "history", "Escape on the History's list");
-
-  // The router review, pushed over Health by Health's own button: Escape goes back, and Health stands again.
-  await openHealth(page);
-  await page.getByTestId("review-open").click();
-  await expect(page.getByTestId("review")).toBeVisible();
-  await atHand(page);
-  await page.keyboard.press("Escape");
-  await expect(page.getByTestId("review")).toHaveCount(0);
-  await expect(page.getByTestId("health")).toBeVisible();
-  await expect(page).toHaveURL((url) => url.pathname === "/health");
 });
 
 test("zUndoesOnEveryScreen", async ({ fresh }, info) => {

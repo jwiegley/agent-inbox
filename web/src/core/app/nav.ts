@@ -50,10 +50,9 @@ export function rootOf(route: Route["name"]): Root | null {
 // - From any other route, an item's among them: a new entry.
 // - On the root itself with a screen pushed over it, by the routes' own
 //   sign of one (pushedOver): a session's detail, a steward's, a topic or a
-//   pane, and the router review over Health. A new entry too, so that the
+//   pane. A new entry too, so that the
 //   root's own screen is what is shown, and Back returns to the screen that
-//   was pushed. The Fleet's entry pressed from a row's screen is this, and
-//   so is Health's pressed under the review.
+//   was pushed. The Fleet's entry pressed from a row's screen is this.
 // - On the root itself with nothing over it: none, the root is in front.
 export function rootStep(shown: Route["name"], to: Root, entry: HistoryState): { entry: boolean } {
   return { entry: shown !== to || pushedOver(entry) };

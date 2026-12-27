@@ -1436,8 +1436,7 @@ describe("HeldChatFlowContractTests.swift", () => {
 
   // A copy that carries R8's one-time answers but not No, then chat: hera
   // serves the permission dialog's answers and its Chat disabled, so the
-  // answers go and Chat is refused at the tap. The Swift's lines on the
-  // router copy's capabilities and their names are Health's (W5).
+  // answers go and Chat is refused at the tap.
   it("r8WithoutNoThenChatAnswersTheDialogAndDisablesItsChat", async () => {
     const dialogItem = withChat(dialog(PERMISSION), { enabled: false, via: null, reason: NEEDS_PANE });
     expect(chatAction(dialogItem)).toBe("none");

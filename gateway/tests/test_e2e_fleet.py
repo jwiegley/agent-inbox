@@ -1,12 +1,10 @@
 # gateway/tests/test_e2e_fleet.py
 """The dashboard, end to end on the fixture fleet (Task 14 of the dashboard plan; design §10; contracts C3.7, C3.8,
-C4.6, C10.1, CC-51 to CC-55): the development gateway's context over a copy of the director's commit that
-AGENT_INBOX_DIALOG_COMMIT names (`dialog_config`, which skips while it names none), with the fleet up over its two
+C4.6, C10.1, CC-51 to CC-55): the development gateway's context with the fleet up (`dialog_config`) over its two
 stand-ins, `devbin/agent-deck` and `devbin/agent-mail`, each run as a program by the gateway's own runners at the wall
 clock, and scanned once (`dashboard`); everything read once, as the serving gateway's loops read it, and a device
 enrolled (`read_once`); and then the fleet's four calls and the stream's `fleet` frame taken through the signed API.
-After a test that passed, the fleet's director stores hold nothing bound for Discord (`nothing_posted`); the fleet is
-brought down after each."""
+The fleet is brought down after each."""
 import asyncio
 import json
 import re
@@ -22,7 +20,7 @@ from agent_inbox.devfleet import fleet, panes
 from agent_inbox.server import build_context
 from agent_inbox.store import head_seq
 from agent_inbox.vocab import FLEET_SOURCES
-from tests.helpers import client_for, dialog_config, enrol, nothing_posted, open_ids, run, signed, until
+from tests.helpers import client_for, dialog_config, enrol, open_ids, run, signed, until
 from tests.test_e2e import begun
 from tests.test_sync import frames
 
@@ -48,18 +46,16 @@ READS = {  # title: (status, reason code, role), once one pass is registered
 
 @contextmanager
 def dashboard(tmp_path: Path):
-    """The fixture fleet up on the director's commit (`dialog_config`) and scanned once (`fleet.scan`), so that its
+    """The fixture fleet up (`dialog_config`) and scanned once (`fleet.scan`), so that its
     pass pages what the fleet asks and the stall of dev-stalled; and the development gateway's context over it, with
-    the real `run_json` and `run_text` and the wall clock. After a test that passed, the fleet's stores hold nothing
-    bound for Discord (`nothing_posted`); the fleet is brought down after the test, pass, fail or skip, and the
+    the real `run_json` and `run_text` and the wall clock. The fleet is brought down after the test, pass, fail or skip, and the
     context's store closed."""
-    cfg, _ = dialog_config(tmp_path)
+    cfg = dialog_config(tmp_path)
     ctx = None
     try:
         fleet.scan(cfg)
         ctx = build_context(cfg)
         yield cfg, ctx
-        nothing_posted(cfg)
     finally:
         fleet.down(cfg)
         if ctx is not None:

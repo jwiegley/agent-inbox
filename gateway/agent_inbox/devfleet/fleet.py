@@ -1,9 +1,8 @@
 """The development gateway's fixture fleet (Task 39; Task 12a of the dashboard plan; contracts C4.6; design §18):
 five fixture sessions on a tmux server of their own, under `<state>/tmux`; the sessions that the fleet lists and runs
 no pane for, on hera and on its one remote, `dev-remote`, so that every status word of C3.8 has a row to read; and a
-director directory of their own, `<state>/fleet/director` (`launch.data_dir`), whose stores the approved router copy
-makes, so that the development gateway reads what the live scanner would page of the sessions, and nothing of hera's
-live fleet is read, typed into or written.
+director directory of their own, `<state>/fleet/director` (`launch.data_dir`), so that the development gateway reads
+what the live scanner would page of the sessions, and nothing of hera's live fleet is read, typed into or written.
 
 Two of the five stop in a question of their own, which the development gateway's own readers read and whose items it
 answers in the pane itself, as it does a real session's: dev-menu, a Claude session, in the dialog of its one
@@ -16,20 +15,18 @@ pane `codexpanes`' program. The scanner's stand-in pages neither.
 fleet.json` (C4.6): hera's rows, the pane fixtures' (FLEET) and then the listed ones' (LISTED); the remote with its own
 (REMOTE_LISTED); every session's last response with its time; the conductors, the director's, the two stewards'
 and dev-ops's; and `mail`, the topics and the pause that agent-mail's stand-in (`devbin/agent-mail`, `fake_mail`)
-answers from (MAIL). It writes each pane fixture's transcript, which the copy's transcript reader finds by the row's
-`transcript_path`, dev-permission's rollout, which its row's `codex_session_id` names, a listed session having none;
+answers from (MAIL). It writes each pane fixture's transcript under `<state>/fleet/claude`, which the gateway's reader
+of transcripts finds by the row's `transcript_path`, dev-permission's rollout, which its row's `codex_session_id`
+names, a listed session having none;
 and the two stewards' files under `<state>/fleet/conductor/`, where the development gateway reads its stewards
 (`sources.stewards_dir`): dev-steward's, with its question, that question's record under `questions/` (C8.11), its
 digest and two decisions, and dev-quiet-steward's, whose STATUS is hours old and whose state says it is paused. `up`
 writes it while none of the fleet's sessions runs, starts the fleet's tmux server with a session for each pane fixture,
-running its pane program (`panes`), waits until each pane it started has drawn, then makes the director's two stores
-with the approved copy's own `connect()` (the launcher's `init-stores`), writes an empty `state.json` where there is
-none, and, whenever it wrote the fleet, seeds that state with dev-limited's limit job and dev-stalled's progress entry
-(`seed_state`). It runs that copy, so it is refused until John has approved one into the development gateway's own store
-at the terminal (`agent-inbox --env dev approve-router`), and while the copy's files do not match their hashes. `scan`
-stands in for the scanner (the launcher's `dev-scan`): it offers the copy's own `discord_qna.register` each question the
-fleet asks now (`questions`), as the scanner offers what it reads on a pane, and writes the pass result that pages them,
-under the router rows' `question_id`s, with the stall of dev-stalled after them (`stalls`) and then the key withheld
+running its pane program (`panes`), waits until each pane it started has drawn, then writes an empty `state.json` where there
+is none, and, whenever it wrote the fleet, seeds that state with dev-limited's limit job and dev-stalled's progress entry
+(`seed_state`). `scan` stands in for the scanner: it writes the pass result that pages each question the
+fleet asks now (`questions`), as the scanner pages what it reads on a pane, with the stall of dev-stalled after them
+(`stalls`) and then the key withheld
 from each session that `dev-fleet set <title> hold=<reason>` holds one for (`holds`; C8.10), and that names every
 session of hera's that is not archived, asking or not, a listed one too, as the scanner's pass names every session it
 monitors; `run` is the fleet's loop of it, every 60 s (C8.7), which the production gateway has none of; `later` has a
@@ -47,8 +44,6 @@ Reply, from its executor, fleet.json's `undelivered`, title to cause, which `und
 (`undelivered=`; C8.21); the remote's reach; or the mail pause, fleet.json written whole each time; `ask` has the
 fixture steward ask its question again under the next id (`dev-fleet ask`; `fixture_steward.ask`), and `drop_question`
 closes its open one as a drop does (`dev-fleet ask --drop`); and `down` kills the fleet's tmux server, and nothing else.
-One act of the fleet's is in a module of its own: `review.change` adds a commit to development's stand-in for the
-conductor's repository, on what is approved, for the router review to show (`dev-fleet review`; `devfleet.review`).
 
 **The own-call session** (`own_call`, `end_own_call`; `dev-fleet own-call`) is one more session, dev-approve, that is
 no part of the fleet which `up` starts: a Claude session whose one open `AskUserQuestion` call asks a question of two
@@ -61,8 +56,8 @@ Its transcript is where the development gateway's own reader of transcripts look
 as Claude Code drew it until 2.1.336 (`panes.ask`), or, asked for (`own_call`'s `layout`; `dev-fleet own-call
 --layout 2.1.346`), as 2.1.346 draws it; the gateway's own reader of a dialog reads both. So the development
 gateway makes the call's own item of it and answers it in the pane itself (C8.14, C8.16), as it does a real
-session's, Auto-approve's answer among them (C8.22). The scanner's stand-in pages nothing of it, so no router card
-stands beside that item. It is there only between `own_call` and `end_own_call`: every other row, output and pane
+session's, Auto-approve's answer among them (C8.22). The scanner's stand-in pages nothing of it. It is there only
+between `own_call` and `end_own_call`: every other row, output and pane
 of the fleet stays as it was, and a fleet written again has none of it.
 
 **The goal-draft session** (`goal_draft`, `end_goal_draft`; `dev-fleet goal-draft`) is one more session of that
@@ -92,8 +87,6 @@ Each tmux call is made with `launch.development_env`, `TMUX` empty beside `TMUX_
 Task 17), and only while `<state>/tmux` is a directory, which `write_fleet` makes first: tmux takes a `TMUX_TMPDIR` that
 resolves to none as unset and dials /tmp's server, hera's live one. Every function refuses a production configuration,
 whose director directory is the live conductor's."""
-import asyncio
-import functools
 import hashlib
 import json
 import os
@@ -103,7 +96,6 @@ import sys
 import time
 import uuid
 from collections.abc import Callable
-from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime
 from importlib.machinery import SourceFileLoader
@@ -115,13 +107,10 @@ from zoneinfo import ZoneInfo
 from agent_inbox.clock import ts
 from agent_inbox.config import Config, ensure_state_dir, replace_file
 from agent_inbox.devfleet import choicepanes, codexpanes, fake_cli, fixture_steward, panes, talkback
-from agent_inbox.ids import ITEM_ID
-from agent_inbox.launch import call_launcher, data_dir, development_env
+from agent_inbox.launch import data_dir, development_env
 from agent_inbox.readers.declarations import spool_dir
-from agent_inbox.readers.run import run_json
-from agent_inbox.routercopy import CopyInfo, current, verify
+from agent_inbox.readers.scanstate import HOLD_TAIL
 from agent_inbox.sources import STATE_FILE, stewards_dir
-from agent_inbox.store import open_store
 from agent_inbox.vocab import NOT_DELIVERED
 
 PANES = Path(panes.__file__).resolve()
@@ -143,7 +132,6 @@ PERMISSION_TITLE = "dev-permission"
 # (`panes.SEVEN`), which stands in for the tools that ask more than the four options Claude's own takes.
 FORMS = ("form", "seven")
 TMUX_TIMEOUT_S = 10
-LAUNCHER_TIMEOUT_S = 30
 DRAWN_WITHIN_S = 10.0  # each pane's program draws its screen within this of `up` starting it
 DRAWN_POLL_S = 0.1
 SCAN_S = 60.0  # the fleet's loop: a scan every minute, as the scanner's pass (C8.7)
@@ -153,7 +141,7 @@ _NO_SERVER = ("no server running on", "(No such file or directory)")
 # `tools/inbox-declare`, by its path in the checkout (C8.12): `declare` loads it, and no production module does.
 INBOX_DECLARE = Path(__file__).resolve().parents[3] / "tools" / "inbox-declare"
 DECLARED_LEAD = "Declared by the development fleet.\n\n"  # what the response that asks says before the ask
-DECLARED_AFTER_S = 1.0  # that response is said this long after its record's `at`
+DECLARED_AFTER_S = 1.0  # that response is said now, this long after its record's `at`
 
 
 class FleetError(Exception):
@@ -378,6 +366,7 @@ MAIL = {"channels": [
     "paused": False}
 # What `dev-fleet set` changes of a session's row, by the key it takes for each (`set_session`).
 SESSION_KEYS = ("status", "substate", "detail", "background", "archived")
+HOLD_KEY = "Continue"  # the key that a hold of the fleet's withholds (C8.10)
 HOLD = "hold="  # `dev-fleet set`'s last assignment, the key withheld from a session (`set_words`; C8.10)
 NO_HOLD = "none"  # its value that ends the hold
 QUEUE = "queue"  # `dev-fleet set`'s key for a pane fixture that queues what it is sent (`set_words`; C4.6)
@@ -404,7 +393,7 @@ def write_fleet(cfg: Config) -> None:
     # each made in turn, parents first, so that every one is mode 0700: `mkdir(parents=True)` gives a parent it makes
     # the default mode
     stewards = {STEWARD: _steward_files(now), QUIET: _quiet_steward_files(now)}
-    for directory in (cfg.tmux_tmpdir, cfg.state_dir / "fleet", data_dir(cfg), _transcripts(cfg), stewards_dir(cfg),
+    for directory in (cfg.tmux_tmpdir, cfg.state_dir / "fleet", data_dir(cfg), stewards_dir(cfg),
                       *(stewards_dir(cfg) / name for name in stewards),
                       *((stewards_dir(cfg) / name / file).parent for name, files in stewards.items() for file in files
                         if "/" in file),
@@ -454,15 +443,7 @@ def seed_state(cfg: Config, now: float) -> None:
     entry, its pane last changed STALLED_FOR_S before `now`. What else the two sections hold is kept. A state that
     is no JSON object is a FleetError, and is left as it is."""
     _development(cfg)
-    path = data_dir(cfg) / STATE_FILE
-    try:
-        state = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        state = {}
-    except ValueError:
-        state = None
-    if not isinstance(state, dict):
-        raise FleetError(f"{path} is not the scanner's state, a JSON object: run dev-fleet reset")
+    state = _scanner_state(cfg)
     jobs, watch = (state.get(name) if isinstance(state.get(name), dict) else {}
                    for name in ("session_limit_continue_jobs", "progress_watch"))
     limited, stalled = f"local/{LIMITED}", f"local/{STALLED}"
@@ -472,7 +453,7 @@ def seed_state(cfg: Config, now: float) -> None:
         **kept, f"{limited}|{resets.replace(tzinfo=None).isoformat(timespec='minutes')}": {
             "where": limited, "title": LIMITED, "remote": None, "scheduled_for": resets.isoformat()}}
     state["progress_watch"] = {**watch, stalled: {"last_change_epoch": now - STALLED_FOR_S}}
-    _write(path, json.dumps(state, indent=2, sort_keys=True) + "\n")
+    _write(data_dir(cfg) / STATE_FILE, json.dumps(state, indent=2, sort_keys=True) + "\n")
 
 
 def up(cfg: Config) -> dict:
@@ -487,7 +468,7 @@ def up(cfg: Config) -> dict:
     last response (`panes`). A fleet that runs over files this build did not write, fleet.json without one of the
     fixtures or without its `remotes` or its `mail`, or no `fleet/live`, as one left up by an earlier build, is
     refused, naming `dev-fleet down`, after which `up` writes the fleet again."""
-    copy = _approved(cfg)
+    _development(cfg)
     running = _running(cfg)
     wrote = not running
     if wrote:
@@ -505,7 +486,6 @@ def up(cfg: Config) -> dict:
                                  f"{began.stderr.strip() or f'exit {began.returncode}'}")
             started.append(fixture)
     _wait_drawn(cfg, tuple(started))
-    _launch(cfg, copy, "init-stores", None)
     state = data_dir(cfg) / STATE_FILE
     if not state.exists():
         _write(state, "{}\n")
@@ -533,8 +513,7 @@ def down(cfg: Config) -> None:
 
 
 def questions(cfg: Config) -> list[dict]:
-    """What the fleet asks now, as the scanner would read it on the panes, each a question for `dev-scan` (`{"where",
-    "session", "text", "question", "kind"}`, `session` the row as the fleet lists it and `text` the pane as it stands):
+    """What the fleet asks now, as the scanner would read it on the panes, each a page of `scan`'s (`{"where", "question", "kind"}`):
     dev-prose while its response, its live one or else its
     first, ends with a question, asking that response's last line. The steward's question is its files', dev-menu's and dev-permission's their own calls',
     and none of them is here. The list ends with what the
@@ -546,32 +525,30 @@ def questions(cfg: Config) -> list[dict]:
         response = talkback.read_live(cfg.state_dir, fixture.id).get("response", fixture.response)
         if fixture.pane != "prose" or not response.endswith("?"):
             continue
-        asked.append({"where": _where(fixture), "session": _listed(cfg, fixture.title),
-                      "text": capture(cfg, fixture.title), "question": response.split("\n")[-1], "kind": "question"})
+        asked.append({"where": _where(fixture), "question": response.split("\n")[-1], "kind": "question"})
     return asked + stalls(cfg) + holds(cfg)
 
 
 def stalls(cfg: Config) -> list[dict]:
-    """The stall that the scanner would page now, in the form of `questions`, its `kind` `stall` and its `text` and
-    `question` empty, a stall having neither: dev-stalled's, while its row is listed `running` and not archived; else
+    """The stall that the scanner would page now, in the form of `questions`, its `kind` `stall` and its
+    `question` empty: dev-stalled's, while its row is listed `running` and not archived; else
     none. It reads fleet.json alone, and no pane."""
     row = _listed(cfg, STALLED)
     if row.get("status") != "running" or row.get("archived") is True:
         return []
-    return [{"where": f"local/{STALLED}", "session": row, "text": "", "question": "", "kind": "stall"}]
+    return [{"where": f"local/{STALLED}", "question": "", "kind": "stall"}]
 
 
 def holds(cfg: Config) -> list[dict]:
-    """The keys that the scanner would withhold now, in the form of `questions`, each of `kind` `held`, its `text`
-    empty and its `question` the reason (C8.10): one for each title of fleet.json's `holds` (`dev-fleet set <title>
+    """The keys that the scanner would withhold now, in the form of `questions`, each of `kind` `held`, its
+    `question` the reason (C8.10): one for each title of fleet.json's `holds` (`dev-fleet set <title>
     hold=<reason>`) that hera's rows list unarchived, in the rows' order. It reads fleet.json alone, and no pane; a
     `holds` that is no object, and an entry whose reason is no text, hold nothing."""
     doc = _fleet_doc(cfg)
     held = doc.get("holds")
     if not isinstance(held, dict):
         return []
-    return [{"where": f"local/{row['title']}", "session": row, "text": "", "question": held[row["title"]],
-             "kind": "held"}
+    return [{"where": f"local/{row['title']}", "question": held[row["title"]], "kind": "held"}
             for row in doc["sessions"]
             if isinstance(held.get(row.get("title")), str) and row.get("archived") is not True]
 
@@ -606,29 +583,53 @@ def undelivered(cfg: Config, session_id: object) -> str | None:
     return None
 
 
-def scan(cfg: Config) -> list[str | None]:
-    """One pass of the scanner's stand-in: each of `questions` offered to the copy's own `discord_qna.register` and the
-    pass that pages them written to `state.json` (the launcher's `dev-scan`). The router row that the copy gave for
-    each question, in `questions`' order, None for one it registered none for, whose page then stands alone, as the
-    scanner's does, and for a stall and a withheld key, which are offered to no `register`."""
-    return [question_id for _, question_id in _scan(cfg)]
-
-
-def _scan(cfg: Config) -> list[tuple[dict, str | None]]:
-    """`scan`'s questions, each with the router row the copy gave for it. The pass names every session that
-    fleet.json lists on hera unarchived, a listed-only one too, each location with its id."""
-    copy = _approved(cfg)
+def scan(cfg: Config) -> list[dict]:
+    """One pass of the scanner's stand-in: what the fleet asks now (`questions`), written to `state.json` as the pass
+    that pages it, every other key of that state kept, and given back, each `{"where", "kind", "question"}`. The pass
+    names every session that fleet.json lists on hera unarchived, a listed-only one too, each location with its id. The
+    `since` of a key withheld for the same reason as in the pass before is carried on; another reason is another
+    hold (C8.10)."""
+    _development(cfg)
     if _running(cfg) != {fixture.title for fixture in FLEET}:
         raise FleetError("the fixture fleet is not up: run dev-fleet up first")
-    asked = questions(cfg)
-    monitored = {f"local/{row['title']}": row["id"] for row in _fleet_doc(cfg)["sessions"]
-                 if row.get("archived") is not True}
-    question_ids = _launch(cfg, copy, "dev-scan", {"questions": asked, "sessions": monitored}).get("question_ids")
-    if not (isinstance(question_ids, list) and len(question_ids) == len(asked) and all(
-            question_id is None or isinstance(question_id, str) and ITEM_ID.fullmatch(f"qna:{question_id}")
-            for question_id in question_ids)):
-        raise FleetError("the approved copy's dev-scan named no router row for each question")
-    return list(zip(asked, question_ids))
+    asked, state = questions(cfg), _scanner_state(cfg)
+    before = state.get("last_full_monitor_pass")
+    held = before.get("recovery_holds") if isinstance(before, dict) else None
+    at = datetime.now().isoformat(timespec="seconds")  # as the scanner writes its times: naive, in the host's zone
+    done = {"timestamp": at, "questions": [], "stalled_sessions": [], "steward_alerts": [], "held_keys": [],
+            "recovery_holds": {}, "actions": [], "errors": [],
+            "session_ids": {f"local/{row['title']}": row["id"] for row in _fleet_doc(cfg)["sessions"]
+                            if row.get("archived") is not True}}
+    for page in asked:
+        where, said = page["where"], page["question"]
+        if page["kind"] == "question":
+            done["questions"].append({"where": where, "question": said})
+        elif page["kind"] == "stall":
+            done["stalled_sessions"].append({"where": where})
+        else:
+            slot = f"{where}|{HOLD_KEY}"
+            last = held.get(slot) if isinstance(held, dict) else None
+            since = last["since"] if isinstance(last, dict) and last.get("reason") == said else at
+            done["held_keys"].append({"where": where, "key": HOLD_KEY, "detail": said + HOLD_TAIL, "since": since})
+            done["recovery_holds"][slot] = {"reason": said, "since": since}
+    done["completed_at"] = datetime.now().isoformat(timespec="seconds")
+    _write(data_dir(cfg) / STATE_FILE, json.dumps({**state, "last_full_monitor_pass": done}, indent=2,
+                                                  sort_keys=True) + "\n")
+    return [{name: page[name] for name in ("where", "kind", "question")} for page in asked]
+
+
+def _scanner_state(cfg: Config) -> dict:
+    """The fleet's `state.json`, `{}` where there is none; a FleetError for one that is no JSON object."""
+    path = data_dir(cfg) / STATE_FILE
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except ValueError:
+        state = None
+    if not isinstance(state, dict):
+        raise FleetError(f"{path} is not the scanner's state, a JSON object: run dev-fleet reset")
+    return state
 
 
 def _on_stderr(line: str) -> None:
@@ -1078,12 +1079,13 @@ def _limit_runs(cfg: Config) -> bool:
 def declare(cfg: Config, title: str, argv: list[str]) -> str:
     """A question declared for the fixture session `title`, as the session would declare it from its pane by running
     `tools/inbox-declare` with the arguments `argv` (`dev-fleet declare`; C4.6, C8.12): the record that the tool's
-    own `build_record` makes of them, its `tmux_session` the fixture's and its `at` the time now, written by the
+    own `build_record` makes of them, its `tmux_session` the fixture's and its `at` DECLARED_AFTER_S ago, written by the
     tool's own `write_record` into the development gateway's spool (`readers.declarations.spool_dir`). The record's
     id.
 
-    Then the session asks: the response DECLARED_LEAD and the record's ask, said DECLARED_AFTER_S after the record's
-    `at`, is made the session's live response with that time and appended to its transcript as the assistant's turn
+    Then the session asks: the response DECLARED_LEAD and the record's ask, said now, so that no
+    word of John's after it is older than it, is made the session's live response with that time and appended to its
+    transcript as the assistant's turn
     that ends, as the stand-in's `session send` says a reply, the live response first (`fake_cli._talk_back`). The
     record is in the spool before the session asks, as a declaring session's is.
 
@@ -1096,11 +1098,11 @@ def declare(cfg: Config, title: str, argv: list[str]) -> str:
     tool = _inbox_declare()
     now = time.time()
     try:
-        record = tool.build_record(argv, row["tmux_session"], now)
+        record = tool.build_record(argv, row["tmux_session"], now - DECLARED_AFTER_S)
         tool.write_record(record, spool_dir(cfg))
     except tool.Refused as refused:
         raise FleetError(f"inbox-declare: {refused}; nothing declared") from None
-    _say(cfg, fixture, row, DECLARED_LEAD + record["ask"], now + DECLARED_AFTER_S)
+    _say(cfg, fixture, row, DECLARED_LEAD + record["ask"], now)
     return record["id"]
 
 
@@ -1428,34 +1430,6 @@ def _development(cfg: Config) -> None:
         raise FleetError("the fixture fleet is the development gateway's: run it with --env dev")
 
 
-def _approved(cfg: Config) -> CopyInfo:
-    """The router copy approved in the development gateway's own store, whose files match their hashes."""
-    _development(cfg)
-    with closing(open_store(cfg.store_path, cfg.env)) as db:
-        copy = current(db, cfg)
-    if copy is None:
-        raise FleetError("no router copy is approved for the development gateway: approve one at the terminal with "
-                         "agent-inbox --env dev approve-router")
-    if not verify(copy):
-        raise FleetError(f"the approved router copy at {copy.dir} does not match its hashes: approve it again")
-    return copy
-
-
-def _launch(cfg: Config, copy: CopyInfo, sub: str, payload: dict | None) -> dict:
-    """The launcher's `sub` from the copy, with `payload` on its stdin, in development's environment
-    (`launch.call_launcher`): the JSON object it printed. One that fails is a FleetError that says why, for the
-    terminal, by the last line that the launcher wrote on its stderr, which the gateway's one runner keeps for it
-    (`run_json`'s `stderr`), or why it could not be run (the coordinator's rulings on Task 39 and on Task 40d)."""
-    said: list[str] = []
-    result = asyncio.run(call_launcher(cfg, copy.dir, sub, payload, LAUNCHER_TIMEOUT_S,
-                                       run=functools.partial(run_json, stderr=said)))
-    if result.code != 0 or not isinstance(result.data, dict):
-        why = "timed out" if result.timed_out else "not run" if result.code is None else f"exit {result.code}"
-        last = [line for line in "".join(said).splitlines() if line.strip()][-1:]
-        raise FleetError(f"the approved copy's {sub} failed ({why})" + "".join(f": {line.strip()}" for line in last))
-    return result.data
-
-
 def _tmux(cfg: Config, *args: str) -> subprocess.CompletedProcess:
     """tmux with `args` on the fleet's own server, its output as text (see the module's docstring); a FleetError while
     `<state>/tmux` is not a directory, or when tmux cannot be run."""
@@ -1596,22 +1570,15 @@ def _target(fixture: Fixture) -> str:
     return f"agentdeck_{fixture.title}_{fixture.id.split('-')[0]}"
 
 
-def _transcripts(cfg: Config) -> Path:
-    return cfg.state_dir / "fleet" / "transcripts"
-
-
 def _transcript(cfg: Config, fixture: Fixture) -> Path:
-    """The fixture's record: under the fleet's own directory of transcripts; but where the development gateway's own
-    readers look for the sessions whose questions it reads itself: dev-menu's, the own-call session's and the
-    limit-menu session's in a project's directory under the one root of the reader of transcripts
-    (`readers.claudenative.roots_of`), and a Codex session's a rollout, as Codex names one, a day's directory, a stamp
-    and the thread's id, under the one Codex home (`readers.codexnative.roots_of`)."""
+    """The fixture's record, where the development gateway's own readers look for one: a Claude session's in a project's
+    directory under the one root of the reader of transcripts (`readers.claudenative.roots_of`), and a Codex session's
+    a rollout, as Codex names one, a day's directory, a stamp and the thread's id, under the one Codex home
+    (`readers.codexnative.roots_of`)."""
     if fixture.tool == "codex":
         return (cfg.state_dir / codexpanes.CODEX / "sessions" / "2026" / "12" / "06"
                 / f"rollout-2026-12-06T00-00-00-{_uuid(fixture, 'thread')}.jsonl")
-    if fixture.pane in ("menu", "ask", "limit"):
-        return cfg.state_dir / "fleet" / "claude" / "projects" / "dev-fleet" / f"{_uuid(fixture, 'thread')}.jsonl"
-    return _transcripts(cfg) / f"{_uuid(fixture, 'thread')}.jsonl"
+    return cfg.state_dir / "fleet" / "claude" / "projects" / "dev-fleet" / f"{_uuid(fixture, 'thread')}.jsonl"
 
 
 def _private(cfg: Config, directory: Path) -> None:
@@ -1630,7 +1597,7 @@ def _uuid(fixture: Fixture, part: str) -> str:
 
 
 def _row(cfg: Config, fixture: Fixture, at: str) -> dict:
-    """The fixture's row as agent-deck lists it: the fields the gateway's catalog keeps (Task 13) and the copy's
+    """The fixture's row as agent-deck lists it: the fields the gateway's catalog keeps (Task 13) and its
     `Live.validate` and transcript reader compare, a steward's with its conductor's name; a Codex session's, at work
     in its dialog, names its thread, and no transcript and no substate."""
     if fixture.tool == "codex":

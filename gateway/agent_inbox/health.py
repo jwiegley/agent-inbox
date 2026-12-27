@@ -9,8 +9,7 @@ agrees and a restart keeps them. Most checks watch a condition: its notice is ra
 ask kept up to date while it lasts, and it is cleared, `Running again`, once the condition has gone (§8.3); the next
 time it arises is the next episode. One watches events, `not-applied`: each event is an episode
 of its own, which ends as it begins, so that a second event never rewrites the first one's notice (`Notices.once`).
-Every health notice is time-sensitive but `router-changed` and
-`pi-unread-<host>` (§8.1, C8.13; `shape_pipe`).
+Every health notice is time-sensitive but `pi-unread-<host>` (§8.1, C8.13; `shape_pipe`).
 
 `Health` runs the checks over each tick's snapshot (`evaluate`), raises the events that others report through the
 context (`raise_notice`, `breaker_tripped`), and serves C10.1's snapshot (`snapshot`), every key of it present and
@@ -30,6 +29,7 @@ import json
 import math
 import os
 import sqlite3
+import subprocess
 from collections import Counter
 from datetime import datetime, time
 from pathlib import Path
@@ -38,7 +38,6 @@ from zoneinfo import ZoneInfo
 
 from agent_inbox import settings, stewardlines
 from agent_inbox.clock import parse_ts, ts
-from agent_inbox.gitrepo import GitFailed, resolve_commit
 from agent_inbox.holds import restate_held
 from agent_inbox.ids import COMMIT, ITEM_ID
 from agent_inbox.lifecycle import UNLISTED_SQL, close, stream_of
@@ -48,7 +47,6 @@ from agent_inbox.readers.catalog import HostState
 from agent_inbox.readers.pinative import DIALOG_UNREAD, UNREAD_AFTER_S
 from agent_inbox.readers.scanstate import StateView, host_of
 from agent_inbox.readers.stewards import StewardFiles
-from agent_inbox.routercopy import NO_COPY
 from agent_inbox.shape import escapes
 from agent_inbox.shape.pages import PI_UNREAD, shape_pipe
 from agent_inbox.shape.risk import percent
@@ -73,6 +71,7 @@ _GATEWAY_DIR = Path(__file__).resolve().parents[1]  # the gateway's code, whose 
 # The environment variable by which an install that is no git checkout, a packaged gateway's, names the commit it was
 # built from (C10.1's `gateway.commit`, CC-81): its unit sets it.
 COMMIT_ENV = "AGENT_INBOX_COMMIT"
+GIT_TIMEOUT_S = 10  # the one git command of the gateway's
 
 
 @functools.cache
@@ -88,9 +87,13 @@ def gateway_commit() -> str | None:
             return named
         log_event("health.commit_ignored")
     try:
-        return resolve_commit(_GATEWAY_DIR, "HEAD")
-    except GitFailed:
+        done = subprocess.run(["git", "-C", str(_GATEWAY_DIR), "rev-parse", "--verify", "--quiet", "HEAD"],
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=GIT_TIMEOUT_S,
+                              env={name: value for name, value in os.environ.items() if not name.startswith("GIT_")})
+    except (OSError, subprocess.SubprocessError):
         return None
+    commit = done.stdout.strip()
+    return commit if done.returncode == 0 and COMMIT.fullmatch(commit) else None
 
 
 # The notices (§8.1, C11.8).
@@ -124,7 +127,7 @@ class Notices:
         """The notice of `check`'s open episode, as stored: a new episode, `pipe:<check>:<n>`, `n` one past the last,
         when none is open (or its item is gone, as after a month marked read), raised at `now`, and else the open one
         with its ask, C11.8's line filled from `args`, updated in place, its `since` and its state kept, so that a
-        notice John marked read stays read. `notice_action` is C1.1's, `review-router` for `router-changed`. A check
+        notice John marked read stays read. `notice_action` is C1.1's. A check
         outside C11.8, or whose id is not C0.5's, is a KeyError or a ValueError (`shape_pipe`), and nothing is
         written."""
         ask = _ask(check, self.ctx.cfg.tz, **args)
@@ -363,7 +366,7 @@ class Health:
         self._sources = {"state_json": snapshot.state_source, "stewards": _stewards_source(snapshot.stewards)}
         for name, check in (("snapshot", self._read_for_snapshot), ("scanner-silent", self._scanner_silent),
                             ("host", self._unreachable_hosts), ("pi-unread", self._pi_unread),
-                            ("router", self._router_copy), ("breaker", self._breaker),
+                            ("breaker", self._breaker),
                             ("roster-unseen", self._unseen_devices)):
             try:
                 check(snapshot, now)
@@ -389,9 +392,9 @@ class Health:
         """C10.1's health snapshot at `now`, every key present: the scanner and the sources as the last check read them,
         `unreadable` before any, the fleet's three as its collector's readers stand (`_fleet_sources`), and after them
         the Pi sessions whose own record cannot be read (`_unread_sessions`), from the reader's memory; each host's
-        state, the catalog's as it stands, and its rows of the stream; the write switches; the router copy as its
-        guard reports it (`CopyGuard.status`); the notifier as it reports itself (`Notifier.health`), off where the
-        context has none; the executors' writes in hand; Auto-approve as the store holds it (`settings.auto_approve`;
+        state, the catalog's as it stands, and its rows of the stream; the write switches (their
+        `paused`, which only the approved copy filled, is `[]` since CC-276); the notifier as it reports itself
+        (`Notifier.health`), off where the context has none; the executors' writes in hand; Auto-approve as the store holds it (`settings.auto_approve`;
         C8.22), and its second box (`settings.auto_approve_protected`; CC-222), each one read by the store's key, so
         that every page hears a change of either by its next health frame; `session_flags`, true, that this gateway has
         the flag on a session (CC-248); and, last, the web mode's two, `web`, the bundle served and its origin (`_web`),
@@ -417,9 +420,8 @@ class Health:
                         **_fleet_sources(self.ctx.fleet, now)},
             "unread_sessions": _unread_sessions(self.ctx.pinative, now, self.ctx.boxes_unread),
             "writes": {"enabled": not kill and not breaker["tripped"] and not self.ctx.drain.state().closed,
-                       "kill_switch": kill, "breaker": breaker, "paused": switches.paused(),
+                       "kill_switch": kill, "breaker": breaker, "paused": [],
                        "maintenance": self.ctx.drain.state().closed, "maintenance_id": self.ctx.drain.marker_id()},
-            "router_copy": dict(NO_COPY) if self.ctx.copy is None else self.ctx.copy.status(),
             "notifier": ({**NOTIFIER_OFF, "push": dict(PUSH_OFF)} if self.ctx.notifier is None
                          else self.ctx.notifier.health(now)),
             "executors": _executors(db) if self._executors is None else dict(self._executors),
@@ -497,19 +499,6 @@ class Health:
             if not self._makes_id(check, host):
                 continue
             self.notices.open(check, now, host=host, time=ts(since))
-
-    def _router_copy(self, snap: Snapshot, now: float) -> None:
-        """`router-changed`, which is not time-sensitive, while the director has committed changes to the copy's files
-        since the approved commit, with its `review-router` action (§12.1). That the copy has drifted, or that none is
-        approved, is no notice since CC-271, no answer of John's going through it: the snapshot's `router_copy` says
-        so, and a `router-drift` notice from before is cleared."""
-        status = dict(NO_COPY) if self.ctx.copy is None else self.ctx.copy.status()
-        self.notices.clear("router-drift", now)
-        if status["commits_since"] > 0:
-            self.notices.open("router-changed", now, notice_action="review-router", n=status["files_changed"],
-                              m=status["commits_since"])
-        else:
-            self.notices.clear("router-changed", now)
 
     def _breaker(self, snap: Snapshot, now: float) -> None:
         """`breaker` while the breaker is tripped, with its cause, cleared once it is reset (C3.6)."""

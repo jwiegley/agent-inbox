@@ -4,7 +4,7 @@ or a touch on a YubiKey. The development gateway asks for nothing (C4.6).
 
 What the gateway checks is a program's answer: the helper's exit status, or `ykman`'s output. So the factor proves
 John's presence to an honest hera, and a process of John's that is hostile can defeat it, as it can the gateway's
-TLS key, its store and the router copy (design 13.12 and 14.4; the coordinator's ruling on Task 9). Within that
+TLS key, its store (design 13.12 and 14.4; the coordinator's ruling on Task 9). Within that
 limit, the helper runs only while its SHA-256 is the one `agent-inbox factor install` recorded in gateway.toml, so a
 helper replaced by a program that does not know of the record is refused.
 

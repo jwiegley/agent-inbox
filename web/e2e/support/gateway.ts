@@ -125,15 +125,9 @@ function tail(stateDir: string, name: string, lines: number): string {
   return name + ":\n" + readFileSync(path, "utf8").trimEnd().split("\n").slice(-lines).join("\n") + "\n";
 }
 
-// The fixture fleet on the director's commit, as the gateway's own hera-marked
-// tests bring it up: the commit approved as the router copy at the terminal,
-// which reads the conductor repository's git objects and writes nothing there,
-// then the fleet's panes and stores, then its loop, left running.
-// The process id of the loop is given back, for the run's file.
-export function startFleet(stateDir: string, commit: string): number {
-  const approved = runInbox(stateDir, ["approve-router", commit], { input: "y\n" });
-  if (approved.status !== 0 || !approved.stdout.trimEnd().endsWith("approved " + commit))
-    throw new Error("approve-router did not end with `approved " + commit + "`; it printed:\n" + said(approved));
+// The fixture fleet: its panes, then its loop, left running. The process id of
+// the loop is given back, for the run's file.
+export function startFleet(stateDir: string): number {
   const up = runInbox(stateDir, ["dev-fleet", "up"]);
   if (up.status !== 0) throw new Error("dev-fleet up failed; it printed:\n" + said(up));
   const loop = leftRunning(stateDir, LOOP, FLEET_OUTPUT);
@@ -375,7 +369,7 @@ export function resumeLoop(): void {
 // by the process id of the run's file and by nothing else: its first letter
 // is `T` while a signal holds the process stopped. It says so of the loop's
 // own process alone: a pass or a tick that the loop had begun as a child
-// (the launcher's `dev-scan`, `dev-tick`) before it was stopped is another
+// (a tmux call, say) before it was stopped is another
 // process, and runs on to its end. A caller asks only whether the state
 // begins with `T`: for a process that sleeps one build of `ps` prints `S`
 // and another no letter at all (seen: the system's, and nixpkgs').

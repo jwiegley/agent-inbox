@@ -25,7 +25,6 @@ export interface Health {
   // which costs the snapshot nothing: the page only shows it.
   unread_sessions: UnreadSession[] | null;
   writes: Writes | null;
-  router_copy: RouterCopy | null;
   notifier: NotifierInfo | null;
   // The calls in flight on each path (`router`, `discussion`, `conductor`).
   executors: { [path: string]: number } | null;
@@ -101,8 +100,6 @@ export interface Writes {
   // Set from hera only.
   kill_switch: boolean;
   breaker: Breaker;
-  // The paths that are paused for a cause of their own.
-  paused: PausedPath[];
 }
 
 // The write breaker (C10.1 `writes.breaker`).
@@ -110,41 +107,6 @@ export interface Breaker {
   tripped: boolean;
   since: string | null;
   cause: string | null;
-}
-
-// One paused write path (C10.1 `writes.paused[]`).
-export interface PausedPath {
-  // `router`, `discussion` or `conductor`.
-  path: string;
-  // Why it is paused, such as `router_drift`.
-  cause: string | null;
-  since: string | null;
-}
-
-// The router copy the gateway runs, against the router's repository (C10.1 `router_copy`).
-export interface RouterCopy {
-  // 40 hex; null before the first approval.
-  commit: string | null;
-  approved_at: string | null;
-  commits_since: number;
-  files_changed: number;
-  drift: boolean;
-  // Null from a gateway that does not report them.
-  capabilities: RouterCapabilities | null;
-}
-
-// What the approved copy carries, by C8.9's six markers (C10.1
-// `router_copy.capabilities`): each false while its marker cannot be read.
-// `r8` is R8's one-time answers, `no_then_chat` the No, then chat that R8
-// carries besides them, and `handover` R2's handover of what the chat showed
-// (C8.4). A capability the snapshot does not name reads false, which fails closed.
-export interface RouterCapabilities {
-  r1: boolean;
-  r2: boolean;
-  r6: boolean;
-  r8: boolean;
-  no_then_chat: boolean;
-  handover: boolean;
 }
 
 // The notifier (C10.1 `notifier`). Its `state` and `since` are Home
@@ -213,40 +175,10 @@ const decodeBreaker: Read<Breaker> = (raw, at) => ({
   cause: strOrNull(raw, "cause", at),
 });
 
-const decodePausedPath: Read<PausedPath> = (raw, at) => ({
-  path: str(raw, "path", at),
-  cause: strOrNull(raw, "cause", at),
-  since: timeOrNull(raw, "since", at),
-});
-
 const decodeWrites: Read<Writes> = (raw, at) => ({
   enabled: bool(raw, "enabled", at),
   kill_switch: bool(raw, "kill_switch", at),
   breaker: part(raw, "breaker", at, decodeBreaker),
-  paused: parts(raw, "paused", at, decodePausedPath),
-});
-
-// One capability: false for a key the snapshot leaves out or holds as null.
-function capability(raw: JsonObject, key: string, at: string): boolean {
-  return json(raw, key, at) === null ? false : bool(raw, key, at);
-}
-
-const decodeCapabilities: Read<RouterCapabilities> = (raw, at) => ({
-  r1: capability(raw, "r1", at),
-  r2: capability(raw, "r2", at),
-  r6: capability(raw, "r6", at),
-  r8: capability(raw, "r8", at),
-  no_then_chat: capability(raw, "no_then_chat", at),
-  handover: capability(raw, "handover", at),
-});
-
-const decodeRouterCopy: Read<RouterCopy> = (raw, at) => ({
-  commit: strOrNull(raw, "commit", at),
-  approved_at: timeOrNull(raw, "approved_at", at),
-  commits_since: int(raw, "commits_since", at),
-  files_changed: int(raw, "files_changed", at),
-  drift: bool(raw, "drift", at),
-  capabilities: partOrNull(raw, "capabilities", at, decodeCapabilities),
 });
 
 const decodePushCarrier: Read<PushCarrier> = (raw, at) => ({
@@ -297,7 +229,6 @@ export function decodeHealth(raw: JsonValue, path: string = ""): Health {
     sources: partOrNull(health, "sources", path, (sources, at) => dict(sources, at, str)),
     unread_sessions: orNone(() => partsOrNull(health, "unread_sessions", path, decodeUnreadSession)),
     writes: partOrNull(health, "writes", path, decodeWrites),
-    router_copy: partOrNull(health, "router_copy", path, decodeRouterCopy),
     notifier: partOrNull(health, "notifier", path, decodeNotifier),
     executors: partOrNull(health, "executors", path, (executors, at) => dict(executors, at, int)),
     auto_approve: partOrNull(health, "auto_approve", path, decodeAutoApprove),

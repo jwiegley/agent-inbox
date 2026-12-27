@@ -31,7 +31,7 @@ export type FullPane = "list" | "detail";
 // which is the Inbox's. The Fleet's list while no screen stands over it
 // (`over`: a session's detail, a steward's, a topic or the pane), and its
 // own column again while one does. Health and Settings, whose screen is the
-// detail's, and the router review over Health with them. The Inbox and an
+// detail's. The Inbox and an
 // item's route keep their two columns.
 //
 // What it turns on changes only by John's own act: the route by a root he

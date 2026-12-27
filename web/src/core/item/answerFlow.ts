@@ -610,22 +610,12 @@ function mayWait(item: Item): boolean {
 }
 
 // What a refusal of the outbox's flush can name, each as one text: a host, a
-// session, a write path, or one entry alone.
+// session, or one entry alone.
 const hostScope = (host: string): string => "host " + host;
 const sessionScope = (sessionId: string): string => "session " + sessionId;
-const pathScope = (path: string): string => "path " + path;
 const entryScope = (entryId: string): string => "entry " + entryId;
 // And the chat a message goes to: a chat's messages go in their order, so one that stays keeps the later ones of its chat behind it.
 const chatScope = (chatId: string): string => "chat " + chatId;
-
-// The write path (C10.1's `writes.paused[].path`) an answer to `target`
-// takes, by the family of its id: the router's for a router card, the
-// conductor's for a steward's question and for a declared poll (C3.3). null
-// for any other id.
-function writePath(target: string): string | null {
-  if (target.startsWith("qna:")) return "router";
-  return target.startsWith("stq:") || target.startsWith("ask:") ? "conductor" : null;
-}
 
 // The text hera's refusal gives under `key` of its `args`, or null.
 function namedBy(refusal: Refusal, key: string): string | null {
@@ -821,7 +811,7 @@ export interface Unsent { type: "unsent"; cause?: "journal" }
 // said nothing. What stands in its place is the reader's to say, the
 // connection's line for a read (`failedLine(reply) ?? offlineLine()`). The
 // one reader of that line, beside `call`, the one place a failed call is
-// read: the history's pages and its search, the Fleet and the router review
+// read: the history's pages and its search and the Fleet
 // each wrote it out.
 export function failedLine(reply: CallResult<unknown>): string | null {
   return reply.type === "refused" && isHerasOwn(reply.refusal) ? reply.refusal.error.reason : null;
@@ -2680,7 +2670,7 @@ export class AnswerFlow {
   // (400, 404, 409, 413, 422, with hera's code), whose line shows for 2 s;
   // the flush goes on. A 503 that
   // names a scope, `host_unreachable` its item's host, `target_paused` its
-  // item's session and `router_drift` its path, keeps the entry, and the
+  // item's session, keeps the entry, and the
   // flush passes over it and every later entry in that scope, and goes on;
   // the next flush tries them again. Any other refusal (401, 403, 429, a
   // 5xx), a call that gets no answer, and an answer outside 2xx that is not
@@ -4746,23 +4736,21 @@ export class AnswerFlow {
     return this.#onTheirWay.some((write) => write.answerId === entry.id || write.marks.includes(entry.target));
   }
 
-  // The scopes `entry` is in: itself, the write path that carries it, its
+  // The scopes `entry` is in: itself, its
   // item's host and session where the flow learned them at its tap, and,
   // for a message, its chat.
   #scopesOf(entry: OutboxEntry): string[] {
     const scopes = [entryScope(entry.id)];
-    const path = writePath(entry.target), asker = this.#askers.get(entry.target);
+    const asker = this.#askers.get(entry.target);
     if (entry.kind === "message") scopes.push(chatScope(entry.target));
-    if (path !== null) scopes.push(pathScope(path));
     if (asker !== undefined) scopes.push(hostScope(asker.host));
     if (asker !== undefined && asker.sessionId !== null) scopes.push(sessionScope(asker.sessionId));
     return scopes;
   }
 
-  // The scope hera's refusal of `entry` names when it is one of the three
+  // The scope hera's refusal of `entry` names when it is one of the two
   // 503s that concern only their target, null for any other:
-  // `host_unreachable` its host, `target_paused` its item's session,
-  // `router_drift` its path, each as the refusal's `args` or the flow's own
+  // `host_unreachable` its host, `target_paused` its item's session, each as the refusal's `args` or the flow's own
   // knowledge of the entry names it, else the entry alone.
   #scopeNamed(status: number, refusal: Refusal, entry: OutboxEntry): string | null {
     if (status !== 503) return null;
@@ -4777,11 +4765,6 @@ export class AnswerFlow {
       case "target_paused": {
         const sessionId = asker?.sessionId ?? null;
         named = sessionId === null ? null : sessionScope(sessionId);
-        break;
-      }
-      case "router_drift": {
-        const path = namedBy(refusal, "path") ?? writePath(entry.target);
-        named = path === null ? null : pathScope(path);
         break;
       }
       default:

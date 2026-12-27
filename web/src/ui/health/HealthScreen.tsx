@@ -1,8 +1,8 @@
 // Health's screen (S5.3, C10.1, C10.2; the design, section 8): the
 // freshness line with every segment whole, where the list's pane cuts it,
 // and under it how many items a sync could not read, while there are any;
-// when hera's snapshot was made; `Review router` and, while an update is
-// ready, Reload, in a row that the head keeps with Reload or without; the
+// when hera's snapshot was made; Reload while an update is
+// ready, in a row that the head keeps with Reload or without; the
 // device's own alarms, first, each with its Acknowledge, or the way to a new
 // pairing for a rewound audit's (John's J51); under them the alarms he
 // acknowledged in the last 30 days (his J50); one section for each block of
@@ -31,9 +31,7 @@
 // - a view of the fleet, held while the screen names the sessions whose
 //   questions hera cannot read and at no other time (core's
 //   `namesSessions`): the fleet's model then reads the snapshot, as for a
-//   pane, and each session stands under its title;
-// - the push of the router review over Health, a new entry at Health's own
-//   path whose state names the review by the client's word.
+//   pane, and each session stands under its title.
 //
 // The view is drawn by a function of its props that calls no hook
 // (HealthView), and the hooks are the screen's alone.
@@ -74,8 +72,6 @@ export interface HealthViewProps {
   device?: ComponentChildren;
   // The control of the alarm of that id was pressed, by a click of that count.
   onAct: (alarmId: string, clicks: number) => void;
-  // `Review router` was pressed.
-  onReview: () => void;
 }
 
 // Health, drawn of core's one value, in its order: the line whole, in a part
@@ -83,10 +79,8 @@ export interface HealthViewProps {
 // that a segment's coming and going moves no Acknowledge under it, and
 // which holds, under the line, how many items a sync could not read, while
 // there are any; the time of the snapshot and the row of Health's own
-// controls, which is drawn always: `Review router` first, whatever the
-// snapshot holds, and Reload after it while one is handed, so that the row
-// is one height and Reload's coming moves neither `Review router` beside it
-// nor an Acknowledge under it; the alarms; directly under them the alarms
+// controls, which is drawn always, with Reload in it while one is handed, so
+// that the row is one height and Reload's coming moves no Acknowledge under it; the alarms; directly under them the alarms
 // acknowledged in the last 30 days; each section as a
 // card under its title, a row its label over or beside its value, with its
 // note under it, a commit in the mono face, a session's name on one line
@@ -95,10 +89,9 @@ export interface HealthViewProps {
 //
 // No section holds a control. The sections are hera's snapshot as it is
 // now: a row of theirs comes and goes with it (the scanner's hosts reached
-// and failed, a paused path, a host, a source), and a value takes the lines
-// its words need. `Review router` stands in the head, where nothing of the
-// snapshot stands over it and no such row moves it under a finger.
-export function HealthView({ screen, waits, reload, device, onAct, onReview }: HealthViewProps): VNode {
+// and failed, a host, a source), and a value takes the lines
+// its words need.
+export function HealthView({ screen, waits, reload, device, onAct }: HealthViewProps): VNode {
   return (
     <div class="health" data-testid="health">
       <div class="health-head">
@@ -108,7 +101,6 @@ export function HealthView({ screen, waits, reload, device, onAct, onReview }: H
         </div>
         {screen.asOf !== null && <p class="row-mark" data-testid="health-as-of">{screen.asOf}</p>}
         <div class="health-acts">
-          <Button testid="review-open" onClick={onReview}>{L.reviewRouter}</Button>
           {reload}
         </div>
       </div>
@@ -141,11 +133,9 @@ export interface HealthScreenProps {
   now: () => number;
   // The zone the screen shows its times in.
   timeZone: string;
-  // Pushes a screen over the one shown: a new entry at the route's path, whose state is what may be kept of `state`.
-  push: (route: Route, state: JsonValue) => void;
 }
 
-export function HealthScreen({ app, session, hidden, now, timeZone, push }: HealthScreenProps): VNode {
+export function HealthScreen({ app, session, hidden, now, timeZone }: HealthScreenProps): VNode {
   const at = useSignal(now());
   useEffect(() => {
     const tick = window.setInterval(() => {
@@ -192,7 +182,6 @@ export function HealthScreen({ app, session, hidden, now, timeZone, push }: Heal
 
   return (
     <HealthView screen={view} waits={(id) => (acks.settles(id) ? "settling" : acks.waits(id))} onAct={(id, clicks) => void acks.run(id, clicks, act)}
-      onReview={() => push({ name: "health" }, { v: 1, view: "review" })}
       reload={<ReloadButton app={app} hidden={hidden} now={now} testid="health-reload" />}
       device={<ThisDevice app={app} />} />
   );

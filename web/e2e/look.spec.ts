@@ -20,7 +20,7 @@
 //
 // The screens are the table SCREENS of e2e/support/look.ts, to which a task
 // that adds a screen adds its row (the addendum, 12.2, rule 11): the five
-// roots and the router review, and, since the parity pass, an item, a chat,
+// roots, and, since the parity pass, an item, a chat,
 // a session's detail, a steward's, a topic, a pane, the inspector, the key
 // map's sheet and the palette. A test that opens every screen opens the
 // rows its project can show (screensFor): a phone project has no inspector,
@@ -340,15 +340,15 @@ test("anIdlePageAsksOnlyForItsStream", async ({ page, guard, browserName }, info
     await idle(page, IDLE_S);
     left.push(one.name);
   }
-  // Four of the five roots are quiet, each of them, and the router review over Health: the History and the review
-  // each read once, as they are shown, and their rows are ready only after that read. So are an item's screen and
+  // Four of the five roots are quiet, each of them: the History
+  // reads once, as it is shown, and its rows are ready only after that read. So are an item's screen and
   // a chat's, each of which reads once as it is shown, and the two sheets over the stream, of which the palette
   // asks for the fleet's snapshot once, as it opens. The Fleet is not quiet: it reads its snapshot and its rows'
   // lines while it is shown, and the dashboard's own run names those reads to `idle`; and neither is a side screen
   // over it, a pane or the inspector, each of which reads on while it stands (the rows of SCREENS say what).
   // The rows that were left alone, in the table's order: an item and a chat only where the run has the fixture fleet.
   const ofTheFleet = readEnv().fleet ? ["item", "chat"] : [];
-  expect(left).toEqual(["stream", "history", "health", "review", ...ofTheFleet, "keys", "palette", "settings"]);
+  expect(left).toEqual(["stream", "history", "health", ...ofTheFleet, "keys", "palette", "settings"]);
   await takeSettingsReports(guard, browserName, 1);
 });
 

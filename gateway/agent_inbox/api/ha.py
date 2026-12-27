@@ -118,7 +118,7 @@ _USER_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")  # C7.6's form of a Home Assistant
 # C7.3's body: its seven keys, each of which it must hold, and those of them that are text or null.
 _KEYS = ("v", "action", "reply_text", "action_data", "user_id", "source_device_id", "source_device_name")
 _TEXT_OR_NULL = ("reply_text", "user_id", "source_device_id", "source_device_name")
-_PAUSED = ("writes_disabled", "breaker_tripped", "router_drift")  # C7.3: writes paused, each a 503
+_PAUSED = ("writes_disabled", "breaker_tripped")  # C7.3: writes paused, each a 503
 # The refusals of a tap whose nonce is no longer one of a card that can be answered (C7.3's H6 paragraph): a nonce that
 # is void or unknown, as that of a card which a changed item's fresh card or a re-page has replaced; one issued for
 # words the item no longer shows; and one past its day, the card having stood through it (the card's other nonces are as
@@ -177,7 +177,7 @@ def refusal_line(err: GatewayError) -> tuple[str, dict] | None:
     """The line that a refusal from H5 on sends under the tag (C7.3's table, C11.5), as `Notifier.send_line` takes
     it, its code and its arguments; None for `nonce_used`, a second delivery, which sends none. `item_changed` is
     `changed`; `already_answered` the winner's line, `resolved`, or `not_sent` where it names no winner; writes
-    paused, by the kill switch, the breaker or the copy's drift, `paused`; and any other refusal `not_sent`."""
+    paused, by the kill switch or the breaker, `paused`; and any other refusal `not_sent`."""
     if err.code == "nonce_used":
         return None
     if err.code == "item_changed":

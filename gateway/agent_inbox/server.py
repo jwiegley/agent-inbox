@@ -2,8 +2,7 @@
 its context, the recovery at its start of what a stop left in flight, and its serving under launchd.
 
 `build_context` makes the one context that every part shares: the store, the tag key read once, the switches, the
-router copy's guard, the catalog, the transcripts, the engine's sources (which the context
-takes too, so that the fleet reads the stewards' files through the engine's reader), the engine, the holds, attached to
+catalog, the engine's sources (which the context takes too, so that the fleet reads the stewards' files through the engine's reader), the engine, the holds, attached to
 the engine as its listener, the health with its notices, and, where gateway.toml holds a carrier's configuration, Home
 Assistant's or web push's, the notifier, with the webhook's address and the VAPID key, each read once (C7.6, C7.10).
 
@@ -30,7 +29,7 @@ from its owner's record and never by a new call (§4.7, UX-16), in this order:
    held or applied names it; and each applied steward call that no send names is dropped so too.
 4. Then the pending devices past their 10 minutes go (`pairing.expire_pending`), the log is compacted and
    the store pruned, the audit chain is verified, outside any transaction, a break logged as `audit.broken` with its
-   seq and refusing nothing, and the router copy's files and stores are checked against it.
+   seq and refusing nothing.
 5. Last, the notifier, in the four parts of its start (`_start_notifier`), each where it applies: `home_assistant`,
    where gateway.toml holds no key of Home Assistant's, what Home Assistant's notifier left open is ended
    (`notifier.settle_unconfigured`); `push_key`, where there is a VAPID key, the subscriptions made under another
@@ -51,8 +50,7 @@ and, once the catalog has listed hera's sessions and the conductors (`first_list
 reads with one read budget for each device, on 127.0.0.1 alone, in plain HTTP (C0.1, CC-76), trying the address
 again every LISTEN_RETRY_S where it could not be bound, and failing at once, before the recovery, when it cannot be
 at the start (`api.app.start_listeners`, `api.app.check_bindable`), and runs the loops: the engine's tick every 5 s,
-which checks the copy's stores, matches the
-conductor route's replies, settles the steward answers left `sending`, the one
+which matches the conductor route's replies, settles the steward answers left `sending`, the one
 scheduler of each (ruling F-10); the catalog's three cadences; the fleet collector's two reads of agent-mail; the
 holds; the reader of the Pi and the Claude sessions' own files (`readers.pinative.PiNative.run`, C8.13, C8.14); the
 notifier's step, where there is a notifier; the answer intake's look at what its tasks left (`api.ha.run`),
@@ -77,7 +75,6 @@ from collections.abc import Callable, Coroutine, Iterator
 
 from aiohttp import web
 
-from agent_inbox import copycaps
 from agent_inbox.api import chats, dialog, flagging, ha, writes
 from agent_inbox.api.app import Listeners, build_app, check_bindable, start_listeners
 from agent_inbox.asksmodel import AsksReader
@@ -107,7 +104,6 @@ from agent_inbox.readers.piheld import HeldRecords
 from agent_inbox.readers.pinative import PiNative, remember_in, remembered, roots_of
 from agent_inbox.readers.run import log_counts
 from agent_inbox.receipts import writer_sql
-from agent_inbox.routercopy import CopyGuard
 from agent_inbox.sources import LiveSources
 from agent_inbox.store import compact, get_item, open_store, prune, txn
 from agent_inbox.vocab import RECEIPTS
@@ -123,7 +119,7 @@ MAINTENANCE_S = 3600.0  # the log is compacted and the store pruned this often
 LISTEN_RETRY_S = 30.0  # the listener, where its address could not be bound, is tried again this often (M25 and M69)
 STREAMS_END_S = 2.0  # at shutdown, an event stream that the bus does not end within this is cancelled
 # At a stop, the loops are given this long to end before what is left is cut off, within ExitTimeOut's 60 s beside the
-# listeners' 12 s (M40 of the whole-branch review). A call of R1 or of agent-deck is given 90 s, so that one that
+# listeners' 12 s (M40 of the whole-branch review). A call of agent-deck is given 90 s, so that one that
 # finishes within these is let end; one still at work then is cut off, and the next start settles it.
 WIND_DOWN_S = 35.0
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT)  # launchd's stop, and Ctrl-C at a terminal
@@ -176,8 +172,7 @@ def serving(paths: StatePaths) -> bool:
 def build_context(cfg: Config, clock: Clock | None = None) -> Context:
     """The gateway's one context over `cfg` (design §12.2): the state directory made mode 0700; the store; the tag key,
     read once, from the login keychain in production (`config.load_tag_key`); the switches and the address limiter;
-    the router copy's guard; the catalog; the transcripts, read
-    through the approved copy (`_approved_copy_dir`); the engine's sources, which the context takes as its own too
+    the catalog; the engine's sources, which the context takes as its own too
     (CC-22: the fleet reads the stewards' files through them); the fleet collector, which the engine feeds (C3.7);
     the engine; the holds, the engine's listener; the health, with its notices (`Context.attach_health`); and the
     notifier, where gateway.toml holds a carrier's configuration, Home Assistant's (C7.6) or web push's (C7.10): the
@@ -198,7 +193,6 @@ def build_context(cfg: Config, clock: Clock | None = None) -> Context:
     db = open_store(cfg.store_path, cfg.env)
     switches = Switches(db, cfg)
     ctx = Context(cfg=cfg, db=db, clock=clock, tag_key=tag_key, switches=switches, addresses=AddressLimiter.of(cfg))
-    ctx.copy = CopyGuard(db, cfg, switches)
     ctx.catalog = Catalog(cfg, clock)
     ctx.sources = LiveSources(cfg, ctx.catalog, functools.partial(last_said, ctx))
     ctx.fleet = FleetCollector(ctx)
@@ -230,8 +224,7 @@ async def startup(ctx: Context) -> dict:
     upkeep and its checks, and last the notifier's queue, in the module docstring's order; `{"holds_dropped",
     "sends_settled", "pending_expired"}`.
     Everything is read and written at the clock's time when the start began. A failure of the upkeep, the checks or the
-    notifier's start is logged, and the start goes on: the paths the copy's checks hold stay paused as the store keeps
-    them."""
+    notifier's start is logged, and the start goes on."""
     now = ctx.clock.now()
     holds_dropped = ctx.holds.drop_pending_at_start(now)
     _log_unreadable(ctx)
@@ -247,7 +240,6 @@ async def startup(ctx: Context) -> dict:
     held = _settle_held(ctx, now)
     pending_expired = _upkeep(ctx, now)
     _verify_audit(ctx)
-    await _check_copy(ctx, now)
     _start_notifier(ctx, now)
     log_event("server.recovered", holds_dropped=holds_dropped, in_hold_not_sent=in_hold, sends_settled=sends_settled,
               sends_cut_off=cut_off, held_settled=held, pending_expired=pending_expired)
@@ -511,28 +503,6 @@ def _start_notifier(ctx: Context, now: float) -> None:
             log_event("startup.notifier_failed", part=part, error=type(error).__name__.lower())
 
 
-async def _check_copy(ctx: Context, now: float) -> None:
-    """The router copy's files checked against their hashes and the live stores against its schema
-    (`CopyGuard.check_files`, `CopyGuard.check_stores`), each settling the write paths, then its capabilities read
-    again (C8.9, `copycaps.refresh`); a check that fails is logged as `startup.copy_check_failed` with what it checked,
-    and the paths and the capabilities stay as the store holds them. A read of the capabilities that fails is no such
-    failure: it records none, so that the gateway fails closed, marked unread, and the engine reads them again."""
-    if ctx.copy is None:
-        return
-    try:
-        ctx.copy.check_files(now)
-    except Exception as error:
-        log_event("startup.copy_check_failed", check="files", error=type(error).__name__.lower())
-    try:
-        await ctx.copy.check_stores(now)
-    except Exception as error:
-        log_event("startup.copy_check_failed", check="stores", error=type(error).__name__.lower())
-    try:
-        await copycaps.refresh(ctx)
-    except Exception as error:
-        log_event("startup.copy_check_failed", check="capabilities", error=type(error).__name__.lower())
-
-
 # Serving (§12.1, §12.2).
 
 async def serve(cfg: Config) -> None:
@@ -755,7 +725,7 @@ async def _wind_down(loops: dict[str, asyncio.Task], carried: dict[str, asyncio.
 
     `carried` is the tasks that carry the answers and the replies accepted from a notification, by their ids
     (`Context.ha_tasks`), as they stand once the listeners have closed: they are given the same WIND_DOWN_S, beside
-    the loops, so that a call of R1 or of agent-deck at work for one ends as an applier's does, and one still at
+    the loops, so that a call of agent-deck at work for one ends as an applier's does, and one still at
     work then is cancelled and waited for, logged as `server.cut_off` with its answer's id. What it left, the next
     start settles (M7 of the whole-branch review)."""
     carried = carried or {}

@@ -5,7 +5,6 @@ import fcntl
 import hashlib
 import json
 import os
-import shlex
 import shutil
 import sqlite3
 import stat
@@ -23,18 +22,15 @@ from pathlib import Path
 from agent_inbox.audit import append_audit, audit_body, verify_chain
 from agent_inbox.clock import is_timestamp, parse_ts, ts
 from agent_inbox.config import Config, StatePaths, load_config, new_vapid_key_text, record_factor_helper_sha256
-from agent_inbox.devfleet import askfleet, codexfleet, fakeha, fakepush, fleet, review, wardenfleet
+from agent_inbox.devfleet import askfleet, codexfleet, fakeha, fakepush, fleet, wardenfleet
 from agent_inbox.drain import marker_identity
 from agent_inbox.factor import factor_for, install_helper
-from agent_inbox.gitrepo import GitFailed, empty_tree, git_text, resolve_commit
 from agent_inbox.health import measurements
 from agent_inbox.limits import Switches, make_kill_switch
 from agent_inbox.logrule import log_event, setup_logging
 from agent_inbox.pairing import (PairTicket, awaiting_terminal, code_used_by, confirm_pairing, issue_pair_code,
                                  phone_id, revoke_device, roster)
-from agent_inbox.readers.routerstore import connect_ro
-from agent_inbox.routercopy import DEV_REPO, _hashes, approve, repo_of, router_status
-from agent_inbox.sanitize import WEB_NAME_MOST, pairing_name, sanitize
+from agent_inbox.sanitize import WEB_NAME_MOST, pairing_name
 from agent_inbox.server import AlreadyServing, serve, serving
 from agent_inbox.store import WrongEnvironment, open_ro, open_store, txn
 from agent_inbox.vocab import (PHONE_REVOKED, REFUSALS, REPORT_LINES, GatewayError, error_body,
@@ -42,7 +38,7 @@ from agent_inbox.vocab import (PHONE_REVOKED, REFUSALS, REPORT_LINES, GatewayErr
 
 Handler = Callable[[argparse.Namespace, Config | StatePaths], int]
 QRENCODE_TIMEOUT_S = 10
-# What John types to say yes, when the codes match or to approve a commit; anything else, nothing included, is no
+# What John types to say yes, when the codes match; anything else, nothing included, is no
 CONFIRMATIONS = ("y", "yes")
 
 
@@ -575,7 +571,7 @@ def enable(args: argparse.Namespace, cfg: StatePaths) -> int:
     that fails after its record leaves the switch on as well, recorded as cleared, and its line says so. A
     directory at the path, which nothing here removes, is refused before anything is recorded. Like `disable`, it
     reads no gateway.toml. Return 0 once the switch is off, or when it was off already, and 1 while it stays on; each
-    failure's line names the file. The breaker and the paused paths stay as they are."""
+    failure's line names the file. The breaker stays as it is."""
     path, now = cfg.kill_switch_path, time.time()
     try:
         entry = path.lstat()
@@ -623,7 +619,7 @@ def breaker_reset(args: argparse.Namespace, cfg: Config) -> int:
     no gateway serving: one that serves follows the reset by the count of resets that the store keeps, before it
     next counts anything toward a trip, whether or not it had read the breaker tripped (`Switches`). A
     factor helper refused for its SHA-256 is recorded in the audit as `factor-mismatch`, as `pair` records it. The
-    kill switch and the paused paths stay as they are."""
+    kill switch stays as it is."""
     db = open_store(cfg.store_path, cfg.env)
     try:
         return _breaker_reset(db, cfg)
@@ -652,118 +648,12 @@ def _breaker_reset(db: sqlite3.Connection, cfg: Config) -> int:
     return 0
 
 
-@command("approve-router", "approve a commit of the review's repository as the router copy",
-         (("commit",), {"metavar": "COMMIT", "nargs": "?", "default": "HEAD",
-                        "help": "the commit to approve (default: the HEAD of the review's repository: the conductor's, "
-                                "or in development the stand-in once one stands)"}))
-def approve_router(args: argparse.Namespace, cfg: Config) -> int:
-    """Approve COMMIT as the router copy, as the terminal (design §12.1, §16.0): show the approved copy and the commits
-    and files changed since it, up to COMMIT, ask `Approve <commit>? [y/N]`, and on a yes approve it. Print `approved
-    <commit>` and return 0, or say why not and return 1. The terminal may approve any commit with the six files; the
-    phone only the HEAD that its review shows, while no file's diff is one the sanitizer altered, of which the review
-    here warns. The repository is `routercopy.repo_of`'s: the conductor's, or in development the stand-in for it once
-    `dev-fleet review` has made one, which holds every commit of the conductor's by its id, and whose HEAD is then
-    the commit approved where none is given."""
-    try:
-        repo = repo_of(cfg)
-    except GitFailed as err:  # whether a stand-in stands could not be told: nothing is read in its place
-        print(f"cannot read {cfg.state_dir / DEV_REPO}: {err}", file=sys.stderr)
-        return 1
-    return _approve_commit(cfg, args.commit, repo)
-
-
-def _approve_commit(cfg: Config, rev: str, repo: Path) -> int:
-    """approve-router's dialogue, as the terminal: the commit that `rev` names in `repo`; the router copy's review up
-    to it (`routercopy.router_status`, `_show_review`), and before the first approval the commit itself and its
-    files, or why git could not list it, as when the approved commit is gone from the repository, after which John
-    may approve all the same; `Approve <commit>? [y/N]`; and on a yes the approval
-    (`routercopy.approve`), with `listed_only` false, since the terminal may approve any commit. `approved <commit>`
-    and 0, or why not on stderr and 1."""
-    with closing(open_store(cfg.store_path, cfg.env)) as db:
-        try:
-            commit = resolve_commit(repo, rev)
-        except GitFailed as err:
-            print(f"cannot read {repo}: {err}", file=sys.stderr)
-            return 1
-        if commit is None:
-            print(f"no commit {rev} in {repo}", file=sys.stderr)
-            return 1
-        try:
-            _show_review(router_status(db, cfg, upto=commit), commit, repo)
-        except GitFailed as err:
-            print(f"cannot list the changes since the approved router copy: {err}", file=sys.stderr)
-        try:
-            answer = input(f"Approve {commit}? [y/N] ")
-        except EOFError:
-            answer = ""
-        if answer.strip().lower() not in CONFIRMATIONS:
-            print(f"not approved: {commit}", file=sys.stderr)
-            return 1
-        try:
-            approved = approve(db, cfg, commit, "terminal", time.time(), listed_only=False)
-        except GatewayError as err:  # approved already, or not a commit that may be approved
-            print(error_body(err, cfg.tz)[1]["error"]["reason"], file=sys.stderr)
-            return 1
-        except (GitFailed, OSError) as err:  # nothing is recorded: a copy or a file that could not be written
-            print(f"cannot approve {commit}: {_why(err)}", file=sys.stderr)
-            return 1
-    print(f"approved {approved['commit']}")
-    return 0
-
-
-def _show_review(review: dict, commit: str, repo: Path) -> None:
-    """What approve-router shows before it asks, from C3.2's review: the approved router copy; its drift; the commits
-    since it, up to `commit`, each subject as the sanitizer leaves it; the files changed (the router copy's six); and,
-    last, a warning line when a file's diff is one the sanitizer altered (`diff_altered`), which the phone cannot
-    approve, with the git command that shows it whole (the whole-branch review's finding on gitrepo.py:79): from the
-    approved commit, and in a line of its own from the empty tree for each file that the approved copy lacks, which
-    the review shows whole (ruling Z3). Before the first approval, which has nothing to compare, `commit` itself: its
-    committer time and its subject, as the sanitizer leaves it, and each file at it with its SHA-256 (`_copy_files`),
-    `missing` for one it lacks, so that John sees what he approves (F15 of the whole-branch review)."""
-    approved = review["approved"]
-    if approved is None:
-        print("No router copy is approved yet.")
-        seconds, _, subject = git_text(repo, "log", "-1", "--no-show-signature", "--format=%ct%x09%s", commit,
-                                       "--").removesuffix("\n").partition("\t")
-        print(f"Commit {commit}: {ts(float(seconds))} {sanitize(subject)}")
-        print(f"Files at {commit[:12]}:")
-        for path, digest in _copy_files(repo, commit).items():
-            print(f"  {path} {digest or 'missing'}")
-        return
-    print(f"Approved: {approved['commit']}, {approved['approved_at']} by {approved['approved_by']}")
-    drifted = [kind for kind, drifting in review.get("drift", {}).items() if drifting]
-    if drifted:
-        print(f"Drift: {', '.join(drifted)}")
-    print(f"Commits since, up to {commit}: {len(review['commits'])}")
-    for entry in review["commits"]:
-        print(f"  {entry['commit'][:12]} {entry['at']} {entry['subject']}")
-    changed = [entry["path"] for entry in review["files"] if entry["head_sha256"] != entry["approved_sha256"]]
-    print(f"Files changed: {len(changed)}")
-    for path in changed:
-        print(f"  {path}")
-    altered = [entry for entry in review["files"] if entry["diff_altered"]]
-    whole = [entry["path"] for entry in altered if entry["approved_sha256"] is None]  # diffed from the empty tree
-    altered = [entry["path"] for entry in altered if entry["approved_sha256"] is not None]
-    for since, paths in ((approved["commit"], altered), (empty_tree(repo) if whole else None, whole)):
-        if paths:
-            print(f"Warning: the diff of {', '.join(paths)} holds masked or invisible content, which the phone cannot "
-                  f"approve: read it whole with git -C {shlex.quote(str(repo))} diff --no-ext-diff --no-textconv "
-                  f"{since} {commit} -- {' '.join(shlex.quote(path) for path in paths)}")
-
-
 def _whole(text: str) -> int:
     """A whole number for argparse, else a usage error."""
     try:
         return int(text)
     except ValueError:
         raise argparse.ArgumentTypeError(f"not a whole number: {text!r}") from None
-
-
-def _copy_files(repo: Path, commit: str) -> dict[str, str | None]:
-    """The router copy's six files at `commit`, each by its path, `director/<name>`, with its SHA-256, None for one the
-    commit lacks, and each optional file it holds, `command_judge.py`, `turn_reader.py` and `heartbeat_wake.py`
-    (`routercopy._hashes`), as the first approve-router shows them."""
-    return {f"director/{name}": digest for name, digest in _hashes(repo, commit).items()}
 
 
 def _count(text: str) -> int:
@@ -845,7 +735,7 @@ def noise(args: argparse.Namespace, cfg: Config) -> int:
 def _noise_reports(path: Path, since: float | None) -> list[dict]:
     """The rows of the store's `noise` table at `path`, those made at or after `since` when it is given, oldest
     first, ties in the order they were written; a read-only connection, closed once they are read."""
-    with closing(connect_ro(path)) as db:
+    with closing(open_ro(path)) as db:
         rows = db.execute("SELECT item_id, dedupe_key, location, at FROM noise WHERE ? IS NULL OR at >= ? "
                           "ORDER BY at, rowid", (since, since)).fetchall()
     return [{"item_id": item_id, "dedupe_key": dedupe_key, "location": location, "at": ts(at)}
@@ -903,12 +793,10 @@ def _show_report(got: dict, days: int) -> None:
     print(REPORT_LINES["steward_lines"].format(**got["steward_lines"]))
 
 
-@command("dev-fleet up", "start the development gateway's fixture fleet on its own tmux server, through the approved "
-         "router copy")
+@command("dev-fleet up", "start the development gateway's fixture fleet on its own tmux server")
 def dev_fleet_up(args: argparse.Namespace, cfg: Config) -> int:
     """Start the fixture fleet (`devfleet.fleet.up`) of the development gateway (`--env dev`): its sessions on a tmux
-    server under the state directory's tmux/, its director stores made by the router copy approved at the terminal.
-    Print the fleet's status as one line of JSON and return 0, or say why not on stderr and return 1."""
+    server under the state directory's tmux/. Print the fleet's status as one line of JSON and return 0, or say why not on stderr and return 1."""
     return _dev_fleet(lambda: _print_json(fleet.up(cfg)))
 
 
@@ -1213,13 +1101,11 @@ def dev_fleet_own_call(args: argparse.Namespace, cfg: Config) -> int:
     return _dev_fleet(act)
 
 
-@command("dev-fleet scan", "one pass of the scanner's stand-in: register what the fixture fleet asks through the "
-         "approved router copy, and page it")
+@command("dev-fleet scan", "one pass of the scanner's stand-in: page what the fixture fleet asks")
 def dev_fleet_scan(args: argparse.Namespace, cfg: Config) -> int:
-    """One pass of the scanner's stand-in (`devfleet.fleet.scan`): each question the fixture fleet asks offered to the
-    router copy's own `discord_qna.register`, and the pass that pages them written. Print the router row the copy gave
-    for each question, null for none, as one line of JSON, a list, and return 0, or say why not on stderr and return
-    1."""
+    """One pass of the scanner's stand-in (`devfleet.fleet.scan`): the pass that pages what the fixture fleet asks
+    written. Print the pages, each `{"where", "kind", "question"}`, as one line of JSON, a list, and return 0, or say
+    why not on stderr and return 1."""
     return _dev_fleet(lambda: _print_json(fleet.scan(cfg)))
 
 
@@ -1486,16 +1372,6 @@ def dev_fleet_push(args: argparse.Namespace, cfg: Config) -> int:
                 asyncio.run(fakepush.serve(cfg, args.port))
         return 0
     return _dev_fleet(push)
-
-
-@command("dev-fleet review", "add one commit to development's own stand-in for the conductor's repository, on the "
-         "approved commit, for the router review to show")
-def dev_fleet_review(args: argparse.Namespace, cfg: Config) -> int:
-    """A change for the router review (`devfleet.review.change`; C4.6, CC-94): one commit more in the stand-in under
-    the state directory, on what is approved, and nothing written in the conductor's repository. Print what it made,
-    `{"repo", "base", "parent", "head", "file", "line"}`, as one line of JSON and return 0, or say why not on stderr
-    and return 1."""
-    return _dev_fleet(lambda: _print_json(review.change(cfg)))
 
 
 @command("dev-fleet status", "say which of the fixture fleet's sessions run, read-only")

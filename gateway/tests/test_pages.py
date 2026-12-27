@@ -59,8 +59,6 @@ def test_page_text_is_sanitized():
 def test_gateway_notices():
     n = shape_pipe("scanner-silent", 1, "Scanner has not completed a pass for 5 min", T0, "hera")
     assert (n["id"], n["source"], n["time_sensitive"]) == ("pipe:scanner-silent:1", "pipeline", {"value": True, "how": "health"})
-    r = shape_pipe("router-changed", 2, "Router changed: 3 files, 4 commits · Review", T0, "hera", notice_action="review-router")
-    assert r["time_sensitive"]["value"] is False and r["notice_action"] == "review-router"
 
 def test_missed_menus():
     s = MENU_OPEN
@@ -553,27 +551,21 @@ def test_a_health_notice_is_time_sensitive(check):
     assert (n["id"], n["time_sensitive"]) == (f"pipe:{check}:3", {"value": True, "how": "health"})
 
 
-def test_router_changed_is_the_one_gateway_notice_that_is_not_time_sensitive():
-    n = shape_pipe("router-changed", 1, "Router changed: 3 files, 4 commits · Review", T0, "hera")
-    assert (n["id"], n["time_sensitive"], n["blocking"]["value"]) == (
-        "pipe:router-changed:1", {"value": False, "how": None}, False)
-
-
 def test_a_gateway_notice_is_the_gateways_own_and_names_the_host_it_runs_on():
     n = shape_pipe("scanner-silent", 1, "Scanner has not completed a pass for 5 min", T0, "andoria-08")
     assert (n["asker"]["host"], n["asker"]["title"], n["asker"]["session_id"], n["positron"]) == (
         "andoria-08", "agent-inbox", None, False)  # no session, and nothing of a session's words, is Positron's
 
 
-@pytest.mark.parametrize("action", [None, "review-router"])
-def test_a_notice_may_offer_the_review_of_a_router(action):
-    assert shape_pipe("router-changed", 1, "x", T0, "hera", notice_action=action)["notice_action"] == action
+@pytest.mark.parametrize("action", [None, "undelivered"])
+def test_a_notice_may_offer_what_was_not_delivered(action):
+    assert shape_pipe("not-delivered", 1, "x", T0, "hera", notice_action=action)["notice_action"] == action
 
 
 def test_a_notice_action_outside_c1_1s_list_is_refused_rather_than_sent():
-    for action in ("review", "REVIEW-ROUTER", "", "review-router "):
+    for action in ("review-router", "UNDELIVERED", "", "undelivered "):
         with pytest.raises(ValueError):
-            shape_pipe("router-changed", 1, "x", T0, "hera", notice_action=action)
+            shape_pipe("not-delivered", 1, "x", T0, "hera", notice_action=action)
 
 
 @pytest.mark.parametrize("check,episode", [

@@ -61,8 +61,6 @@ const SEARCH_ASKED = "/v1/history?q=zebra&limit=200";
 const NO_HOLD = 0;
 // How long hera has to record a write, a hold of the device's own before it or none.
 const RECEIPT_WAIT_MS = HOLD_S * 1_000 + RECORDED_WAIT_MS;
-// How long hera has to answer the review's read, which runs git.
-const REVIEW_WAIT_MS = 30_000;
 // The test of the calls pairs a browser, waits for the fleet and ends once a pane holds its answer.
 const CALLS_TEST_MS = 300_000;
 
@@ -201,12 +199,8 @@ test("anApiCallIsNeverServedFromTheCache", async ({ fresh, guard, browserName },
   expect([found.request().method(), found.status(), found.fromServiceWorker()]).toEqual(["GET", 200, false]);
   await expect(page.getByTestId("history")).toHaveAttribute("data-searching", "true");
 
-  // Health, which asks nothing of its own, and the review, pushed over it.
+  // Health, which asks nothing of its own.
   await openHealth(page);
-  await page.getByTestId("review-open").click();
-  await expect(page.getByTestId("review")).toBeVisible();
-  expect(await reached(seen, "GET", "/v1/router", REVIEW_WAIT_MS)).toEqual([200]);
-  await page.getByTestId("review-back").click();
   await expect(page.getByTestId("health")).toBeVisible();
 
   // Settings, whose push block asks hera for this browser's state where the browser has web push at all.
@@ -226,7 +220,7 @@ test("anApiCallIsNeverServedFromTheCache", async ({ fresh, guard, browserName },
 
   // No answer to any call came from a worker, every read was answered 200 to its end, and the cache is what it was.
   expect(api.stop(), "the calls to hera that a worker answered").toEqual([]);
-  for (const path of ["/v1/sync", "/v1/stream", "/v1/history", "/v1/router", "/v1/fleet"]) expect(await reached(seen, "GET", path), "the answers to GET " + path).toEqual([200]);
+  for (const path of ["/v1/sync", "/v1/stream", "/v1/history", "/v1/fleet"]) expect(await reached(seen, "GET", path), "the answers to GET " + path).toEqual([200]);
   const after = await cacheContents(page);
   expect(after).toEqual(before);
   expect(after.flatMap((cache) => cache.paths).filter((path) => API.test(path)), "the paths of the API in the worker's cache").toEqual([]);
