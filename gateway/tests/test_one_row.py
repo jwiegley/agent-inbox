@@ -165,6 +165,18 @@ def test_a_question_that_the_scanner_pages_is_not_shown_before_a_reading_newer_t
     assert shown(ctx) == [ID] and len(open_items(ctx.db)) == 1
 
 
+@pytest.mark.parametrize("named", [{"question_id": "0123456789ab"}, {"discussion_id": "9a8b7c6d5e4f3a2b1c0d9e8f"}])
+def test_a_page_that_names_a_row_no_store_holds_never_stands_beside_the_calls_own_item(tmp_path, named):
+    from tests.test_piasks import BOX_PAGE
+    ctx, engine = engine_of(tmp_path)
+    page = {**BOX_PAGE, **named}                                     # (CC-276)
+    scanned(ctx, engine, T0 + 100, NONE, 1, page, read_at=T0)        # read before the page was seen: says nothing
+    assert shown(ctx) == []
+    scanned(ctx, engine, T0 + 105, pending(), 2, page)
+    scanned(ctx, engine, T0 + 160, NONE, 3, page)                    # answered, and paged by a pass begun before that
+    assert shown(ctx) == [ID] and open_items(ctx.db) == []
+
+
 def test_a_question_that_the_scanner_pages_on_a_host_not_read_for_five_minutes_is_not_held_back(tmp_path):
     from tests.test_piasks import NEXT_PAGE, PROSE
     far = {SID: dataclasses.replace(PROSE, host="clio", remote="clio")}

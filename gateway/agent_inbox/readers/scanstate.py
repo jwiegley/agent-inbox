@@ -184,12 +184,15 @@ def _session_ids(raw: object) -> dict[str, str]:
 def _page(item: dict, session_ids: dict[str, str]) -> Page:
     """The page for `item`, keyed as `deliver_attention` keys it: by the session's identity and the item itself, or for
     an item that carries an `observation_id`, a question the scanner held unverified, by its `where`, `kind` and
-    `observation_id` alone, so that the page keeps its key while the held text and ids under it change. A held key's
+    `observation_id` alone, so that the page keeps its key while the held text and ids under it change. A `question_id`
+    or a `discussion_id`, by which the scanner names the row that Discord had of a question, is left out of what is
+    hashed: a question that gains or loses one between two passes is one page still (CC-276). A held key's
     item carries its hold's `since`, hashed as the text it is and never parsed, so that each hold is a page of its
     own (C8.10). Its owner is the session whose location its `where` is or lies under (`_owner`)."""
     where = item["where"]
     identity = session_ids.get(where, "")
-    keyed = {name: item[name] for name in ("where", "kind", "observation_id")} if item.get("observation_id") else item
+    keyed = ({name: item[name] for name in ("where", "kind", "observation_id")} if item.get("observation_id")
+             else {name: value for name, value in item.items() if name not in ("question_id", "discussion_id")})
     key = dedupe_key(identity, keyed)
     return Page(key, "page:" + key[:32], where, host_of(where), item["kind"], item["detail"], identity,
                 item.get("question_id") or None, item.get("discussion_id") or None, _owner(where, session_ids))

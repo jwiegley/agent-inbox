@@ -498,9 +498,9 @@ def test_a_q_line_in_another_pane_is_that_panes_question_and_a_steward_unread_gi
                                 state=view(1, questions=[*RAW["questions"], elsewhere]))).tick())
     ids = [item["id"] for item in open_items(ctx.db)]
     assert not any(i.startswith("stq:") for i in ids) and "page:f6ada6777b195f3ed973acc30ef07cbe" not in ids
-    (paged,) = [item for item in open_items(ctx.db) if item["native"]["location"] == "local/ares-pipeline"
-                and item["kind"] == "poll"]
-    assert paged["ask"] == LINE and paged["source"] == "menu"
+    paged = [item for item in open_items(ctx.db) if item["native"]["location"] == "local/ares-pipeline"
+             and item["kind"] == "poll"]
+    assert [item["ask"] for item in paged] == [RAW["questions"][0]["question"], LINE] and paged[1]["source"] == "menu"
 
 def test_a_steward_question_the_shaper_refuses_is_logged_and_the_rest_go_on(tmp_path, caplog):
     caplog.set_level(logging.INFO, logger="agent_inbox")
@@ -516,12 +516,14 @@ def test_a_steward_question_the_shaper_refuses_is_logged_and_the_rest_go_on(tmp_
 
 # Pages (§8.2).
 
-def test_pages_are_read_from_a_new_pass_only_and_one_in_a_discussion_is_its_chats(tmp_path):
+def test_pages_are_read_from_a_new_pass_only_and_one_whose_row_is_read_is_that_rows(tmp_path):
     ctx = make_ctx(tmp_path)
     bound = {"question": "Which of the two archive layouts should I keep?", "status": "waiting",
              "where": "local/ingest-worker-3", "discussion_id": "9a8b7c6d5e4f3a2b1c0d9e8f"}
-    fake = FakeSources(now=T0, router_rows=[], sessions=SESSIONS, stewards={}, hosts=LISTED_HOSTS,
+    fake = FakeSources(now=T0, router_rows=[RouterRow(**router_row(status="recorded"))], discussions=chat_parts(),
+                       sessions=SESSIONS, stewards={}, hosts=LISTED_HOSTS,
                        state=view(1, questions=[*RAW["questions"], bound]))
+    fake.discussion_rows[0][0] = dataclasses.replace(fake.discussion_rows[0][0], identity={})  # its chat is not made
     run(Engine(ctx, fake).tick())
     assert [item["id"] for item in open_items(ctx.db)] == []
     fake.state_changed = True
@@ -1771,6 +1773,49 @@ def test_a_done_chat_comes_back_with_the_next_prose_question(tmp_path):
         "open", "rest", None, "john", False)
     assert back["ask"] == "Which of the two paths should the fixture store keep?"
     assert len(agent_messages(fleet.ctx, back["id"])) == 2
+
+
+# A page that names a router card or a discussion which no store of the gateway's holds (CC-276): a page like any other.
+
+NAMED = [{"question_id": "0123456789ab"}, {"discussion_id": "9a8b7c6d5e4f3a2b1c0d9e8f"}]
+
+@pytest.mark.parametrize("named", NAMED)
+@pytest.mark.parametrize("unread", [False, True])
+def test_a_question_that_names_a_row_no_store_holds_is_in_its_sessions_chat_once(tmp_path, named, unread):
+    fleet = ProseFleet(tmp_path)
+    if unread:  # neither store can be read
+        made = fleet.sources
+        def sources(questions):
+            fake = made(questions)
+            fake.router_rows = fake.discussion_rows = None
+            return fake
+        fleet.sources = sources
+    fleet.tick([{**PROSE_PAGE, **named}])
+    chat = get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")
+    assert (chat["state"], chat["stream"], chat["ask"]) == ("open", "rest", PROSE_ASK)
+    fleet.tick([PROSE_PAGE])  # the scanner names the row no more, and names it again: the one question throughout
+    fleet.tick([{**PROSE_PAGE, **named}])
+    assert prose_chat(fleet) == ("open", "rest", 1)
+    fleet.tick([])
+    assert prose_chat(fleet)[:2] == ("resolved_elsewhere", None)  # and it leaves with its question
+
+@pytest.mark.parametrize("tool", ["claude", "codex"])
+@pytest.mark.parametrize("question,substate,source", [
+    ("Which store?", "interactive-menu", "menu"),
+    ("Bash command\n\n  rm -rf build\n\nDo you want to proceed?", None, "permission")])
+def test_a_menu_and_a_permission_dialog_that_name_a_card_no_store_holds_are_page_items(
+        tmp_path, tool, question, substate, source):
+    fleet = ProseFleet(tmp_path, {PROSE_SESSION: dataclasses.replace(DEV_PROSE, tool=tool, substate=substate)})
+    page = {**PROSE_PAGE, "question": question}
+    fleet.tick([{**page, "question_id": "0123456789ab"}])
+    (item_id,) = open_ids(fleet.ctx)
+    item = get_item(fleet.ctx.db, item_id)
+    assert (item_id[:5], item["source"], item["stream"], item["marks"]["needs_pane"][:22]) == (
+        "page:", source, "blocking", "Answer at the terminal")
+    fleet.tick([page])
+    assert list(open_ids(fleet.ctx)) == [item_id]
+    fleet.tick([])
+    assert not open_ids(fleet.ctx) and get_item(fleet.ctx.db, item_id)["reason"]["code"] == "question_gone"
 
 
 # The same prose question asked again (CC-9). A page's key is its session and its text, so a session that ends each

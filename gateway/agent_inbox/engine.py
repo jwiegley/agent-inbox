@@ -16,7 +16,8 @@ Registration is slice 1's rows of §4.3, as this module decides them; withdrawal
   to 8).
 - A Questions row with rung `john`, and a Q line paged from a steward's own conductor session, are that steward's
   question (row 11, §12.4 B).
-- Each page of a new pass that no router row, discussion or steward holds is a `page:` item (§8.2), shaped with its
+- Each page of a new pass that no steward holds, nor a router row or an open discussion that this tick's snapshot
+  has (CC-276), is a `page:` item (§8.2), shaped with its
   owner's session, the one whose location the page's `where` is or lies under; a stale steward STATUS page, and an
   error at a steward's conductor, with that steward's own conductor session. But a prose question whose session the
   catalog or the scanner's record names is a message of that session's chat, once for each asking of its page key,
@@ -1032,8 +1033,9 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
     # Pages (§4.3 rows 7, 8, 10, 13 and 14; §8.2).
 
     def _register_pages(self, snap: Snapshot) -> None:
-        """Each page of the pass just read that is no one else's: a page with a `question_id` is the router's card, one
-        with a `discussion_id` is in its session's chat, and a steward's Q line is that steward's question. A page is
+        """Each page of the pass just read that is no one else's: a steward's Q line is that steward's question, and a
+        page that names a router card or a discussion is that row's while this tick's snapshot holds it, and a page
+        like any other where it does not (CC-276). A page is
         shaped with the catalog's row of its owner, the session whose location its `where` is or lies under
         (`Page.owner`), so that an error at a session's `/restart`, `/attach` or `direct-` step, which the scanner keys
         with no session, is Positron's as that session is (the whole-branch review's F10); a stale steward STATUS page,
@@ -1073,6 +1075,8 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
         key and no word of the session's. A chat that an earlier gateway left standing on such a page leaves by
         rule 11, as asking nothing (`currency.asks`)."""
         p = snap.state.pass_result
+        held_rows = {row.id for row in snap.router_rows or ()} | {
+            discussion.id for discussion in (snap.discussions or ((), ()))[0] if discussion.state in ACTIVE}
         clean = _clean_passes(self.ctx.db)
         self._pages_wait = False
         listed: set[tuple[str, str]] = set()  # the pass's pages of a named session, as session and key
@@ -1086,7 +1090,7 @@ class Engine(Withdrawal, Declared, Currency, NativeAsks):
                     if page.key not in self._local_only:
                         log_event("page.local_only", item=page.item_id)
                     continue
-                if page.question_id or page.discussion_id or _steward_question_page(page) is not None:
+                if _steward_question_page(page) is not None or {page.question_id, page.discussion_id} & held_rows:
                     continue
                 stored = get_item(self.ctx.db, page.item_id)
                 steward = steward_of(page)
@@ -1808,9 +1812,8 @@ def _steward_session(name: str, sessions: dict[str, Session]) -> Session | None:
 def _steward_question_page(page: Page) -> tuple[str, QLine] | None:
     """(the steward, the line) for a page of a steward's question: a question paged from the steward's own conductor
     session, `local/conductor-<steward>`, whose text, its escape sequences stripped, is a Q line (§4.3 row 11; UX-7,
-    SEC-5). A Q line in any other pane is that pane's question, and a page that the router or a discussion holds is
-    theirs: None for each."""
-    if page.kind != "question" or page.question_id or page.discussion_id:
+    SEC-5). A Q line in any other pane is that pane's question: None."""
+    if page.kind != "question":
         return None
     pane = _STEWARD_PANE.fullmatch(page.where)
     line = None if pane is None else parse_q_line(strip_ansi(page.detail))

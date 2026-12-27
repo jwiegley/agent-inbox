@@ -97,12 +97,12 @@ def test_dedupe_key_escapes_non_ascii_as_the_scanner_does():
     item = {"where": "local/x", "kind": "error", "detail": "caf\u00e9 \u2603"}
     assert dedupe_key("", item) == "19902fe05642b972bc0c9039fc478cfc8ec93a523db11da347dd47300eca9b25"
 
-def test_a_question_keeps_its_discussion_id():
-    (page,) = pages_of(**{**NO_PAGES, "questions": [question(discussion_id="9a8b7c6d5e4f3a2b1c0d9e8f")]})
-    assert (page.question_id, page.discussion_id) == (None, "9a8b7c6d5e4f3a2b1c0d9e8f")
-    item = {"where": "local/ares-pipeline", "kind": "question", "detail": "Shall I go on?",
-            "discussion_id": "9a8b7c6d5e4f3a2b1c0d9e8f"}
-    assert page.key == dedupe_key(ARES, item)
+@pytest.mark.parametrize("named", [{"question_id": "2b3b5c56de32"}, {"discussion_id": "9a8b7c6d5e4f3a2b1c0d9e8f"}])
+def test_a_question_has_one_key_whether_or_not_the_scanner_names_a_card_or_a_discussion_of_it(named):
+    (page,) = pages_of(**{**NO_PAGES, "questions": [question(**named)]})
+    assert (page.question_id, page.discussion_id) == (named.get("question_id"), named.get("discussion_id"))
+    (bare,) = pages_of(**{**NO_PAGES, "questions": [question()]})
+    assert page.key == bare.key and page.item_id == bare.item_id
 
 @pytest.mark.parametrize("empty", ["", None])
 def test_an_empty_id_is_no_part_of_the_item(empty):
