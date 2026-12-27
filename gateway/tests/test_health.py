@@ -309,6 +309,18 @@ def test_the_breaker_notice_is_raised_at_the_trip_and_cleared_once_the_breaker_i
     assert notices(ctx) == {} and get_item(ctx.db, "pipe:breaker:1")["state"] == "cleared"
 
 
+def test_a_notice_about_the_approved_copy_that_an_earlier_gateway_left_open_is_cleared(tmp_path):
+    ctx = make_ctx(tmp_path)
+    for name in ("router-changed", "router-drift"):  # as that gateway stored them
+        stored(ctx, f"pipe:{name}:1", kind="notice", source="pipe", notice_action="review-router")
+        ctx.db.execute("INSERT INTO checks (name, episode, open, opened_at, cleared_at) VALUES (?, 1, 1, ?, NULL)",
+                       (name, T0))
+    assert sorted(notices(ctx)) == ["pipe:router-changed:1", "pipe:router-drift:1"]
+    check(Health(ctx), T0 + 5)
+    assert notices(ctx) == {} and Notices(ctx).open_checks() == set()
+    assert get_item(ctx.db, "pipe:router-changed:1")["reason"]["code"] == "cleared"
+
+
 def test_a_trip_rolled_back_with_its_request_leaves_no_notice_and_one_that_cannot_be_written_fails_no_trip(
         tmp_path, caplog, monkeypatch):
     caplog.set_level(logging.INFO, logger="agent_inbox")

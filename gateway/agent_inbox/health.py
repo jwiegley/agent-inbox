@@ -366,8 +366,8 @@ class Health:
         self._sources = {"state_json": snapshot.state_source, "stewards": _stewards_source(snapshot.stewards)}
         for name, check in (("snapshot", self._read_for_snapshot), ("scanner-silent", self._scanner_silent),
                             ("host", self._unreachable_hosts), ("pi-unread", self._pi_unread),
-                            ("breaker", self._breaker),
-                            ("roster-unseen", self._unseen_devices)):
+                            ("breaker", self._breaker), ("roster-unseen", self._unseen_devices),
+                            ("retired", self._retired)):
             try:
                 check(snapshot, now)
             except Exception as error:
@@ -527,6 +527,12 @@ class Health:
             self.notices.open("roster-unseen", now, name=", ".join(unseen))
         else:
             self.notices.clear("roster-unseen", now)
+
+    def _retired(self, snap: Snapshot, now: float) -> None:
+        """Clear a notice about the approved copy that an earlier gateway left open: no check watches it since CC-276,
+        and the review it asks for is gone."""
+        for check in ("router-changed", "router-drift"):
+            self.notices.clear(check, now)
 
 
 # The measurements (§16.1, "Measurement from the first day").
