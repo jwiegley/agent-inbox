@@ -40,7 +40,7 @@ import { objectOf } from "./support/digest";
 import { readEnv } from "./support/env";
 import { typedIn } from "./support/fleet";
 import { uniqueName } from "./support/gateway";
-import { ACT_WAIT_MS, alter, backToTheStream, dump, live, member, open, openStream, option, ROW_WAIT_MS, rowOf, watch, WRITE_WAIT_MS } from "./support/page";
+import { ACT_WAIT_MS, alter, backToTheStream, dump, live, member, open, openStream, option, ROW_WAIT_MS, rowOf, setVisibility, watch, WRITE_WAIT_MS } from "./support/page";
 import type { Watched } from "./support/page";
 import { movedSince, outsideTheWindow, SCANNER_SILENT, standsAtRest, unheardFreshness } from "./support/parity";
 
@@ -332,6 +332,42 @@ test("theQuickRepliesEditorKeepsHisList", async ({ fresh, guard, browserName }) 
   expect(await keptReplies(page)).toEqual([EDITED_REPLY]);
   // Settings as it was opened, and as the load after it drew it.
   await takeSettingsReports(guard, browserName, 2);
+});
+
+// CC-278's review, on the phone projects. The page takes the focus from an item's box as it is put away (src/ui/textFocus.ts), and a blur fires a
+// field's `change`, by which this editor keeps a text and takes away a reply with none. So Settings' fields are left out of it: a reply emptied to
+// type it anew stands after another app was in front, and after a tap on its field.
+test("onAPhoneAQuickReplyEmptiedStandsAfterThePageWasPutAway", async ({ fresh, guard, browserName }, info) => {
+  test.skip(!info.project.name.endsWith("-phone"), "the phone projects: a keyboard on the screen");
+  test.setTimeout(SETTINGS_TEST_MS);
+  const { page } = await ownDevice(fresh, "emptied"), size = page.viewportSize();
+  if (size === null) throw new Error("the window has no size");
+  await openSettings(page);
+  await page.getByTestId("reply-new").fill(FIRST_REPLY);
+  await page.getByTestId("reply-add").click();
+  await expect.poll(() => keptReplies(page), { timeout: WRITE_WAIT_MS }).toEqual([FIRST_REPLY]);
+  const field = page.getByTestId("reply-field");
+  await field.tap();
+  await expect(field).toBeFocused();
+  // A window as short as a phone's keyboard leaves it stands in for the keyboard (typed-reply.spec.ts), with which he empties the field.
+  await page.setViewportSize({ width: size.width, height: 480 });
+  await expect(page.locator(":root")).toHaveAttribute("data-keyboard", "open");
+  await field.selectText();
+  await field.press("Backspace");
+  await expect(field).toHaveValue("");
+  const stands = async (when: string): Promise<void> => {
+    await page.waitForTimeout(NOTHING_WRITTEN_MS);
+    expect([await shownReplies(page), await keptReplies(page)], when).toEqual([[""], [FIRST_REPLY]]);
+  };
+  await setVisibility(page, "hidden");
+  await stands("the page is put away");
+  await setVisibility(page, "visible");
+  await page.setViewportSize(size);
+  await expect(page.locator(":root")).not.toHaveAttribute("data-keyboard");
+  await stands("the page is shown again");
+  await field.tap();
+  await stands("he taps the field again");
+  await takeSettingsReports(guard, browserName, 1);
 });
 
 // John, 2026-12-09 (J200): "This is the text for the "why" question, although it should be customizable in the Settings".

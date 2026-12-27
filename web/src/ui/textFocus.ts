@@ -23,14 +23,20 @@
 //   here: the browser puts the caret where he tapped.
 //
 // A box that takes keys while no keyboard is on the screen has a hardware
-// keyboard, and is left alone. Its words are kept in every case: a blur
-// takes none. Where the device has a mouse or a trackpad, as a Mac, nothing
-// here does anything.
+// keyboard, and is left alone. So is every box but an item's and a chat's
+// (`WATCHED`): a blur fires a field's `change`, by which Settings keeps what
+// its fields hold, and a quick reply he had emptied to type it anew went as
+// he turned to another app. An item's box and a chat's composer keep their
+// words as he types them and hear no `change`. Where the device has a mouse
+// or a trackpad, as a Mac, nothing here does anything.
 import { hasKeys } from "../ports";
 import { isTextField } from "./viewport";
 
 // How long a box has the focus before a tap on it is read as one that found no keyboard: a keyboard takes up to 0.6 s to come.
 export const RAISE_MS = 1_000;
+
+// Where the boxes stand from which the watch takes the focus: an item's screen, its sheets with it, and a chat's.
+const WATCHED = ".item, .chat";
 
 // Whether the page may give a text box the focus now. `active` is whether the browser counts a gesture of his as under way, undefined where it does not say.
 export function mayFocus(p: { touch: boolean; hidden: boolean; active: boolean | undefined } = {
@@ -50,7 +56,7 @@ export interface FocusEventSeen { readonly type: string; readonly timeStamp: num
 
 // What the watch needs of the page, so that a test can stand in for it.
 export interface FocusPage {
-  // The element that has the focus.
+  // The element that has the focus, where it stands in a screen that the watch is for (`WATCHED`); else null.
   focused(): { tagName: string; type?: string; isContentEditable?: boolean; blur(): void } | null;
   // Whether a keyboard stands on the screen, as the root says of itself (viewport.ts).
   keyboard(): boolean;
@@ -59,7 +65,7 @@ export interface FocusPage {
 }
 
 const browserPage: FocusPage = {
-  focused: () => (document.activeElement instanceof HTMLElement ? document.activeElement : null),
+  focused: () => (document.activeElement instanceof HTMLElement && document.activeElement.closest(WATCHED) !== null ? document.activeElement : null),
   keyboard: () => document.documentElement.getAttribute("data-keyboard") === "open",
   hidden: () => document.visibilityState === "hidden",
   // Not in the capture phase: a chat's screen hears the press first, by which it knows that John writes on (core/chat/writing.ts).

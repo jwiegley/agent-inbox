@@ -96,5 +96,8 @@ describe("a text box's focus on a touch screen", () => {
     end();
     expect(touch.heard.size).toBe(0);
     expect(readText("src/ui/App.tsx")).toContain("useEffect(() => watchTextFocus(), []);");
+    // An item's boxes and a chat's alone: a blur would have a field of Settings keep, or take away, what it holds. In a browser: e2e/settings.spec.ts.
+    expect(readText("src/ui/textFocus.ts")).toContain('const WATCHED = ".item, .chat";');
+    expect(readText("src/ui/textFocus.ts")).toContain("document.activeElement.closest(WATCHED) !== null ? document.activeElement : null)");
   });
 });
