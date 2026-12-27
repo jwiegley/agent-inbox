@@ -456,7 +456,8 @@ test("Pi broker: on a phone Submit custom response gives its box the focus insid
     });
     await control.tap();
     await expect(field).toBeFocused();
-    expect(await page.evaluate(() => Reflect.get(window, "__afterClick")), "what has the focus as the click's task ends").toBe("TEXTAREA");
+    // Written once, by the task after the click's, which may come after the test's own look.
+    await expect.poll(() => page.evaluate(() => Reflect.get(window, "__afterClick") as unknown), { message: "what has the focus as the click's task ends" }).toBe("TEXTAREA");
     expect(await field.evaluate((element) => getComputedStyle(element).fontSize)).toBe("16px");
     await setVisibility(page, "hidden");
     await waitedOut(page, SETTLE_MS);
