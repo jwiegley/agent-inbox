@@ -9,9 +9,9 @@
 //
 // - From a row, its last act under a pointer that hovers and in the phone's
 //   swipe: every row of the session is gone in the one drawing of the press,
-//   no other row with them; what the session asks under the flag is no row;
-//   the session has the mark in the Fleet; and the toggle on its own screen
-//   takes the flag off, when what still waits is a row again.
+//   no other row with them; the session has the mark in the Fleet; and the
+//   toggle on its own screen takes the flag off, when what still waits is a
+//   row again.
 // - From an item's screen, at the end of its head's first line, where it
 //   moves nothing, and by S: on to the next item, and Undo brings back the
 //   item and its row.
@@ -22,10 +22,8 @@
 //   hold, and `Unflag` there takes it back.
 // - He answers the session's question at its terminal, or a session at rest
 //   goes on by itself: the flag goes by what the agent then says (J275), and
-//   the session's next question is a row. dev-prose keeps its
-//   flag as it asks, since hera reads no record of its and no listing
-//   shows it at work then: what it asks under it stands for what a turn
-//   that ran at the press asks yet.
+//   the session's next question is a row. What a turn that ran at the press
+//   still says clears nothing (gateway/tests/test_flagged.py).
 // - No button of the page sends a flagged session anything (J274): its
 //   question offers no answer, on its own screen, over its chat and in a
 //   window that had it open; hera refuses a page that has not heard of the
@@ -130,7 +128,7 @@ async function listsDrawn(page: Page): Promise<() => Promise<string[][]>> {
   });
 }
 
-test("aFlagOnARowTakesEveryRowOfItsSessionAtOnceAndWhatItAsksNextUntilHeTakesItOff", async ({ fresh }, info) => {
+test("aFlagOnARowTakesEveryRowOfItsSessionAtOnceUntilHeTakesItOff", async ({ fresh }, info) => {
   test.setTimeout(FLAG_TEST_MS);
   const phone = isPhone(info), seen = watch(fresh);
   openForm(MENU);
@@ -161,11 +159,7 @@ test("aFlagOnARowTakesEveryRowOfItsSessionAtOnceAndWhatItAsksNextUntilHeTakesItO
     await flagTaken(page, seen, poll);
     expect(seen.bodies("POST", flagsOf(poll))).toEqual([{ write_id: expect.stringMatching(WRITE_ID), given_at: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/), hold_ms: HOLD_S * 1_000 }]);
 
-    // Under the flag the session asks something new. hera sends it to the page, which keeps every item she gives it; and it is no row.
-    const words = "Is the second bench free for " + info.project.name + "?";
-    later(PROSE, words);
-    scan();
-    await expect.poll(async () => (await dump(page)).includes(words), { message: "the page has what the session asked under the flag", timeout: ROW_WAIT_MS }).toBe(true);
+    // Nothing of the session is drawn while the flag stands.
     await page.waitForTimeout(1_000);
     const lists = await drawn();
     expect(lists.slice(0, 2), "both rows go in the one drawing of his press, and no other row with them").toEqual([before, rest]);
@@ -187,9 +181,9 @@ test("aFlagOnARowTakesEveryRowOfItsSessionAtOnceAndWhatItAsksNextUntilHeTakesItO
     standing = false;
     expect(seen.bodies("POST", "/v1/sessions/" + session + "/flag")).toEqual([{ flagged: false, write_id: expect.stringMatching(WRITE_ID) }]);
 
-    // What still waits is a row again, on both pages: the chat, with what the session asked meanwhile.
+    // What still waits is a row again, on both pages: the poll and the chat.
     await toTheStream(page);
-    for (const one of [page, other]) await expect(rowOf(one, chatId)).toContainText(words, { timeout: ROW_WAIT_MS });
+    for (const one of [page, other]) for (const id of [poll, chatId]) await expect(rowOf(one, id)).toBeVisible({ timeout: ROW_WAIT_MS });
   } finally {
     await other.close();
     if (standing) await unflagged(page, PROSE);

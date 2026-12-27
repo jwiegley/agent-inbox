@@ -319,11 +319,11 @@ test("row7AProseQuestionsChat", async ({ fresh }) => {
   expect(posted(seen)).toHaveLength(1);
 });
 
-// A send that hera refuses with a switch's 503, the answer the test's own: the path's pause for a router that
-// changed (C11.1's `router_drift`), as hera words it since J99 (vocab.py's REFUSALS). Its reason reads whole by the
-// field, the field keeps the text, and since the pause does not end by itself the reason stands there with Send off,
-// in this chat and in the next one opened, before a word is typed.
-const DRIFT_REASON = "This cannot be sent from the inbox: the director's router is not approved on hera. Use the session's terminal.";
+// A send that hera refuses with a switch's 503, the answer the test's own: the breaker, tripped (C11.1's
+// `breaker_tripped`), as hera words it (vocab.py's REFUSALS). Its reason reads whole by the field, the field keeps
+// the text, and since the breaker does not reset by itself the reason stands there with Send off, in this chat and
+// in the next one opened, before a word is typed.
+const BREAKER_REASON = "Answers paused: too many in a short time. Reset it at hera's terminal: agent-inbox breaker reset.";
 
 test("aSendHeraRefusesReadsItsReasonByTheField", async ({ fresh, guard }) => {
   const { page, seen } = await ownDevice(fresh, 0);
@@ -333,12 +333,12 @@ test("aSendHeraRefusesReadsItsReasonByTheField", async ({ fresh, guard }) => {
   await page.route("**/v1/chats/*/messages", async (route) => {
     if (route.request().method() !== "POST") return route.fallback();
     await route.fulfill({ status: 503, contentType: "application/json",
-      body: JSON.stringify({ error: { code: "router_drift", reason: DRIFT_REASON, args: { path: "conductor" }, retry_after_s: null } }) });
+      body: JSON.stringify({ error: { code: "breaker_tripped", reason: BREAKER_REASON, args: {}, retry_after_s: null } }) });
   });
   await say(page, REFUSED_TEXT);
   await expect.poll(() => answered(seen), { timeout: WRITE_WAIT_MS }).toEqual([503]);
   // The reason stands by the field, once, and the text is John's still.
-  await expect(standing).toHaveText(DRIFT_REASON);
+  await expect(standing).toHaveText(BREAKER_REASON);
   await expect(standing).toBeVisible();
   await expect(page.getByTestId("chat-line")).toHaveText("");
   await expect(composer).toHaveValue(REFUSED_TEXT);
@@ -352,7 +352,7 @@ test("aSendHeraRefusesReadsItsReasonByTheField", async ({ fresh, guard }) => {
   await expect(send).toBeDisabled();
   await expect(send).toHaveAttribute("aria-describedby", "chat-standing");
   await page.waitForTimeout(NOTHING_SENT_MS);
-  await expect(standing).toHaveText(DRIFT_REASON);
+  await expect(standing).toHaveText(BREAKER_REASON);
   expect(posted(seen)).toHaveLength(1);
   expect(takeLines(guard, UNAVAILABLE_LINE)).toBe(1);
 });
