@@ -145,6 +145,7 @@ import type { ChatTaker, ItemKeyState, KeyTaker } from "../keys";
 import { lastHand } from "../look/hand";
 import { menuKeys } from "../look/menuKeys";
 import { flag } from "../side/SessionRow";
+import { mayFocus, showField, writesInPanel } from "../textFocus";
 import { AnswerBar } from "./AnswerBar";
 import type { BarActions, Boxes, TypedField } from "./AnswerBar";
 import { ConditionSheet } from "./ConditionSheet";
@@ -351,13 +352,29 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // does not fit its pane (core/item/layout.ts). Read of the screen's own
   // parts after each drawing, before it is painted, and whenever the pane's
   // height or the type changes with no drawing (itemFit.ts).
-  const flow = useSignal(false);
+  //
+  // But not while he writes in the panel's field (the caret in it, on the
+  // item it was laid out for): a phone's keyboard takes half the pane, and
+  // the panel that then moved into what scrolls, or out of it, was drawn
+  // anew, its field with it, so that the keyboard went as it came (CC-278).
+  // The item is read of the pane, which names it: the watch keeps the `fit`
+  // of the drawing that began it, and the pass may have moved on since.
+  const flow = useSignal(false), flows = flow.value, fitted = useRef<string | undefined>(undefined);
   const fit = (): void => {
-    const pane = root.current, box = scroller.current;
+    const pane = root.current, box = scroller.current, laid = pane?.dataset["item"];
+    if (pane !== null && fitted.current === laid && writesInPanel(pane)) return;
+    fitted.current = laid;
     flow.value = pane !== null && box !== null && flowsNow(pane, box, flow.peek());
   };
   useLayoutEffect(fit);
-  useEffect(() => (root.current === null ? undefined : watchFit(root.current, fit)), [current, covered]);
+  useEffect(() => {
+    const pane = root.current;
+    if (pane === null) return undefined;
+    return watchFit(pane, () => {
+      fit();
+      showField(pane);
+    });
+  }, [current, covered]);
   // What he reads stays where he scrolled it while the bar he saw is put in its place, kept (`view.kept`, below):
   // the panel's bar is taken out and the kept one put in, and WebKit, as its numbers say, lays the screen out
   // between the two, the panel its padding tall and what scrolls as much taller (a review 804 px long in a
@@ -470,9 +487,11 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // And the field of the box that stands at once on a question of a series that only his words answer (CC-246) is found as it is, for R and for
   // Escape, which leaves it.
   const fieldOf = (): HTMLTextAreaElement | null => root.current?.querySelector<HTMLTextAreaElement>('textarea[data-testid="bar-text"], [data-testid="direct-text"][data-alone] textarea') ?? null;
-  useEffect(() => {
-    if (typed === null || shownId === null || covered || fieldOf() === null || !session.fieldAsked.take(shownId)) return;
-    fieldOf()?.focus();
+  // It takes it in the commit that draws it, inside his press, so that a phone raises its keyboard for it, and only so on a touch screen
+  // (textFocus.ts; CC-278); and not in a drawing whose panel is about to move, whose field goes with it (`flow`): the next one has it.
+  useLayoutEffect(() => {
+    if (typed === null || shownId === null || covered || fieldOf() === null || flows !== flow.peek() || !session.fieldAsked.take(shownId)) return;
+    if (mayFocus()) fieldOf()?.focus();
   });
   // A word that the screen never took while it showed the item is let go when it shows that item no longer, so that a later opening gives no focus unasked.
   useEffect(() => () => {
@@ -576,14 +595,17 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   // takes the focus at its field, or at its first control where it has no field yet, under the same rule. But not the box
   // of a question of a series that only his words answer (CC-246), which stands there at once by no press of his on it, and
   // has no bar to go back to (`wordsAlone`, that question's bar): its question has the focus, and R gives it to the field.
+  // It is given in the commit that draws the box, inside his press, so that a phone raises its keyboard; and on a touch screen a field
+  // takes it only so (textFocus.ts; CC-278): the box is drawn anew each time the page is hidden, by no press of his.
   const opened = view?.opened ?? null, offers = view?.screen?.bar.type === "options" ? view.screen.bar : null;
   const wordsAlone = opened === "custom" && offers?.buttons.length === 0 ? offers : null;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (opened === null || wordsAlone !== null) return;
     const active = document.activeElement;
     if (active !== null && active !== document.body && root.current?.contains(active) !== true) return;
     const came = root.current?.querySelector<HTMLElement>('[data-testid="direct-text"], [data-testid="direct-questions"]') ?? null;
-    (came?.querySelector<HTMLElement>("textarea") ?? came?.querySelector<HTMLElement>("button") ?? null)?.focus({ preventScroll: true });
+    const field = came?.querySelector<HTMLElement>("textarea") ?? null;
+    if (field === null || mayFocus()) (field ?? came?.querySelector<HTMLElement>("button") ?? null)?.focus({ preventScroll: true });
   }, [shownId, opened]);
   // What he has entered of a question of the bridge, in that box or in its editor, is the session's to keep (core/item/wholeForm.ts, `entered`; CC-236), and
   // the screen has no copy of it: each change of it draws the screen again, as a purge of Positron text does, and the words in the box are its first answer's.
@@ -1113,7 +1135,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
   const ended = screen === null && view?.ended === true && !leaves && props.single !== true;
   // The panel, pinned under what scrolls or, where the item is one page, the last part of it. The context behind or in
   // front of its button has the pane's own layout, and no page.
-  const paged = flow.value && !offered;
+  const paged = flows && !offered;
   // A question of Pi's question bridge that one tap answers (`tapsDirect`; CC-222, John's J245) has the screen of any
   // question, its answer bar of the question's own options and its context, with what the editor shows over its
   // choices read alone (DirectContext). Since CC-226 (J252) that is a question of one choice whatever else it allows.

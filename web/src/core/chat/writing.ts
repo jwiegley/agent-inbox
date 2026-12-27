@@ -132,9 +132,12 @@ export class Writing {
   }
 
   // The composer lost the focus, which `to` took, null where nothing did:
-  // the rules above say which of these ends writing.
+  // the rules above say which of these ends writing. A finger that is down on
+  // the composer itself takes the focus from it only to give it back by the
+  // same tap (ui/textFocus.ts; CC-278), and ends nothing.
   blurred(to: ChatPart | null): void {
     this.#composerFocused = false;
+    if (to === null && this.#down === "composer") return;
     if ((to === "elsewhere" || to === null) && !this.#caused()) this.#set(false);
   }
 

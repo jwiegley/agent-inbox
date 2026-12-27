@@ -64,11 +64,13 @@ function namesATextControl(selector: string): boolean {
 // The rules that would set a field in type smaller than 1rem (2.3, 4.5),
 // each as its selector, its media and its declaration: a rule of the class
 // `field` whose size of type is not `var(--fs-read)`, and a rule of an element
-// that takes text whose size is under it. At 1rem iOS does not zoom on focus.
+// that takes text whose size is under it, and one of an element in a part of
+// the page (the reset's own names the element alone) that takes the type of
+// what holds it, with no size of its own. At 1rem iOS does not zoom on focus.
 function smallFields(css: string): string[] {
   const faults: string[] = [];
   for (const rule of rules(css)) {
-    const size = rule.decls["font-size"];
+    const size = rule.decls["font-size"] ?? (rule.decls["font"] === "inherit" && /[ >+~]/.test(rule.selector) && namesATextControl(rule.selector) ? "inherit" : undefined);
     if (size === undefined) continue;
     const held = namesTheField(rule.selector) ? size === "var(--fs-read)" : namesATextControl(rule.selector) ? /^var\(--fs-(?:read|title|display)\)$/.test(size) : true;
     if (!held) faults.push(rule.selector + (rule.media === null ? "" : " " + rule.media) + " { font-size: " + size + " }");
@@ -118,6 +120,7 @@ describe("the readers of this file, on planted text", () => {
       ["input { font-size: var(--fs-ui); }", "input { font-size: var(--fs-ui) }"],
       ["textarea { font-size: var(--fs-meta); }", "textarea { font-size: var(--fs-meta) }"],
       ["select { font-size: inherit; }", "select { font-size: inherit }"],
+      [".direct-field textarea { font: inherit; }", ".direct-field textarea { font-size: inherit }"],
       ['.pair input[type="text"] { font-size: var(--fs-meta); }', '.pair input[type="text"] { font-size: var(--fs-meta) }'],
       ["@media (min-width: 43.75em) { button, input { font-size: var(--fs-ui); } }", "input (min-width: 43.75em) { font-size: var(--fs-ui) }"],
     ] as const)
@@ -649,7 +652,7 @@ describe("base.css", () => {
   // text sets it in smaller type. Under 1rem iOS zooms the page on focus.
   it("aFieldIsSixteenPixelsAtEveryWidth", () => {
     expect(decl(base, ".field", "font-size")).toBe("var(--fs-read)");
-    expect(smallFields(base)).toEqual([]);
+    for (const sheet of [base, chat, readText("src/styles/item.css")]) expect(smallFields(sheet)).toEqual([]);
     // The reset gives a control the type of what holds it, by `font` alone; the size is the class's.
     for (const control of ["input", "textarea", "select"]) expect(rules(base).filter((rule) => rule.selector === control).map((rule) => rule.decls), control).toEqual([{ "font": "inherit" }]);
   });

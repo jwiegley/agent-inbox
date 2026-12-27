@@ -21,7 +21,7 @@ import { expect, test } from "./fixtures";
 import { readEnv } from "./support/env";
 import { answersListed, answersSent, answersTaken, atTheStream, boxes, holdTheRead } from "./support/wholeForm";
 import { openForm } from "./support/fleet";
-import { AT_ONCE_MS, dump, LIST_SETTLE_MS, listedIds, nextOf, onlyQuestions, option, ROW_START, ROW_WAIT_MS, takeSelectReports, timeTheAdvance, waitedOut,
+import { AT_ONCE_MS, dump, LIST_SETTLE_MS, listedIds, nextOf, onlyQuestions, option, ROW_START, ROW_WAIT_MS, SETTLE_MS, setVisibility, takeSelectReports, timeTheAdvance, waitedOut,
   WRITE_WAIT_MS } from "./support/page";
 import { press } from "./support/wardenPage";
 
@@ -424,6 +424,54 @@ test("Pi broker: a question of one choice that takes typed words too is answered
     await expect(item, "and it stays where the press took it").toHaveAttribute("data-item", String(follows));
     // The filter was drawn once: WebKit's own reports of its two selects are taken out of the guard (support/page.ts).
     await takeSelectReports(guard, browserName, 1);
+    expect(guard.violations).toEqual([]);
+  } finally {
+    fixture("stop");
+  }
+});
+
+// CC-278, John's J282, on the phone projects: the box of `Submit custom response` has the focus inside his very tap, which is what raises an iPhone's
+// keyboard; its type is a field's, 16 px, under which iOS would zoom the page and leave it so; and the page put away, which draws the box anew,
+// leaves the new one without the focus, for his next tap to give.
+test("Pi broker: on a phone Submit custom response gives its box the focus inside the tap and never while the page is hidden", async ({ fresh, guard }, info) => {
+  test.skip(!readEnv().fleet || !process.env.AGENT_INBOX_ASK_LIVE_EXT, "requires fixture fleet and managed Pi package");
+  test.skip(!info.project.name.endsWith("-phone"), "the phone projects: a keyboard on the screen");
+  test.setTimeout(150_000);
+  const { page } = await atTheStream(fresh, "broker");
+  try {
+    const before = await listedIds(page);
+    fixture("freeform");
+    await (await newRowOf(page, "Pick a sample", before)).getByTestId("row-open").click({ position: ROW_START });
+    const control = page.getByTestId("custom-response"), field = page.getByTestId("direct-text").getByLabel(/Your answer/);
+    await expect(control).toBeEnabled({ timeout: ROW_WAIT_MS });
+    // The task after the click's own: whatever the page did inside the tap is done by then, and nothing that waits for a frame is.
+    await page.evaluate(() => {
+      Reflect.set(window, "__focusedBy", []);
+      document.addEventListener("focusin", (event) => (Reflect.get(window, "__focusedBy") as unknown[]).push([(event.target as Element).tagName, document.visibilityState]));
+      document.addEventListener("click", () => {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = () => Reflect.set(window, "__afterClick", document.activeElement?.tagName);
+        channel.port2.postMessage(null);
+      }, { capture: true, once: true });
+    });
+    await control.tap();
+    await expect(field).toBeFocused();
+    // Written once, by the task after the click's, which may come after the test's own look.
+    await expect.poll(() => page.evaluate(() => Reflect.get(window, "__afterClick") as unknown), { message: "what has the focus as the click's task ends" }).toBe("TEXTAREA");
+    expect(await field.evaluate((element) => getComputedStyle(element).fontSize)).toBe("16px");
+    await setVisibility(page, "hidden");
+    await waitedOut(page, SETTLE_MS);
+    await setVisibility(page, "visible");
+    await waitedOut(page, SETTLE_MS);
+    await expect(field).toBeVisible();
+    await expect(field).not.toBeFocused();
+    const taken = await page.evaluate(() => (Reflect.get(window, "__focusedBy") as [string, string][]).filter(([tag]) => tag === "TEXTAREA"));
+    expect(taken.map(([, visibility]) => visibility), "the focus was given once, by his tap").toEqual(["visible"]);
+    await field.tap();
+    await expect(field).toBeFocused();
+    await page.keyboard.type("Gamma");
+    await page.getByTestId("send-direct").tap();
+    await expect.poll(() => fixture("result"), { timeout: RESULT_WAIT_MS, intervals: [2000] }).toContain("Gamma");
     expect(guard.violations).toEqual([]);
   } finally {
     fixture("stop");

@@ -122,6 +122,29 @@
   overscroll-behavior: contain;
 }
 
+/* Under a phone's keyboard the panel stays pinned while he writes in its
+   field (CC-278; ItemScreen.tsx, `fit`), and a long question over it leaves
+   the field, or its Send, below what the keyboard leaves of the pane. The
+   item then scrolls as a whole, its bar staying, and the panel has the
+   height of what it holds. No part is moved or drawn anew for it, and with
+   the keyboard gone nothing is out of the pane and the item stands as it
+   stood. One page has no more than the pane, and scrolls in itself. */
+:root[data-keyboard="open"] .item {
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scroll-padding-top: calc(var(--bar-min) + env(safe-area-inset-top) + 1px);
+}
+
+:root[data-keyboard="open"] .item > .bar {
+  position: sticky;
+  top: 0;
+}
+
+:root[data-keyboard="open"] .item:not([data-context-behind="true"]) > .panel {
+  max-height: none;
+  overflow-y: visible;
+}
+
 /* What scrolls: the header, the context and the Options block, one under
    another, no wider than a column of reading. */
 .item-scroll {
@@ -256,10 +279,13 @@
   margin-block-start: var(--s-2);
 }
 
+/* Its type is a field's, 1rem: under that iOS zooms the page as the box takes
+   the focus, and leaves it so until the app is quit (CC-278). */
 .direct-field textarea {
   box-sizing: border-box;
   width: 100%;
   font: inherit;
+  font-size: var(--fs-read);
   color: var(--text-strong);
   background-color: var(--surface);
   padding: var(--s-3);
@@ -963,6 +989,19 @@
    moves, goes or reads otherwise. */
 .panel-kept[data-seen="true"] > .panel-kept-bar {
   visibility: visible;
+}
+
+/* The field of a typed answer there takes no word more, and is drawn as the
+   disabled options are, at half strength, on the panel's own ground, with
+   the line over it: at full strength it was a box to type in, and a tap on
+   it brought no caret and no keyboard (CC-278). Its words stand. */
+.panel-kept[data-seen="true"] .item-typed > .quote,
+.panel-kept[data-seen="true"] .item-typed > .field {
+  opacity: 0.5;
+}
+
+.panel-kept[data-seen="true"] .item-typed > .field {
+  background-color: var(--surface);
 }
 
 /* What that item's bar says now, its line and the one button it may have:

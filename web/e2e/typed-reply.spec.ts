@@ -25,7 +25,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 import { ASK, askedDevice, controlsOf, endAsk, pressReply } from "./support/ask";
-import { answersOf, HOLD_S, itemWrites, LIST_SETTLE_MS, question, ROW_START, ROW_WAIT_MS, rowButton, rowOf, SETTLE_MS, takeCutLines, takeSelectReports, waitedOut, WRITE_WAIT_MS }
+import { answersOf, HOLD_S, itemWrites, LIST_SETTLE_MS, listedIds, question, ROW_START, ROW_WAIT_MS, rowButton, rowOf, SETTLE_MS, setVisibility, takeCutLines, takeSelectReports, waitedOut, WRITE_WAIT_MS }
   from "./support/page";
 import { readEnv } from "./support/env";
 import { openForm } from "./support/fleet";
@@ -185,6 +185,143 @@ test("theRowOfAQuestionThatOnlyHisWordsAnswerSaysSoAndItsReplyOpensTheItemWithTh
     await expect(field).toHaveValue(SAID);
   }
   expect(itemWrites(seen).filter((path) => !path.endsWith("/seen")), "the writes to any item").toEqual([]);
+});
+
+// CC-278, John's J282: on his iPhone a tap on the field showed no keyboard. It rose, the item's screen drew the panel anew for the height it left,
+// and the field he had tapped went with the old panel, and the keyboard with the field. No engine here has a keyboard: a window that grows as short
+// as one leaves it stands in for it (chat-scroll.spec.ts), after his tap has given the field the focus. The field is then the same element, with the
+// focus and his words, and is in the window. The page put away lets the focus go and gives none back by itself; a tap does, and the words stand.
+// Read on the phone projects.
+const KEYBOARD_WINDOW_PX = 480;
+test("onAPhoneTheFieldKeepsTheFocusAsTheKeyboardRisesAndTakesItAgainAtATapOnceThePageWasPutAway", async ({ fresh }, info) => {
+  test.skip(!info.project.name.endsWith("-phone"), "the phone projects: a keyboard on the screen");
+  test.setTimeout(TYPED_TEST_MS);
+  const { page, id } = await askedDevice(fresh);
+  await rowOf(page, id).getByTestId("row-open").click({ position: ROW_START });
+  const item = page.getByTestId("item"), field = item.getByTestId("bar-text"), size = page.viewportSize();
+  if (size === null) throw new Error("the window has no size");
+  await expect(item).toHaveAttribute("data-item", id, { timeout: ROW_WAIT_MS });
+  await expect(field).not.toBeFocused();
+  await field.evaluate((element) => { Reflect.set(window, "__field", element); });
+  const same = (): Promise<boolean> => field.evaluate((element) => Reflect.get(window, "__field") === element);
+  await field.tap();
+  await expect(field).toBeFocused();
+  await page.setViewportSize({ width: size.width, height: KEYBOARD_WINDOW_PX });
+  await expect(page.locator(":root")).toHaveAttribute("data-keyboard", "open");
+  await waitedOut(page, SETTLE_MS);
+  expect(await same(), "the field he tapped still stands").toBe(true);
+  await expect(field).toBeFocused();
+  await expect(field).toBeInViewport({ ratio: 1 });
+  await page.keyboard.type(SAID);
+  await expect(field).toHaveValue(SAID);
+  await page.setViewportSize(size);
+  await expect(page.locator(":root")).not.toHaveAttribute("data-keyboard");
+  expect(await same()).toBe(true);
+  // Put away and shown again: the page gives the field no focus, and his tap does.
+  await page.setViewportSize({ width: size.width, height: KEYBOARD_WINDOW_PX });
+  await expect(page.locator(":root")).toHaveAttribute("data-keyboard", "open");
+  await setVisibility(page, "hidden");
+  await expect(field).not.toBeFocused();
+  await page.setViewportSize(size);
+  await setVisibility(page, "visible");
+  await waitedOut(page, SETTLE_MS);
+  await expect(field).not.toBeFocused();
+  await field.tap();
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue(SAID);
+});
+
+// CC-278's review, on the phone projects: he comes to the question from the item beside it, by the bar's arrow, so that the screen laid another item
+// out before it; and the question is six lines long, so that what an iPhone's keyboard leaves, 416 px, holds the bar, the question and the field and
+// no more. The keyboard's stand-in here is the visual viewport alone made as short, the window left whole, as iOS has it. The field is the element he
+// tapped still, and it and its Send are in sight, each what a finger there lands on; the question above scrolls back into sight; and once the
+// keyboard has gone everything stands where it stood.
+const KEYBOARD_LEAVES_PX = 416;
+test("onAPhoneTheFieldAndItsSendAreInSightOverTheKeyboardUnderAQuestionOfSixLines", async ({ fresh, guard, browserName }, info) => {
+  test.skip(!info.project.name.endsWith("-phone"), "the phone projects: a keyboard on the screen");
+  test.setTimeout(TYPED_TEST_MS);
+  const { page, id } = await askedDevice(fresh);
+  // The list held to its polls: a chat's row opens a chat, and a step to a question from there draws the item's screen anew.
+  await page.getByTestId("filter-open").click();
+  await page.locator('[data-testid="filter-kind"]').first().waitFor();
+  for (const kind of ["poll", "ask"]) await page.locator('[data-testid="filter-kind"][data-kind="' + kind + '"]').check();
+  await page.getByTestId("filter-done").click();
+  await expect(page.getByTestId("filter-bar")).toBeVisible();
+  const items = await listedIds(page), at = items.indexOf(id), below = items[at + 1], beside = below ?? items[at - 1];
+  if (at < 0 || beside === undefined) throw new Error("no item stands beside the question");
+  await rowOf(page, beside).getByTestId("row-open").click({ position: ROW_START });
+  const item = page.getByTestId("item"), field = item.getByTestId("bar-text"), send = item.getByTestId("bar-send");
+  await expect(item).toHaveAttribute("data-item", beside, { timeout: ROW_WAIT_MS });
+  await item.getByTestId(below === undefined ? "item-next" : "item-prev").tap();
+  await expect(item).toHaveAttribute("data-item", id, { timeout: ROW_WAIT_MS });
+  await expect(field).toBeVisible();
+  // The fleet asks one question, of a line or two: its heading is made longer in the page, to the six lines a heading shows whole.
+  const heading = item.locator(".item-ask");
+  await heading.evaluate((element) => {
+    const said = element.textContent ?? "", line = parseFloat(getComputedStyle(element).lineHeight);
+    while (element.getBoundingClientRect().height < 5.5 * line) element.firstChild!.textContent += " " + said;
+  });
+  await field.evaluate((element) => { Reflect.set(window, "__field", element); });
+  const keyboard = (left: number | null): Promise<void> => page.evaluate((height) => {
+    const seen = window.visualViewport;
+    if (seen === null) throw new Error("no visual viewport");
+    if (height === null) Reflect.deleteProperty(seen, "height");
+    else Object.defineProperty(seen, "height", { configurable: true, get: () => height });
+    seen.dispatchEvent(new Event("resize"));
+  }, left);
+  const stood = [await boxOf(heading), await boxOf(field), await boxOf(send)];
+  await field.tap();
+  await expect(field).toBeFocused();
+  await keyboard(KEYBOARD_LEAVES_PX);
+  await expect(page.locator(":root")).toHaveAttribute("data-keyboard", "open");
+  await waitedOut(page, SETTLE_MS);
+  expect(await field.evaluate((element) => Reflect.get(window, "__field") === element), "the field he tapped still stands").toBe(true);
+  await expect(field).toBeFocused();
+  await page.keyboard.type(SAID);
+  // Each is whole between the bar and the keyboard, and is what a finger at its middle lands on.
+  const bar = await boxOf(item.locator(":scope > .bar"));
+  for (const part of [field, send]) {
+    const [, top = 0, , height = 0] = await boxOf(part);
+    expect([top >= bar[1]! + bar[3]!, top + height <= KEYBOARD_LEAVES_PX], "in sight, from " + String(top) + " to " + String(top + height)).toEqual([true, true]);
+    expect(await part.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      return element.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    })).toBe(true);
+  }
+  await expect(send).toBeEnabled();
+  await heading.evaluate((element) => element.scrollIntoView({ block: "start" }));
+  expect((await boxOf(heading))[1], "the question's top is under the bar again").toBeGreaterThanOrEqual(bar[1]! + bar[3]!);
+  await expect(field).toHaveValue(SAID);
+  await field.evaluate((element) => { element.blur(); });
+  await keyboard(null);
+  await expect(page.locator(":root")).not.toHaveAttribute("data-keyboard");
+  await waitedOut(page, SETTLE_MS);
+  expect([await boxOf(heading), await boxOf(field), await boxOf(send)], "everything stands where it stood").toEqual(stood);
+  await takeSelectReports(guard, browserName, 1);
+});
+
+// CC-278's review: the question ends while he has it open. The field he saw stays where it stood with his words in it (John's word of 2026-12-03),
+// takes no word more, and is drawn as a control that is disabled, where it read as a box to type in and a tap on it brought no caret; the line at the
+// screen's head says what became of the question.
+test("theFieldOfAQuestionThatEndedUnderHimStandsWhereItStoodAndReadsAsDisabled", async ({ fresh }) => {
+  test.setTimeout(TYPED_TEST_MS);
+  const { page, id } = await askedDevice(fresh);
+  await rowOf(page, id).getByTestId("row-open").click({ position: ROW_START });
+  const item = page.getByTestId("item"), field = item.getByTestId("bar-text"), kept = item.locator('.panel-kept[data-seen="true"] textarea');
+  await expect(item).toHaveAttribute("data-item", id, { timeout: ROW_WAIT_MS });
+  await field.fill(SAID);
+  await field.evaluate((element) => { element.blur(); });
+  await waitedOut(page, SETTLE_MS);
+  const stood = await boxOf(field);
+  expect(await field.evaluate((element) => getComputedStyle(element).opacity)).toBe("1");
+  endAsk();
+  await expect(kept).toBeVisible({ timeout: ROW_WAIT_MS });
+  await expect(item.getByTestId("item-was").getByTestId("bar")).toBeVisible();
+  expect(await boxOf(kept)).toEqual(stood);
+  await expect(kept).toHaveValue(SAID);
+  expect(await kept.evaluate((element) => [getComputedStyle(element).opacity, getComputedStyle(element.previousElementSibling!).opacity])).toEqual(["0.5", "0.5"]);
+  await page.mouse.click(stood[0]! + stood[2]! / 2, stood[1]! + stood[3]! / 2);
+  await expect(kept).not.toBeFocused();
 });
 
 // CC-210. The filter by kind knows the question from a poll: beside dev-ask's

@@ -155,13 +155,16 @@ describe("the phone keyboard rule", () => {
     expect(measure({ viewport: null, innerHeight: 844, restHeight: 844, textField: true })).toBeNull();
   });
 
-  it("afterTheKeyboardClosesTheRootIsWholeAgain", () => {
+  it("afterTheKeyboardClosesTheRootIsWholeAgain", async () => {
     env.set({ innerHeight: 844, viewport: { height: 844, offsetTop: 0 }, focused: null });
     watchViewport(root, env);
     env.set({ focused: { tagName: "TEXTAREA" }, viewport: { height: 508, offsetTop: 0 } }); env.fire("visualViewport", "resize");
     expect([root.props, root.attrs]).toEqual([{ "--vvh": "508px", "--vvt": "0px" }, { "data-keyboard": "open" }]);
     // iOS: the field loses focus, the visual viewport stays short and sends no event.
+    // The page moves nothing yet: the click of the tap that took the focus is still to come, on the control he sees (CC-278).
     env.set({ focused: null }); env.fire("document", "focusout");
+    expect([root.props, root.attrs]).toEqual([{ "--vvh": "508px", "--vvt": "0px" }, { "data-keyboard": "open" }]);
+    await clock.advance(100);
     expect([root.props, root.attrs]).toEqual([{ "--vvh": "844px", "--vvt": "0px" }, {}]);
   });
 
@@ -197,15 +200,16 @@ describe("the phone keyboard rule", () => {
     expect([root.props["--vvh"], clock.pending]).toEqual(["620px", 0]);
     expect(env.clearedAfterRunning).toBe(0);                             // only what had not run was cleared
 
-    // Each of the seven events starts a measurement, at once, and its three timers.
+    // Each of the seven events starts a measurement, at once but for a focusout's, and its three timers.
     expect(env.listening).toEqual(EVENTS.map(([target, type]) => target + " " + type).sort());
     let height = 300;
     for (const [target, type] of EVENTS) {
       height += 1;
       env.set({ viewport: { height, offsetTop: 0 } });
       env.fire(target, type);
-      expect([root.props["--vvh"], clock.pending], target + " " + type).toEqual([height + "px", 3]);
+      expect([root.props["--vvh"], clock.pending], target + " " + type).toEqual([(type === "focusout" ? height - 1 : height) + "px", 3]);
       await clock.advance(800);
+      expect(root.props["--vvh"], target + " " + type).toBe(height + "px");
       expect(clock.pending, target + " " + type).toBe(0);
     }
     // Every other event starts none.

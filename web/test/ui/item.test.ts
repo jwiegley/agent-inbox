@@ -1133,7 +1133,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     expect(wiring).toContain("state: typedState(typedNow.text, typedNow.asksCommand ? null : typedNow.line ?? typedAgainLine, typedNow.sending),");
     expect(typedState("", "Your reply was not delivered: type it again.", false)).toEqual({ count: null, line: "Your reply was not delivered: type it again.", canSend: false });
     expect(wiring).toContain("  const purged = signalOf(session.purges).value;\n");
-    expect(wiring).toContain("    if (typed === null || shownId === null || covered || fieldOf() === null || !session.fieldAsked.take(shownId)) return;\n    fieldOf()?.focus();");
+    expect(wiring).toContain("    if (typed === null || shownId === null || covered || fieldOf() === null || flows !== flow.peek() || !session.fieldAsked.take(shownId)) return;\n    if (mayFocus()) fieldOf()?.focus();");
     expect(wiring).toContain("    if (shownId !== null) session.fieldAsked.forget(shownId);\n  }, [session, shownId]);");
     // The sheet: the field's block keeps the reading measure, and the room under the field is two lines tall whatever it holds.
     const sheet = readText("src/styles/item.css");
@@ -1179,6 +1179,10 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
       [".panel-kept-bar", { "visibility": "hidden" }],
       [".panel-kept-line", { "position": "absolute", "inset": "0", "overflow-y": "auto", "overscroll-behavior": "contain" }],
       ['.panel-kept[data-seen="true"] > .panel-kept-bar', { "visibility": "visible" }],
+      // A typed answer's field is drawn there as disabled as the options are (CC-278).
+      ['.panel-kept[data-seen="true"] .item-typed > .quote', { "opacity": "0.5" }],
+      ['.panel-kept[data-seen="true"] .item-typed > .field', { "opacity": "0.5" }],
+      ['.panel-kept[data-seen="true"] .item-typed > .field', { "background-color": "var(--surface)" }],
     ]);
   });
 
@@ -1786,7 +1790,7 @@ describe("the frame's place for the item (3.2)", () => {
       for (const [property, value] of Object.entries(rule.decls))
         if (/color$|^border(?:-top)?$|^background/.test(property)) expect(value, rule.selector + " { " + property + " }").toMatch(/^(?:0|(?:1px solid )?var\(--[a-z0-9-]+\))$/);
     expect(sheet.filter((rule) => rule.selector.includes("data-context")).map((rule) => rule.selector)).toEqual([
-      '.item[data-context-behind="true"] > .item-top', '.item:not([data-context-behind="true"]) > .panel', '.item[data-context-behind="true"]', '.item[data-context-behind="true"] > .bar', '.item[data-context-behind="true"] > .freshness-room',
+      '.item[data-context-behind="true"] > .item-top', '.item:not([data-context-behind="true"]) > .panel', ':root[data-keyboard="open"] .item:not([data-context-behind="true"]) > .panel', '.item[data-context-behind="true"]', '.item[data-context-behind="true"] > .bar', '.item[data-context-behind="true"] > .freshness-room',
       '.item[data-context-behind="true"] > .item-scroll', '.item[data-context-behind="true"] > .panel',
       '.item[data-context-behind="true"] > .laid-over', '.item[data-context-behind="true"] > .foot-band', '.item[data-context-behind="true"] > .item-was',
       '.item[data-context-front="true"] > .panel > :not(.item-bar):not(.panel-kept)', '.item[data-context-front="true"] > .panel .item-bar > :not(.item-escapes)']);
@@ -2172,7 +2176,13 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     // reads the heights, which puts the context's scroller back where he had it once a kept bar is drawn in the panel (CC-176), and names no focus.
     // And in a seventh, before the one that tells the page what is in front, which tells it whether the screen waits for a lone form's next question
     // (the model's `view.awaits`), held here whole: it moves no focus.
-    expect(text.match(/useLayoutEffect/g)).toHaveLength(8);
+    // And in two that give a text field the focus inside the press that asked for it, so that a phone raises its keyboard (CC-278): the field of
+    // a typed answer that the list asked for, and the box his press on `Submit custom response` opened. Neither is of an armed answer.
+    expect(text.match(/useLayoutEffect/g)).toHaveLength(10);
+    // The panel is not moved while its field is written in, and the field is brought into sight as the keyboard takes its height, and at no drawing.
+    expect(text).toContain("    return watchFit(pane, () => {\n      fit();\n      showField(pane);\n    });\n");
+    expect(text.match(/showField\(/g)).toHaveLength(1);
+    expect(text).toContain("if (pane !== null && fitted.current === laid && writesInPanel(pane)) return;");
     expect(text).toContain("  const awaits = view?.awaits === true;\n  useLayoutEffect(() => {\n    page.current.onAwaits?.(awaits);\n    return () => page.current.onAwaits?.(false);\n  }, [awaits]);\n"
       + "  useLayoutEffect(() => {\n    page.current.onShows(");
     const keeping = text.slice(text.indexOf("  const scrolledTo = useRef"), text.indexOf("    keptBefore.current = keptNow;\n  });"));
