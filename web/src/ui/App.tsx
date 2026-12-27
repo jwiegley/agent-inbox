@@ -124,6 +124,7 @@ import { TopicScreen } from "./side/TopicScreen";
 import { FleetGlance } from "./stream/FleetGlance";
 import { glanceStays } from "../core/stream/glance";
 import { StreamScreen } from "./stream/StreamScreen";
+import { watchTextFocus } from "./textFocus";
 import { isWriting, watchViewport } from "./viewport";
 
 // How long the Inbox lists nothing, with nothing of his on its way, before a screen that still stands beside it is cleared (J126).
@@ -278,6 +279,8 @@ export function App({ app, theme, nav, notices, screen, now, timeZone, icon }: A
   // look's addendum, 3.3). It is kept on the document's root, the element that
   // `:root` in the sheets and the theme's attribute are on.
   useEffect(() => watchViewport(document.documentElement), []);
+  // And the focus of a text box on a touch screen, so that a tap on one raises that keyboard (textFocus.ts; CC-278).
+  useEffect(() => watchTextFocus(), []);
 
   // By which hand he last did something on the page, a key or a pointer, for every screen that gives the focus back to the control that opened
   // a menu: after a pointer that focus moves nothing (look/hand.ts).

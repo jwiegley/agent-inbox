@@ -114,7 +114,7 @@ const EVENTS: readonly (readonly ["window" | "document" | "visualViewport", stri
 
 // Keeps `root`, the document's root element, at the height the keyboard
 // leaves: it measures at once, and at once and after each of REMEASURE_MS
-// following every event above. A measurement writes the two properties and
+// following every event above, but not at once at a `focusout`. A measurement writes the two properties and
 // sets or removes data-keyboard, and nothing else; without a visual viewport
 // it writes nothing. A timer only measures. The function returned stops the
 // watch: every listener and every timer goes, and the properties stay as they are.
@@ -140,9 +140,11 @@ export function watchViewport(root: HTMLElement, env: ViewportEnv = browserEnv()
     timers = [];
   };
   // An event: a measurement now, and three more, in place of an earlier event's that have not run.
-  const onEvent = (): void => {
+  // But a field that loses the focus is measured by the timers alone: a finger's tap on Back or Send takes the focus from the field first, and
+  // a page moved between that and the tap's click left the control before the click came, so that the tap only shut the keyboard (CC-278).
+  const onEvent = (now = true): void => {
     clearTimers();
-    measureNow();
+    if (now) measureNow();
     timers = REMEASURE_MS.map((ms) => {
       const id = env.setTimeout(() => {
         timers = timers.filter((other) => other !== id);
@@ -152,7 +154,7 @@ export function watchViewport(root: HTMLElement, env: ViewportEnv = browserEnv()
     });
   };
 
-  const unlisten = EVENTS.map(([target, type]) => env.listen(target, type, onEvent));
+  const unlisten = EVENTS.map(([target, type]) => env.listen(target, type, () => onEvent(type !== "focusout")));
   measureNow();
   return () => {
     for (const stop of unlisten) stop();

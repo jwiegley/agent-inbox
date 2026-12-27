@@ -256,10 +256,13 @@
   margin-block-start: var(--s-2);
 }
 
+/* Its type is a field's, 1rem: under that iOS zooms the page as the box takes
+   the focus, and leaves it so until the app is quit (CC-278). */
 .direct-field textarea {
   box-sizing: border-box;
   width: 100%;
   font: inherit;
+  font-size: var(--fs-read);
   color: var(--text-strong);
   background-color: var(--surface);
   padding: var(--s-3);

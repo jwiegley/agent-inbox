@@ -1133,7 +1133,7 @@ describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => 
     expect(wiring).toContain("state: typedState(typedNow.text, typedNow.asksCommand ? null : typedNow.line ?? typedAgainLine, typedNow.sending),");
     expect(typedState("", "Your reply was not delivered: type it again.", false)).toEqual({ count: null, line: "Your reply was not delivered: type it again.", canSend: false });
     expect(wiring).toContain("  const purged = signalOf(session.purges).value;\n");
-    expect(wiring).toContain("    if (typed === null || shownId === null || covered || fieldOf() === null || !session.fieldAsked.take(shownId)) return;\n    fieldOf()?.focus();");
+    expect(wiring).toContain("    if (typed === null || shownId === null || covered || fieldOf() === null || flows !== flow.peek() || !session.fieldAsked.take(shownId)) return;\n    if (mayFocus()) fieldOf()?.focus();");
     expect(wiring).toContain("    if (shownId !== null) session.fieldAsked.forget(shownId);\n  }, [session, shownId]);");
     // The sheet: the field's block keeps the reading measure, and the room under the field is two lines tall whatever it holds.
     const sheet = readText("src/styles/item.css");
@@ -2173,7 +2173,11 @@ describe("the undo strip (S6.5, S6.6; 4.11)", () => {
     // reads the heights, which puts the context's scroller back where he had it once a kept bar is drawn in the panel (CC-176), and names no focus.
     // And in a seventh, before the one that tells the page what is in front, which tells it whether the screen waits for a lone form's next question
     // (the model's `view.awaits`), held here whole: it moves no focus.
-    expect(text.match(/useLayoutEffect/g)).toHaveLength(8);
+    // And in two that give a text field the focus inside the press that asked for it, so that a phone raises its keyboard (CC-278): the field of
+    // a typed answer that the list asked for, and the box his press on `Submit custom response` opened. Neither is of an armed answer.
+    expect(text.match(/useLayoutEffect/g)).toHaveLength(10);
+    // The panel is not moved while its field is written in.
+    expect(text).toContain("if (pane !== null && fitted.current === shownId && writesInPanel(pane)) return;");
     expect(text).toContain("  const awaits = view?.awaits === true;\n  useLayoutEffect(() => {\n    page.current.onAwaits?.(awaits);\n    return () => page.current.onAwaits?.(false);\n  }, [awaits]);\n"
       + "  useLayoutEffect(() => {\n    page.current.onShows(");
     const keeping = text.slice(text.indexOf("  const scrolledTo = useRef"), text.indexOf("    keptBefore.current = keptNow;\n  });"));

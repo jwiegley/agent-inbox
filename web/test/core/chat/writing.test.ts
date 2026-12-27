@@ -227,11 +227,15 @@ describe("whether John writes in a chat", () => {
       lifted.writing.blurred(null);
       expect([part, lifted.writing.drawn(true), lifted.told()]).toEqual([part, false, 1]);
     }
-    // A pointer down in the composer itself keeps nothing either: a blur with it down was caused by no press on a control.
+    // A finger down on the composer itself takes the focus only to give it back by the same tap (ui/textFocus.ts; CC-278): he writes on, and a
+    // press elsewhere after it, or a blur once the finger was lifted, ends it.
     const own = begun();
     own.writing.pressed("composer");
     own.writing.blurred(null);
-    expect(own.writing.drawn(true)).toBe(false);
+    expect([own.writing.drawn(true), own.told()]).toEqual([true, 0]);
+    own.writing.released();
+    own.writing.blurred(null);
+    expect([own.writing.drawn(true), own.told()]).toEqual([false, 1]);
   });
 
   // The parity pass's Task 34, mended by the fix wave's Task 55: a finger's tap moves the focus only once the finger was
@@ -362,6 +366,7 @@ describe("whether John writes in a chat", () => {
       const inField = begun();
       inField.writing.pressed(part);
       inField.writing.pressed("composer");
+      inField.writing.released();
       inField.writing.blurred(null);
       expect([part, "field", inField.writing.drawn(true), inField.told()]).toEqual([part, "field", false, 1]);
     }

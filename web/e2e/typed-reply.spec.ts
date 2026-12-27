@@ -25,7 +25,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 import { ASK, askedDevice, controlsOf, endAsk, pressReply } from "./support/ask";
-import { answersOf, HOLD_S, itemWrites, LIST_SETTLE_MS, question, ROW_START, ROW_WAIT_MS, rowButton, rowOf, SETTLE_MS, takeCutLines, takeSelectReports, waitedOut, WRITE_WAIT_MS }
+import { answersOf, HOLD_S, itemWrites, LIST_SETTLE_MS, question, ROW_START, ROW_WAIT_MS, rowButton, rowOf, SETTLE_MS, setVisibility, takeCutLines, takeSelectReports, waitedOut, WRITE_WAIT_MS }
   from "./support/page";
 import { readEnv } from "./support/env";
 import { openForm } from "./support/fleet";
@@ -185,6 +185,50 @@ test("theRowOfAQuestionThatOnlyHisWordsAnswerSaysSoAndItsReplyOpensTheItemWithTh
     await expect(field).toHaveValue(SAID);
   }
   expect(itemWrites(seen).filter((path) => !path.endsWith("/seen")), "the writes to any item").toEqual([]);
+});
+
+// CC-278, John's J282: on his iPhone a tap on the field showed no keyboard. It rose, the item's screen drew the panel anew for the height it left,
+// and the field he had tapped went with the old panel, and the keyboard with the field. No engine here has a keyboard: a window that grows as short
+// as one leaves it stands in for it (chat-scroll.spec.ts), after his tap has given the field the focus. The field is then the same element, with the
+// focus and his words, and is in the window. The page put away lets the focus go and gives none back by itself; a tap does, and the words stand.
+// Read on the phone projects.
+const KEYBOARD_WINDOW_PX = 480;
+test("onAPhoneTheFieldKeepsTheFocusAsTheKeyboardRisesAndTakesItAgainAtATapOnceThePageWasPutAway", async ({ fresh }, info) => {
+  test.skip(!info.project.name.endsWith("-phone"), "the phone projects: a keyboard on the screen");
+  test.setTimeout(TYPED_TEST_MS);
+  const { page, id } = await askedDevice(fresh);
+  await rowOf(page, id).getByTestId("row-open").click({ position: ROW_START });
+  const item = page.getByTestId("item"), field = item.getByTestId("bar-text"), size = page.viewportSize();
+  if (size === null) throw new Error("the window has no size");
+  await expect(item).toHaveAttribute("data-item", id, { timeout: ROW_WAIT_MS });
+  await expect(field).not.toBeFocused();
+  await field.evaluate((element) => { Reflect.set(window, "__field", element); });
+  const same = (): Promise<boolean> => field.evaluate((element) => Reflect.get(window, "__field") === element);
+  await field.tap();
+  await expect(field).toBeFocused();
+  await page.setViewportSize({ width: size.width, height: KEYBOARD_WINDOW_PX });
+  await expect(page.locator(":root")).toHaveAttribute("data-keyboard", "open");
+  await waitedOut(page, SETTLE_MS);
+  expect(await same(), "the field he tapped still stands").toBe(true);
+  await expect(field).toBeFocused();
+  await expect(field).toBeInViewport({ ratio: 1 });
+  await page.keyboard.type(SAID);
+  await expect(field).toHaveValue(SAID);
+  await page.setViewportSize(size);
+  await expect(page.locator(":root")).not.toHaveAttribute("data-keyboard");
+  expect(await same()).toBe(true);
+  // Put away and shown again: the page gives the field no focus, and his tap does.
+  await page.setViewportSize({ width: size.width, height: KEYBOARD_WINDOW_PX });
+  await expect(page.locator(":root")).toHaveAttribute("data-keyboard", "open");
+  await setVisibility(page, "hidden");
+  await expect(field).not.toBeFocused();
+  await page.setViewportSize(size);
+  await setVisibility(page, "visible");
+  await waitedOut(page, SETTLE_MS);
+  await expect(field).not.toBeFocused();
+  await field.tap();
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue(SAID);
 });
 
 // CC-210. The filter by kind knows the question from a poll: beside dev-ask's
