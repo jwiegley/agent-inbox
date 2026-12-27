@@ -142,7 +142,8 @@ _BELOW = re.compile(r"(?:[ \t]+[^\s.!?]+){0,12}[ \t]*:(?:\*\*)?[ \t]*")  # what 
 _LETS_GO_ON = re.compile(r"(?:approve|authori[sz]e|allow|permit|proceed|go\s+ahead|yes|continue|resume|retry|restart|"
                          r"go\s+on|keep\s+going|/goal-resume)\b|go[.!]?\Z", re.IGNORECASE)
 _PAST = re.compile(r"(?:yes,\s*)?(?:i\b\s*)?", re.IGNORECASE)
-_CODE = r"(?:confirm|approve|commit)(?:[ \t]+[0-9a-f]{6}\b)+"  # a word and codes of pi-warden's, `confirm 0a1b2c`
+# A word and codes of pi-warden's, `confirm 0a1b2c`, `confirm 0a1b2c confirm 00ff00`
+_CODE = r"(?:confirm|approve|commit)(?:[ \t]+[0-9a-f]{6}\b)+(?:[ \t]+confirm(?:[ \t]+[0-9a-f]{6}\b)+)*"
 _CODES = re.compile(rf"{_CODE}[.!]?\Z", re.IGNORECASE)
 _BARE_CODE = re.compile(rf"{_LINK}[ \t]*:?[ \t]*(?P<words>{_CODE})", re.IGNORECASE)  # with no quote, after an ask
 # What John's own approval begins with, and no command of a shell's or the agent's telling of its work does

@@ -15,7 +15,8 @@ id made of the hold's, its session's own Chat. What is its own:
 - **Its two options** are Approve and Decline, in that order, keyed 1 and 2. A tap sends ONE fixed message into
   the session's chat (`approve_text`, `decline_text`), which each option says under its label; no key is sent to
   any dialog, since none is open (`executors.wardensteer`). Approve's is `confirm` and the code of pi-warden's ticket
-  where the hold has one, since nothing else releases it (CC-274, John's J281); else the agent's own reply where its
+  where the hold has one, since nothing else releases it (CC-274, John's J281), after the codes of the same call's
+  other gates, since one message must release them all; else the agent's own reply where its
   question suggests exactly one that approves (CC-234, John's J264: the exact approval text it asks for). **Its Reply**
   takes John's own words instead, which are sent as that message. After an Approve or his words that the record shows,
   a goal that is paused or blocked is resumed once that turn has ended (`executors.goalresume`).
@@ -78,11 +79,13 @@ def is_hold(item: dict) -> bool:
 
 def approve_text(asked: WardenHeld) -> str:
     """The one message that Approve sends (the module's docstring): `confirm` and the codes of the held calls'
-    tickets, where any has one; else the reply that the agent's own question suggests word for word, where it suggests
-    exactly one and pi-warden's word lists read it as approving (`suggested.replies`; CC-234, John's J264); else a
+    tickets, where any has one, each after those of its call's other gates (`HeldCall.earlier`); else the reply that
+    the agent's own question suggests word for word, where it suggests exactly one and pi-warden's word lists read it
+    as approving (`suggested.replies`; CC-234, John's J264); else a
     fixed text, which names the held call by its tool only where that is one of TOOLS, so that no word of a session's
     is typed back into it but the agent's own reply."""
-    codes = dict.fromkeys(call.ticket for call in asked.calls if call.ticket is not None)
+    codes = dict.fromkeys(code for call in asked.calls if call.ticket is not None
+                          for code in (*call.earlier, call.ticket))
     if codes:
         return " ".join(["confirm", *codes])
     own = suggested.replies(asked.said)

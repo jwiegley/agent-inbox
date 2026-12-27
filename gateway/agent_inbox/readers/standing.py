@@ -12,6 +12,13 @@ message, pi-goal-x's `update_goal`, that left the goal paused or blocked. It is 
   holds, or that the gateway's Decline refused, till its call is held again. A ticket stands from its hold until its
   call has run, for at most TICKET_PROMPTS messages of the user's, since pi-warden lets one go as the fourth comes (its
   `taint.js`): so John's own is at most the third. The last step is the newest calls but those of BOOKKEEPING.
+  **A call of two gates.** One call of the agent's, the same tool with the same arguments, may be held under one code
+  and, tried again after a message with that code, under another: `mcp` and the call that it makes are each a gate. A
+  release spends its ticket, and pi-warden looks for each code in the newest message alone, so that single codes open
+  one gate and shut the other for ever. So a hold carries the codes of its call's other gates that a message of the
+  user's has held, for as many messages as a ticket stands (`HeldCall.earlier`), whatever the agent's words say. A
+  spent ticket is issued again only as its gate holds the call again: the first message with both codes may be
+  answered by one more hold, of the first gate, and the next one with both releases the call.
 - **The replies that the agent told the user to send** (`agent_inbox.suggested`), read of the message's text, then of
   the call's own `suggested_action` and then of its `reason`. Not `confirm C` where the lines show that ticket used or
   expired. They are the request in a hold's place where the agent told several, one of them with the hold's own codes,
@@ -41,8 +48,8 @@ TICKET_PROMPTS = 2  # the messages of the user's since a hold with which its tic
 GOAL_END = "update_goal"  # pi-goal-x's call that ends the turn where it leaves the goal paused or blocked
 ASK = "ask_user"
 BOOKKEEPING = (GOAL_END, "get_goal", ASK)  # the calls that are no step of the work
-_PHRASE = re.compile(r"\b(?:confirm|approve|commit)((?:[\s,`*\"'\u201c\u201d]+(?:and[\s`*]+)?[0-9a-f]{6}\b)+)",
-                     re.IGNORECASE)
+_PHRASE = re.compile(r"\b(?:confirm|approve|commit)((?:[\s,`*\"'\u201c\u201d]+(?:and[\s`*]+)?[0-9a-f]{6}\b"
+                     r"(?:[ \t]+confirm(?=[ \t]+[0-9a-f]{6}\b))?)+)", re.IGNORECASE)
 _CODE = re.compile(r"\b[0-9a-f]{6}\b")
 # What an answer in a box begins with where he does not want the held call: it is then his word to that too
 _REFUSES = re.compile(r"(?:User answered:)?\s*(?:no\b|not\b|don['\u2019]t|do not|cancel|stop|drop|skip|abandon|leave|"
@@ -55,8 +62,8 @@ Request = WardenHeld | suggested.Suggested
 
 
 def confirmed(said: str) -> list[tuple[str, ...]]:
-    """The codes of each phrase `confirm C1 C2 ...` of the text `said`, or `approve` or `commit` with them, in its
-    order, but one that its sentence only offers or denies (`suggested.asked_at`)."""
+    """The codes of each phrase `confirm C1 C2 ...` or `confirm C1 confirm C2` of the text `said`, or `approve` or
+    `commit` with them, in its order, but one that its sentence only offers or denies (`suggested.asked_at`)."""
     return [tuple(dict.fromkeys(_CODE.findall(found[1].lower()))) for found in _PHRASE.finditer(said)
             if suggested.asked_at(said, found.start())]
 
@@ -104,6 +111,9 @@ class Requests:
         # By code: the call, and how many messages of the user's have come since
         self._tickets: dict[str, tuple[HeldCall, int]] = {}
         self._answered: set[str] = set()  # the codes that his newest message holds or declines, till held again
+        # By the agent's own call, the newest last: the code of each gate that held it, with how many messages of the
+        # user's have come since, and whether one of them held the code
+        self._gates: dict[str, dict[str, tuple[int, bool]]] = {}
         self._codes: set[str] = set()  # every code that the lines gave
         self._said = ""  # the user's newest message
 
@@ -113,8 +123,11 @@ class Requests:
         if role == "user":
             self.request, self.newest, self._asking, self._step = None, False, None, []
             self._said = text_of(message.get("content"))
-            self._answered = set(self._tickets) if self._said.strip() in DECLINED \
-                else set(_CODE.findall(self._said.lower()))
+            declined, codes = self._said.strip() in DECLINED, set(_CODE.findall(self._said.lower()))
+            self._answered = set(self._tickets) if declined else codes
+            self._gates = {} if declined else {
+                key: {code: (prompts + 1, sent or code in codes) for code, (prompts, sent) in gates.items()}
+                for key, gates in self._gates.items()}
             self._tickets = {code: (call, prompts + 1) for code, (call, prompts) in self._tickets.items()}
         elif role == "assistant" and message.get("stopReason") == "toolUse":
             self._asking = (entry, message)
@@ -157,6 +170,14 @@ class Requests:
         nested = nested.get("calls") if isinstance(nested, dict) else None
         made = {one.get("id"): one for one in nested if isinstance(one, dict)} if isinstance(nested, list) else {}
         made[call["id"]] = call
+        outer = _key(call.get("name"), call.get("arguments"))
+        gates = self._gates.pop(outer, {})
+        if held:  # else it has run
+            self._gates[outer] = gates
+        if any(one.call_id == call["id"] and one.tool != call.get("name") for one in held):
+            # The result's own words are of the call that it made: its own gate let it go, and that ticket is spent
+            self._tickets = {code: kept for code, kept in self._tickets.items()
+                             if kept[0].key != outer or kept[0].tool != call.get("name")}
         held_now = []
         for one in held:
             source = made.get(one.call_id, {})
@@ -165,11 +186,13 @@ class Requests:
                 stands = self._tickets.get(one.ticket)
                 self._codes.add(one.ticket)
                 self._answered.discard(one.ticket)
-                if re.search(rf"\b{one.ticket}\b", self._said, re.IGNORECASE):
+                _, sent = gates.pop(one.ticket, (0, False))
+                if sent or re.search(rf"\b{one.ticket}\b", self._said, re.IGNORECASE):
                     one = dataclasses.replace(one, again=True)
                 # Held again, a ticket that stands is not renewed
                 prompts = stands[1] if stands is not None and stands[1] <= TICKET_PROMPTS + 1 else 0
                 self._tickets[one.ticket] = (one, prompts)
+                gates[one.ticket] = (prompts, sent)
             held_now.append(one)
             if len(self._step) < CALLS_MOST and all(one.call_id != other.call_id for other in self._step):
                 self._step.append(one)
@@ -188,7 +211,7 @@ class Requests:
         at = entry.get("timestamp")
         at = zoned_seconds(at) if isinstance(at, str) else None
         found: Request | None = self._told(entry, at, texts, both)
-        calls = self._named(texts, found)
+        calls = [dataclasses.replace(call, earlier=self._earlier(call.ticket)) for call in self._named(texts, found)]
         codes = {call.ticket for call in calls} - {None}
         if calls and not (found is not None and self._tells_more(found, codes)):
             found = WardenHeld(HOLD_CALL + calls[0].call_id, at, tuple(calls), said)
@@ -223,10 +246,11 @@ class Requests:
         """`found`, replies that name no code: while the hold of a ticket stands, which they cannot release, with its
         `confirm` as one more button, or that hold itself where all that they ask for is the goal's going on."""
         stood = self.request
-        held = [call.ticket for call in stood.calls if call.ticket in self._offered()] \
-            if isinstance(stood, WardenHeld) else []
+        held = [code for call in stood.calls if call.ticket in self._offered()
+                for code in (*call.earlier, call.ticket)] if isinstance(stood, WardenHeld) else []
         if isinstance(stood, suggested.Suggested):  # one that took such a hold's place
-            held = [code for reply in stood.replies for code in sorted(self._codes_in(reply) & self._offered())]
+            held = [code for reply in stood.replies if self._codes_in(reply) & self._offered()
+                    for code in _CODE.findall(reply.lower())]
         if not held or any(map(self._codes_in, found.replies)):
             return found
         if found.replies == (suggested.RESUME,):
@@ -267,6 +291,13 @@ class Requests:
         """The codes of the tickets that John's next message may still use."""
         return {code for code, (_, prompts) in self._tickets.items() if prompts <= TICKET_PROMPTS} - self._answered
 
+    def _earlier(self, code: str | None) -> tuple[str, ...]:
+        """The codes of the other gates of the call that `code` was last a gate of, each held by a message of the user's
+        since its own hold and not too old (the module's "A call of two gates")."""
+        gates = next((gates for gates in reversed(self._gates.values()) if code in gates), {})
+        return tuple(other for other, (prompts, sent) in gates.items()
+                     if other != code and sent and prompts <= TICKET_PROMPTS)
+
     def _named(self, texts: list[str], told: suggested.Suggested | None) -> list[HeldCall]:
         """The held calls that a turn's end asks about: those of its last step, and, where one phrase of its `texts`
         or one reply `told` of them names codes that all stand, those of the last step among them, these codes'
@@ -274,7 +305,9 @@ class Requests:
         own = {call.ticket for call in self._step if call.ticket is not None}
         phrases = [set(codes) for text in texts for codes in confirmed(text)]
         phrases += [] if told is None else map(self._codes_in, told.replies)
-        named = {frozenset(codes) for codes in phrases if codes and own <= codes <= self._offered() | own}
+        stand = self._offered() | own
+        stand |= {other for code in stand for other in self._earlier(code)}
+        named = {frozenset(codes) for codes in phrases if codes and own <= codes <= stand}
         if len(named) != 1:
             return self._step
         return [*self._step, *(self._tickets[code][0] for code in self._tickets if code in next(iter(named)) - own)]

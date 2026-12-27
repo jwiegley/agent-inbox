@@ -28,6 +28,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from agent_inbox import questionbridge as bridge
+from agent_inbox import settings
 from agent_inbox.clock import ts
 from agent_inbox.currency import QUESTION_QUIET_S
 from agent_inbox.executors import goalresume, wardensteer
@@ -87,7 +88,8 @@ class Lab(Whole):
         return await run_json([str(self.commands / name), *argv[1:]], stdin=stdin, **more)
 
     def rounds(self, until, what, within=60.0):
-        """The reader's rounds and the engine's ticks, a second apart, each try of the goal's resume awaited."""
+        """The reader's rounds and the engine's ticks, a second apart, each try of the goal's resume awaited, and each
+        answer of Auto-approve's."""
         end = time.monotonic() + within
 
         async def one():
@@ -95,7 +97,7 @@ class Lab(Whole):
             await self.ctx.pinative.refresh_local()
             self.now()
             await self.ctx.engine.tick()
-            await asyncio.gather(*list(goalresume._TASKS.values()))
+            await asyncio.gather(*list(goalresume._TASKS.values()), *list(self.ctx.ha_tasks.values()))
             await asyncio.sleep(1)
         while not until():
             assert time.monotonic() < end, (what, kept(self.ctx), self.told(), self.ctx.pinative.readings().get(SID), [
@@ -179,11 +181,21 @@ def lab(tmp_path):
 @pytest.fixture
 def warded(tmp_path):
     """The same with the installed pi-warden in its steer mode, its judge off."""
+    yield from with_warden(tmp_path)
+
+
+@pytest.fixture
+def gated(tmp_path):
+    """The same with the two made-up tools of `fixtures/two_gates.ts`."""
+    yield from with_warden(tmp_path, str(Path(__file__).parent / "fixtures/two_gates.ts"))
+
+
+def with_warden(tmp_path, *more):
     warden = test_warden_live.live_build("pi-warden", "share/pi-packages/pi-warden/extensions/index.js",
                                          "AGENT_INBOX_WARDEN_LIVE_EXT")
     if os.environ.get("AGENT_INBOX_WARDEN_LIVE") != "1" or not warden:
         pytest.skip("asked for with AGENT_INBOX_WARDEN_LIVE=1, and pi-warden installed")
-    yield from labs(tmp_path, (warden,), {"enabled": True, "typesafe": False, "mode": "steer"})
+    yield from labs(tmp_path, (warden, *more), {"enabled": True, "typesafe": False, "mode": "steer"})
 
 
 def labs(tmp_path, more=(), warden=None):
@@ -450,6 +462,54 @@ def test_only_the_code_at_the_prompt_releases_a_ticketed_hold_and_the_paused_goa
     assert [text for text, _ in lab.typed] == [code, RESUME]
     results_ = lab.pane.results("bash")
     assert len(results_) == held + 1 and not results_[-1].startswith("pi-warden")  # once
+
+
+def test_a_call_of_two_gates_runs_after_two_messages_of_auto_approves_and_one_press_of_his(gated):
+    """The loop of 2026-12-26: `mcp` and the call that it makes each have a ticket, and a release spends one."""
+    lab, ctx = gated, gated.ctx
+    sent = lab.pane.base / "sent.txt"
+    call = {"call": {"name": "mcp", "args": {"tool": "send", "args": '{"to": "nobody", "body": "made up"}'}}}
+    # Else each answer resumes the goal, whose turn would take the script's next step; the record says nothing of the
+    # cancel, so that the command may still be typed, and does nothing
+    lab.pane.say("/goal-cancel")
+    time.sleep(2)
+
+    def answers():
+        return [text for text, _ in lab.typed if text != RESUME]
+    settings.set_auto_approve(ctx.db, True, "7c1e2b9a40d3", time.time())
+    settings.set_auto_approve_protected(ctx.db, True, "7c1e2b9a40d3", time.time())
+    held = {"say": "The call is held. Shall I?"}
+    script(lab.pane, [TAINT, call, *[held, call] * 3, {"say": "Sent."}])
+    lab.pane.say("Send it.")
+
+    def held_times(times):
+        """The call held the `times`th time, its turn over for as long as an answer with a code waits."""
+        lab.pane.wait(lambda: len(lab.pane.results("mcp")) == times and lab.told()[-1] == "stop", "the held call")
+        time.sleep(wardensteer.SETTLE_S + 0.5)
+
+    def his():
+        return [one for one in open_items(ctx.db) if is_hold(one) and one["state"] == "open"]
+    for sent_by_it in (1, 2):
+        held_times(sent_by_it)
+        lab.rounds(lambda: len(answers()) == sent_by_it, "Auto-approve's message", 30)
+    held_times(3)
+    lab.rounds(his, "the hold that is his", 30)
+    codes = [re.findall("[0-9a-f]{6}", text) for text in answers()]
+    (outer,), (first, inner) = codes
+    assert first == outer != inner and not sent.exists()
+    results_ = lab.pane.results("mcp")
+    assert [re.match("pi-warden held this ([a-z_-]+) call", one)[1] for one in results_] == [
+        "mcp", "mcp__made-up__send", "mcp"]
+    end = time.monotonic() + 10
+    lab.rounds(lambda: time.monotonic() > end, "no third message")
+    (item,) = his()
+    assert item["context"].startswith(AGAIN)
+    assert sent_by(item["options"][0]["description"]) == f"confirm {inner} {outer}"
+    lab.answers(item, "1")
+    lab.pane.wait(sent.exists, "the inner call")
+    assert sent.read_text() == "made up\n" and answers()[2:] == [f"confirm {inner} {outer}"]
+    lab.pane.wait(lambda: len(lab.pane.results("mcp")) == 4, "the call's result")
+    assert lab.pane.results("mcp")[-1] == "Sent."
 
 
 def test_words_that_a_box_asks_for_go_from_its_item_and_the_paused_goal_goes_on(lab):

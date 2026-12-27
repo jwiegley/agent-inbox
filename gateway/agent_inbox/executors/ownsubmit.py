@@ -140,6 +140,12 @@ gateway takes it, and the reply is not the one that Auto-approve last sent into 
 answered or wrote there since. Two replies or three are his choice, and his own words are never automatic. A
 `/goal-resume` waits for its message to be old enough before it goes (`_settled`).
 
+And the hold of a call that pi-warden releases by a code alone (CC-274), under the second box as every hold, with one
+more rule of its own (`_codes_unsent`): Auto-approve sends a code into a session at most once until he himself acts
+there, an answer or words of his as for a suggested reply above. A hold under a code that it sent already is his, with
+its buttons and the line that says that it was held again. Approve's message may have the codes of the same call's other
+gates besides (`HeldCall.earlier`): these hold nothing back, and each counts as sent.
+
 The labels are read here and nowhere kept: no record, no log line and no error of this module names a word of
 one, a Positron item's or any other's. The option lists are short on purpose. A question of two that this rule
 does not know is asked of John as it always was, and that is the safe side to err on: the rule approves nothing
@@ -171,8 +177,9 @@ from agent_inbox.lifecycle import said, stream_of
 from agent_inbox.logrule import log_event
 from agent_inbox.model import SELECT_MANY, broker_owned, display_digest, display_doc
 from agent_inbox.readers import claudenative, codexnative, goaldialogs
+from agent_inbox.readers.wardenheld import SEND_OP as WARDEN_OP, WardenHeld
 from agent_inbox.receipts import GATEWAY_DEVICE, OWN_BY, as_write, holds_answer, new_receipt
-from agent_inbox.shape import goaldraft, selectdialog, suggestedask
+from agent_inbox.shape import goaldraft, selectdialog, suggestedask, wardenhold
 from agent_inbox.store import get_item, meta_get, meta_set, session_flags, txn
 from agent_inbox.suggested import RESUME, SEND_OP as SUGGESTED_OP
 from agent_inbox.vocab import RECEIPTS, SUBMIT_ANSWERS, GatewayError, line
@@ -225,6 +232,10 @@ TASKS = ("Confirm task list", "Keep current tasks")
 # that is still on its way
 _NOTHING = ("cancelled", "dropped", "refused", "undelivered", "held_unsent", "session_stopped")
 _ON_ITS_WAY = ("in_hold", "held", "sending", "retrying")
+_HIS = ("SELECT 1 FROM answers AS a JOIN items AS i ON i.id = a.target WHERE i.session_id = ? AND a.device_id != ? "
+        "AND a.op IN ('answer', 'reply', 'message', 'resend', 'chat') "
+        "AND a.state NOT IN (SELECT value FROM json_each(?)) AND ")
+_CODE = re.compile(r"\b[0-9a-f]{6}\b")  # a code of pi-warden's in a message that Approve sent (`_codes_unsent`)
 FRESH_S = 3600.0  # the age of a message at the most when Auto-approve takes its suggested reply (CC-234)
 LOOK_S = 2.0  # how often a pane is looked at while a turn's last hooks run (`native.HOOKS_S`; CC-235)
 
@@ -382,6 +393,29 @@ def _reading(item: dict) -> str:
     return sha256_hex(canonical_json({"display": display_doc(item), "context": item["context"]}))
 
 
+def _acted(db: sqlite3.Connection, session_id: str, since: float) -> bool:
+    """Whether John acted in the session after `since`: an answer or words of any device's that had their effect; Stay
+    blocked is none (J267)."""
+    return db.execute(_HIS + "a.created_at > ? AND json_extract(a.receipt, '$.code') IS NOT 'stayed' LIMIT 1",
+                      (session_id, GATEWAY_DEVICE, json.dumps(_NOTHING), since)).fetchone() is not None
+
+
+def _codes_unsent(ctx: Context, item: dict) -> bool:
+    """Whether Auto-approve has sent none of the codes under which the calls of `item`, a hold of pi-warden's, are held
+    now, since John last acted in the session (the module's "Which question"). Where the session's reading does not
+    have the hold, every code that Approve would send is taken for one of these."""
+    session_id = item["asker"]["session_id"]
+    reading, _ = ctx.pinative.readings().get(session_id, (None, 0.0)) if ctx.pinative is not None else (None, 0.0)
+    asked = next((one for one in (getattr(reading, "asked", None), getattr(reading, "standing", None))
+                  if isinstance(one, WardenHeld) and one.call_id == item["native"]["tool_use_id"]), None)
+    codes = set(_CODE.findall(wardenhold.sent_by(item["options"][0]["description"]) or "")) if asked is None \
+        else {call.ticket for call in asked.calls if call.ticket is not None}
+    sent = ctx.db.execute("SELECT prompt, created_at FROM conductor_sends WHERE session_id = ? AND op = ? AND "
+                          "device_id = ? AND state != 'refused'", (session_id, WARDEN_OP, GATEWAY_DEVICE)).fetchall()
+    return not any(codes & set(_CODE.findall(one["prompt"])) and not _acted(ctx.db, session_id, one["created_at"])
+                   for one in sent)
+
+
 def _suggested_now(ctx: Context, item: dict, now: float) -> bool:
     """Whether Auto-approve takes `item` now, where it is a message's suggested replies that `approve_only` names (the
     module's "Which question"): the message no older than FRESH_S; nothing of his written into the session since it, an
@@ -395,11 +429,8 @@ def _suggested_now(ctx: Context, item: dict, now: float) -> bool:
     reading, _ = ctx.pinative.readings().get(session_id, (None, 0.0)) if ctx.pinative is not None else (None, 0.0)
     if reading is not None and reading.standing is not None:
         return False  # a turn runs, into which nothing goes, and its answer has one try: at the prompt (CC-274)
-    his = ("SELECT 1 FROM answers AS a JOIN items AS i ON i.id = a.target WHERE i.session_id = ? AND a.device_id != ? "
-           "AND a.op IN ('answer', 'reply', 'message', 'resend', 'chat') "
-           "AND a.state NOT IN (SELECT value FROM json_each(?)) AND ")
     if now - since > FRESH_S or conductor.words_wait(db, session_id) or db.execute(
-            his + "(a.created_at > ? OR a.state IN (SELECT value FROM json_each(?))) LIMIT 1",
+            _HIS + "(a.created_at > ? OR a.state IN (SELECT value FROM json_each(?))) LIMIT 1",
             (session_id, GATEWAY_DEVICE, json.dumps(_NOTHING), since, json.dumps(_ON_ITS_WAY))).fetchone():
         return False
     last = db.execute(
@@ -410,8 +441,7 @@ def _suggested_now(ctx: Context, item: dict, now: float) -> bool:
         (session_id, SUGGESTED_OP, GATEWAY_DEVICE, RESUME, suggestedask.SEND + RESUME, OWN_BY)).fetchone()
     if last is None or last["prompt"] != suggestedask.reply_of(item, suggestedask.only_reply(item)):
         return True
-    return db.execute(his + "a.created_at > ? AND json_extract(a.receipt, '$.code') IS NOT 'stayed' LIMIT 1",
-                      (session_id, GATEWAY_DEVICE, json.dumps(_NOTHING), last["created_at"])).fetchone() is not None
+    return _acted(db, session_id, last["created_at"])
 
 
 async def _settled(ctx: Context, item_id: str) -> None:
@@ -464,6 +494,8 @@ def take(ctx: Context, item: dict, now: float) -> dict | None:
         if key is None or not approving(ctx.db, item):
             return None
         if suggestedask.is_suggested(item) and not _suggested_now(ctx, item, now):
+            return None
+        if wardenhold.is_hold(item) and not _codes_unsent(ctx, item):
             return None
     try:
         asyncio.get_running_loop()

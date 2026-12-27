@@ -38,8 +38,9 @@ the user's than the newest before the send (`executors.goalresume.taken`): one t
 (`executors.goalresume.delivered`) is `recorded`, the item `answered`; any other, or none within
 `native.HOOKS_S`, since Pi takes it only once the turn's last hooks have run, is `uncertain`, never a success. What
 pi-warden then makes of the reply is the session's to say, in its chat: an approval releases one held call when the
-agent retries it. After any answer that the record showed, a Decline too since John's J271 (CC-247), a goal of the
-session's that the record said was paused or blocked is resumed once that turn has ended
+agent retries it, or holds it at its next gate, whose code Approve then sends with this one's
+(`readers.standing`, "A call of two gates"). After any answer that the record showed, a Decline too since John's J271
+(CC-247), a goal of the session's that the record said was paused or blocked is resumed once that turn has ended
 (`executors.goalresume.keep`; CC-234). The reply to the answer is the agent's turn as any other is, a row only where
 it asks (`currency.johns_write`).
 

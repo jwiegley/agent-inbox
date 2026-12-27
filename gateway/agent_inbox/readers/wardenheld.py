@@ -28,7 +28,10 @@ proves nothing ends whatever stood before it: it may have been the user's messag
 **The ticket** (CC-274; John's J281). Where a session has read what looks like an injected instruction, pi-warden
 releases a call that sends something out only by the code that its words give, `Release: reply "confirm XXXXXX" to allow
 this exact call once` (its `taint.js`): the user's newest message must hold the code, and no other approval does.
-`HeldCall.ticket` is that code, read from pi-warden's own words and never from the agent's.
+`HeldCall.ticket` is that code, read from pi-warden's own words and never from the agent's. One call of the agent's may
+pass two gates, the `mcp` call and the `mcp__...` call that it makes, each with a ticket of its own, and a release
+spends its ticket: `HeldCall.earlier` has the codes of the other gates that his messages have already held, which must
+stand in the same message as this one's (`readers.standing`).
 
 `held_calls` reads one result. Which holds wait on the user, and for how long, is `readers.standing`'s, which
 `readers.pinative.judge` tells each `message` entry of a record's tail: the reading is `pending` with such a hold, as
@@ -70,8 +73,9 @@ class HeldCall:
     """One call that pi-warden held: its id, its tool, as pi-warden names it, the command that it would run or the path
     that it would write, each as the call's own arguments give it and None where they give none, pi-warden's reasons,
     as its result's text says them, and the code that alone releases it, None where any approval does; and `again`,
-    whether the user's newest message held that code already: it had expired, or did not count. `key` is what the same
-    call made again is known by (`readers.standing`)."""
+    whether a message of the user's held that code already: it had expired, or did not count, or was spent before
+    another gate held the call. `earlier` are the codes of the call's other gates, to be sent with it, and `key` is
+    what the same call made again is known by (`readers.standing`)."""
     call_id: str
     tool: str
     command: str | None
@@ -80,6 +84,7 @@ class HeldCall:
     ticket: str | None = None
     again: bool = False
     key: str = field(default="", compare=False)
+    earlier: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
