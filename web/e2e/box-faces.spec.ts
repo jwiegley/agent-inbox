@@ -130,7 +130,7 @@ test("aBoxWhoseEditorHoldsWordsIsARowHeCanOnlyOpenThatSaysWhereItIsAnswered", as
   expect(await listedOf(row), "what the row lists").toEqual({ labels: OPTIONS, reasons: [HOLDS] });
   await expect(row.locator('[data-testid="row-options"], [data-testid="row-action"][data-action^="answer:"]')).toHaveCount(0);
   await waitedOut(page, LIST_SETTLE_MS);
-  expect(await controlsOf(row), "the row's controls").toEqual([["row-open", null, false], ["row-action", "read", false], ["row-more", null, false]]);
+  expect(await controlsOf(row), "the row's controls").toEqual([["row-open", null, false], ["row-action", "read", false], ["row-action", "flag", false], ["row-more", null, false]]);
 
   await row.getByTestId("row-open").click({ position: ROW_START });
   const item = page.locator('[data-testid="item"][data-item="' + id + '"]');
@@ -227,7 +227,7 @@ test("aBoxWhoseEditorTakesWordsUnderHisPointerMovesNothingAndItsNewFormComesAtTh
   expect(rows.moved.filter((one) => !one.includes(id)), "what moved of the other rows that stood").toEqual([]);
   expect(await listedOf(anew), "what the new form lists").toEqual({ labels: OPTIONS, reasons: [HOLDS] });
   await waitedOut(page, LIST_SETTLE_MS);
-  expect((await controlsOf(anew)).map(([, action, off]) => [action, off]), "the new form's controls").toEqual([[null, false], ["read", false], [null, false]]);
+  expect((await controlsOf(anew)).map(([, action, off]) => [action, off]), "the new form's controls").toEqual([[null, false], ["read", false], ["flag", false], [null, false]]);
   if (!phone) {
     // Under the mouse: the same control with the same words at the same place in every frame. Once, it is the row of what was's own, the
     // option's button as it stood, which takes no press; nothing else of what stands there changes.
