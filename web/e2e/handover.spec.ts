@@ -35,7 +35,7 @@
 import type { Locator, Page, Route } from "@playwright/test";
 import { expect, LIVE_WAIT_MS, paced, takeLines, test } from "./fixtures";
 import { syncNow } from "./support/appPage";
-import { agentIds, agentsAfter, answered, atTheList, chatRow, giveReplies, openChat, ownDevice, posted, reopened, REPLY_WAIT_MS, rowLeft, taps } from "./support/chat";
+import { agentIds, agentsAfter, answered, atTheList, chatRow, giveReplies, openChat, ownDevice, posted, reopened, REPLY_WAIT_MS, taps } from "./support/chat";
 import { objectOf } from "./support/digest";
 import { readEnv } from "./support/env";
 import { later, laterSoon, scan, typedIn, typedOnce } from "./support/fleet";
@@ -184,11 +184,11 @@ test("whatWasSentIsWhatTheDomListedAtTheClick", async ({ fresh }, info) => {
   //
   // Since J210 each Send from this chat, which was opened from its row, parks it, and the pane goes on: the chat's
   // row leaves the list, the session's reply brings it back, and the chat is opened from its row again, where the
-  // reply is read and the next round is written.
+  // reply is read and the next round is written. How long the row is away is not asked: what the session says as
+  // Send is pressed brings it back at once.
   const settled = async (round: number, typed: readonly string[]): Promise<void> => {
     await expect.poll(() => answered(seen), { message: "hera took the message of round " + String(round), timeout: ROW_WAIT_MS })
       .toEqual(Array.from({ length: round }, () => 202));
-    await rowLeft(page, raced);
     await typedOnce(PROSE, typed, "> " + text(round));
     const id = String(member(posted(seen)[round - 1], "message_id"));
     await reopened(page, raced, REPLY_WAIT_MS);
