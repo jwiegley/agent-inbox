@@ -10,10 +10,11 @@ import json
 
 import pytest
 
+from agent_inbox import settings
 from agent_inbox.api.app import build_app
 from agent_inbox.clock import ts
 from agent_inbox.engine import Engine
-from agent_inbox.executors import conductor, goalresume, native, wardensteer
+from agent_inbox.executors import conductor, goalresume, native, ownsubmit, wardensteer
 from agent_inbox.executors.conductor import send_argv
 from agent_inbox.executors.native import REMOTE_STEP, look_argv, target_of
 from agent_inbox.readers import pinative
@@ -415,6 +416,47 @@ def test_an_answer_with_a_code_waits_two_seconds_after_the_turns_end(tmp_path, a
     assert deck.sent == [] and state(ctx, item_id) == kept_as(receipt(ctx), "working")
     turn(ctx, 5)
     assert deck.sent == ["confirm 0a1b2c"] and state(ctx, item_id)[0] == "answered"
+
+
+def by_itself(tmp_path, monkeypatch, *, looks, ends_at):
+    """A ticketed hold on another host that Auto-approve takes under both boxes as it is first seen, its turn just over
+    by its record until the read `ends_at` after, of at most `looks` looks: `(ctx, deck)`."""
+    monkeypatch.setattr(ownsubmit, "LOOK_S", 0.01)
+    monkeypatch.setattr(native, "HOOKS_S", 0.01 * looks + 0.001)
+    ctx, deck, _ = made(tmp_path, far=True)
+    settings.set_auto_approve(ctx.db, True, "7c1e2b9a40d3", ctx.clock.now())
+    settings.set_auto_approve_protected(ctx.db, True, "7c1e2b9a40d3", ctx.clock.now())
+    deck.entries = json.loads(json.dumps(TICKETED))
+    deck.entries[-1]["timestamp"] = ts(ctx.clock.now() - 0.5)
+    reads = []
+
+    def read():
+        reads.append(1)
+        if len(reads) > ends_at:
+            deck.entries[len(TICKETED) - 1]["timestamp"] = ts(ctx.clock.now() - 5)
+
+    async def go():
+        await ctx.pinative.refresh_remotes()
+        deck.on_read = read
+        await ctx.engine.tick()
+        assert get_item(ctx.db, native_id(SID, HOLD_CALL + "c8"))["state"] == "sending"
+        await asyncio.gather(*ctx.ha_tasks.values())
+    run(go())
+    return ctx, deck
+
+
+def test_auto_approves_one_try_at_a_hold_waits_for_the_sessions_prompt(tmp_path, monkeypatch):
+    """CC-279: a hold is seen as its turn ends, and the code would not count within SETTLE_S, nor in a turn that a goal's
+    checkpoint began: the one try was spent there, and the hold was his."""
+    ctx, deck = by_itself(tmp_path, monkeypatch, looks=20, ends_at=3)
+    assert deck.sent == ["confirm 0a1b2c"]
+    assert state(ctx, native_id(SID, HOLD_CALL + "c8"))[0] == "answered"
+
+
+def test_auto_approve_leaves_a_hold_to_him_whose_session_does_not_come_to_rest(tmp_path, monkeypatch):
+    ctx, deck = by_itself(tmp_path, monkeypatch, looks=3, ends_at=1000)
+    item = get_item(ctx.db, native_id(SID, HOLD_CALL + "c8"))
+    assert deck.sent == [] and (item["state"], item["answer"]["receipt"]["state"]) == ("open", "refused")
 
 
 def test_an_idle_dialog_that_stands_in_the_pane_takes_no_message(tmp_path):

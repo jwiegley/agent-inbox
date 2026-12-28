@@ -98,6 +98,18 @@ def _message(item: dict, answer: dict) -> str | None:
                          if one["key"] == answer.get("choice")), None))
 
 
+def waits(ctx: Context, item: dict, session: Session, reading: pinative.Reading) -> bool:
+    """Whether an answer to the hold's item `item` waits by `reading`, the session's record read now: the hold stands
+    under a turn that began by itself, or it has a ticket and its turn ended less than SETTLE_S ago (the module's
+    step 2)."""
+    if reading.standing is not None and native_id(session.id, reading.standing.call_id) == item["id"]:
+        return True
+    asked, over = reading.asked, reading.stopped if reading.ended is None else reading.ended
+    return (reading.state == "pending" and isinstance(asked, WardenHeld)
+            and native_id(session.id, asked.call_id) == item["id"]
+            and over is not None and abs(ctx.clock.now() - over) < SETTLE_S and any(call.ticket for call in asked.calls))
+
+
 def _stands(ctx: Context, item: dict, session: Session, reading: pinative.Reading, answer: dict,
             text: str) -> str | None:
     """Why the message `text` may not be sent for `answer` by what `reading`, the session's record read now,
@@ -114,10 +126,7 @@ def _stands(ctx: Context, item: dict, session: Session, reading: pinative.Readin
         return "changed"
     if answer.get("text") is None and text != text_of(asked, int(answer["choice"])):
         return "changed"  # an option's message is the shaper's own fixed text of this hold, and no other
-    over = reading.stopped if reading.ended is None else reading.ended
-    if over is not None and abs(ctx.clock.now() - over) < SETTLE_S and any(call.ticket for call in asked.calls):
-        return "working"
-    return None
+    return "working" if waits(ctx, item, session, reading) else None
 
 
 async def _delivered(ctx: Context, session: Session, destination: str | None, before: str | None, text: str) -> bool:

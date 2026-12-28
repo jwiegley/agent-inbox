@@ -144,7 +144,9 @@ And the hold of a call that pi-warden releases by a code alone (CC-274), under t
 more rule of its own (`_codes_unsent`): Auto-approve sends a code into a session at most once until he himself acts
 there, an answer or words of his as for a suggested reply above. A hold under a code that it sent already is his, with
 its buttons and the line that says that it was held again. Approve's message may have the codes of the same call's other
-gates besides (`HeldCall.earlier`): these hold nothing back, and each counts as sent.
+gates besides (`HeldCall.earlier`): these hold nothing back, and each counts as sent. A goal's checkpoint begins a
+turn of its own right after most holds, so the answer first waits for the session's prompt, a minute at the most
+(`_settled`; CC-279).
 
 The labels are read here and nowhere kept: no record, no log line and no error of this module names a word of
 one, a Positron item's or any other's. The option lists are short on purpose. A question of two that this rule
@@ -171,7 +173,7 @@ from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.canonical import canonical_json, sha256_hex
 from agent_inbox.clock import parse_ts, ts
 from agent_inbox.context import Context
-from agent_inbox.executors import conductor, goalresume, native
+from agent_inbox.executors import conductor, goalresume, native, wardensteer
 from agent_inbox.ids import new_uuid
 from agent_inbox.lifecycle import said, stream_of
 from agent_inbox.logrule import log_event
@@ -447,8 +449,19 @@ def _suggested_now(ctx: Context, item: dict, now: float) -> bool:
 async def _settled(ctx: Context, item_id: str) -> None:
     """Wait until the message of a taken `/goal-resume` is `goalresume.SETTLE_S` old, and then, `native.HOOKS_S` at the
     most, while Pi's own editor says that its turn's last hooks run: before that Pi loses the command and its
-    executor sends nothing, and the gateway's own answer has one try, which would come to nothing."""
+    executor sends nothing, and the gateway's own answer has one try, which would come to nothing. And as long at the
+    most while a hold of pi-warden's keeps its answer waiting, its turn just over or another begun by itself
+    (`wardensteer.waits`; CC-279)."""
     item = get_item(ctx.db, item_id)
+    if item is not None and wardenhold.is_hold(item):
+        session = ctx.catalog.session(item["asker"]["session_id"])
+        far = session is not None and session.host != native.HERA
+        destination = ctx.catalog.destination(session.host) if far else None
+        for _ in range(0 if session is None or (far and destination is None) else int(native.HOOKS_S / LOOK_S)):
+            if not wardensteer.waits(ctx, item, session, (await native.read_now(ctx, session, destination))[0]):
+                break
+            await asyncio.sleep(LOOK_S)
+        return
     if item is not None and suggestedask.is_suggested(item) and suggestedask.reply_of(item, "1") == RESUME:
         left = goalresume.SETTLE_S - (ctx.clock.now() - parse_ts(item["since"]))
         if left > 0:
