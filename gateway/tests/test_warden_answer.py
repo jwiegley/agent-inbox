@@ -422,7 +422,7 @@ def by_itself(tmp_path, monkeypatch, *, looks, ends_at):
     """A ticketed hold on another host that Auto-approve takes under both boxes as it is first seen, its turn just over
     by its record until the read `ends_at` after, of at most `looks` looks: `(ctx, deck)`."""
     monkeypatch.setattr(ownsubmit, "LOOK_S", 0.01)
-    monkeypatch.setattr(native, "HOOKS_S", 0.01 * looks + 0.001)
+    monkeypatch.setattr(ownsubmit, "HOLD_WAIT_S", 0.01 * looks + 0.001)
     ctx, deck, _ = made(tmp_path, far=True)
     settings.set_auto_approve(ctx.db, True, "7c1e2b9a40d3", ctx.clock.now())
     settings.set_auto_approve_protected(ctx.db, True, "7c1e2b9a40d3", ctx.clock.now())
@@ -432,6 +432,9 @@ def by_itself(tmp_path, monkeypatch, *, looks, ends_at):
 
     def read():
         reads.append(1)
+        if ends_at < 1000 and len(reads) <= ends_at:
+            ctx.clock.t += 100                                       # past the bound of an answer cut off, in all
+            deck.entries[len(TICKETED) - 1]["timestamp"] = ts(ctx.clock.now() - 0.5)
         if len(reads) > ends_at:
             deck.entries[len(TICKETED) - 1]["timestamp"] = ts(ctx.clock.now() - 5)
 
@@ -450,6 +453,7 @@ def test_auto_approves_one_try_at_a_hold_waits_for_the_sessions_prompt(tmp_path,
     checkpoint began: the one try was spent there, and the hold was his."""
     ctx, deck = by_itself(tmp_path, monkeypatch, looks=20, ends_at=3)
     assert deck.sent == ["confirm 0a1b2c"]
+    assert ctx.clock.now() - CTX_NOW >= 300 > native.SENDING_BOUND_S
     assert state(ctx, native_id(SID, HOLD_CALL + "c8"))[0] == "answered"
 
 

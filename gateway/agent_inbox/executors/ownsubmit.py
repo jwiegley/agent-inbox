@@ -145,7 +145,7 @@ more rule of its own (`_codes_unsent`): Auto-approve sends a code into a session
 there, an answer or words of his as for a suggested reply above. A hold under a code that it sent already is his, with
 its buttons and the line that says that it was held again. Approve's message may have the codes of the same call's other
 gates besides (`HeldCall.earlier`): these hold nothing back, and each counts as sent. A goal's checkpoint begins a
-turn of its own right after most holds, so the answer first waits for the session's prompt, a minute at the most
+turn of its own right after most holds, so the answer first waits for the session's prompt, HOLD_WAIT_S at the most
 (`_settled`; CC-279).
 
 The labels are read here and nowhere kept: no record, no log line and no error of this module names a word of
@@ -240,6 +240,9 @@ _HIS = ("SELECT 1 FROM answers AS a JOIN items AS i ON i.id = a.target WHERE i.s
 _CODE = re.compile(r"\b[0-9a-f]{6}\b")  # a code of pi-warden's in a message that Approve sent (`_codes_unsent`)
 FRESH_S = 3600.0  # the age of a message at the most when Auto-approve takes its suggested reply (CC-234)
 LOOK_S = 2.0  # how often a pane is looked at while a turn's last hooks run (`native.HOOKS_S`; CC-235)
+# How long at the most a hold's answer waits for the session's prompt (CC-279). pi-goal-x begins turns of its own after
+# a hold, seen up to a minute long with a second between them, until its goal is blocked: 98 s in the first one measured.
+HOLD_WAIT_S = 300.0
 
 
 def _begins(words: tuple[str, ...]) -> re.Pattern[str]:
@@ -446,18 +449,19 @@ def _suggested_now(ctx: Context, item: dict, now: float) -> bool:
     return _acted(db, session_id, last["created_at"])
 
 
-async def _settled(ctx: Context, item_id: str) -> None:
+async def _settled(ctx: Context, item_id: str, answer_id: str) -> None:
     """Wait until the message of a taken `/goal-resume` is `goalresume.SETTLE_S` old, and then, `native.HOOKS_S` at the
     most, while Pi's own editor says that its turn's last hooks run: before that Pi loses the command and its
-    executor sends nothing, and the gateway's own answer has one try, which would come to nothing. And as long at the
-    most while a hold of pi-warden's keeps its answer waiting, its turn just over or another begun by itself
-    (`wardensteer.waits`; CC-279)."""
+    executor sends nothing, and the gateway's own answer has one try, which would come to nothing. And HOLD_WAIT_S at
+    the most while a hold of pi-warden's keeps its answer waiting, its turn just over or another begun by itself
+    (`wardensteer.waits`; CC-279): the answer stays this process's all that while (`native._SENDING`)."""
     item = get_item(ctx.db, item_id)
     if item is not None and wardenhold.is_hold(item):
         session = ctx.catalog.session(item["asker"]["session_id"])
         far = session is not None and session.host != native.HERA
         destination = ctx.catalog.destination(session.host) if far else None
-        for _ in range(0 if session is None or (far and destination is None) else int(native.HOOKS_S / LOOK_S)):
+        for _ in range(0 if session is None or (far and destination is None) else int(HOLD_WAIT_S / LOOK_S)):
+            native._SENDING[(GATEWAY_DEVICE, answer_id)] = ctx.clock.monotonic()
             if not wardensteer.waits(ctx, item, session, (await native.read_now(ctx, session, destination))[0]):
                 break
             await asyncio.sleep(LOOK_S)
@@ -566,7 +570,7 @@ async def _carry(ctx: Context, item_id: str, write: dict) -> None:
     nothing: the next start does."""
     answer_id = write["answer_id"]
     try:
-        await _settled(ctx, item_id)
+        await _settled(ctx, item_id, answer_id)
         item = get_item(ctx.db, item_id)
         if item is None or item["state"] != "sending" or not holds_answer(item, GATEWAY_DEVICE, answer_id):
             log_event("ownsubmit.not_sent", target=item_id, answer=answer_id)
