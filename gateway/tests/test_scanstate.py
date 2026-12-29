@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfoNotFoundError
 import pytest
-from agent_inbox.readers.scanstate import (dedupe_key, parse_pass, parse_view, host_clean, host_of, location_clean,
+from agent_inbox.readers.scanstate import (UNREAD_PANE, dedupe_key, parse_pass, parse_view, host_clean, host_of, location_clean,
                                            location_read, names_a_session, StateReader, StateView)
 
 TZ = "America/Los_Angeles"
@@ -141,6 +141,14 @@ def recovery(where, **changes):
 def test_only_a_recovered_session_status_error_is_dropped(errors, actions, dropped):
     pages = pages_of(**{**NO_PAGES, "errors": errors, "actions": actions})
     assert [(pg.where, pg.detail) for pg in pages] == ([] if dropped else [(errors[0]["where"], errors[0]["error"])])
+
+@pytest.mark.parametrize("text", UNREAD_PANE)
+def test_the_scanners_own_trouble_reading_a_pane_is_no_page_and_its_location_is_not_clean(text):
+    # John's J283 of 2026-12-28: "These are useless to me and I never want to see them again."
+    errors = [error("clio/syncthing/direct-capture", text), error("clio/other/direct-capture", "Connection refused")]
+    p = parse_pass(with_pass(**{**NO_PAGES, "errors": errors, "actions": []}), TZ)
+    assert [page.where for page in p.pages] == ["clio/other/direct-capture"]
+    assert not location_clean(p, "clio/syncthing")                   # a question that stood there stands on
 
 @pytest.mark.parametrize("where,host", [
     ("local_scan", "hera"), ("clio/fallback", "clio"), ("clio/fallback/~/.local/bin/agent-deck", "clio"),

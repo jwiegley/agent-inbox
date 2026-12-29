@@ -32,6 +32,11 @@ HERA = "hera"
 _HERA_SEGMENTS = ("local", "local_scan", "steward")  # the first segment of a `where` that is hera's own
 _STALL_DETAIL = "No meaningful pane progress for the policy threshold."  # `deliver_attention`'s detail for a stall
 _STATUS_ERROR = "session status is error"  # what the scanner records for a session in error, before it restarts it
+# What the scanner records where its second read of a remote session's pane, agent-deck's, is not its first one line for
+# line, blanks at a line's end and a spinner among the differences, or fails: trouble of its own reading, and nothing
+# of the session's (John's J283: "I never want to see them again"). No page, as `PassResult.pages` is read; the
+# location stands as one that was not read cleanly all the same.
+UNREAD_PANE = ("remote pane changed or socket does not match agent-deck", "agent-deck pane verification failed")
 _RECOVERED = ("Continue", "errored-session recovery")  # the action and reason it records once the restart has worked
 # What the scanner adds to a hold's reason to make the detail of its `held_keys` entry (its `withhold`; C8.10)
 HOLD_TAIL = "; answer or recover it in the session."
@@ -239,7 +244,7 @@ def _pass(raw: object, zone: ZoneInfo) -> PassResult:
                  if isinstance(action.get("where"), str) and (action.get("action"), action.get("reason")) == _RECOVERED}
     errors = [(_text(entry, "where"), _text(entry, "error")) for entry in _objects(raw, "errors")]
     items.extend({"where": where, "kind": "error", "detail": text} for where, text in errors
-                 if not (where in recovered and text == _STATUS_ERROR))
+                 if text not in UNREAD_PANE and not (where in recovered and text == _STATUS_ERROR))
     return PassResult(
         started_at=_epoch(raw.get("timestamp"), zone), completed_at=_epoch(raw.get("completed_at"), zone),
         pages=tuple(_page(item, session_ids) for item in items),
@@ -253,7 +258,8 @@ def parse_pass(raw: dict, tz: str) -> PassResult:
     """The pass result `raw`, a `last_full_monitor_pass`, read as `deliver_attention` reads it: a page for each of its
     questions, stalls, stale steward STATUS lines, held keys and errors, in that order, keyed as the scanner keys it;
     the one error the scanner drops, a `session status is error` for a session that a `Continue` action of the same
-    pass recovered, is no page. Its times are read in `tz`.
+    pass recovered, is no page, nor is an error of the scanner's own read of a pane (UNREAD_PANE). Its times are read
+    in `tz`.
 
     `failed_hosts` and `failed_locations` come from every error, the recovered one too: the first holds the host of
     each error that says a host could not be listed (`_lists_a_host`), the second the `where` of all the others.

@@ -2,7 +2,7 @@
 import dataclasses, json
 from pathlib import Path
 from agent_inbox.engine import Engine
-from agent_inbox.readers.scanstate import parse_pass, StateView
+from agent_inbox.readers.scanstate import UNREAD_PANE, parse_pass, StateView
 from agent_inbox.readers.catalog import HostState, parse_session
 from agent_inbox.readers.stewards import parse_decisions
 from agent_inbox.store import get_item, put_item
@@ -570,6 +570,26 @@ def test_an_error_page_clears_only_once_its_location_is_clean_whatever_its_text(
     run(engine.tick())
     assert (get_item(ctx.db, page["id"])["state"], get_item(ctx.db, page["id"])["reason"]["text"]) == (
         "cleared", "Running again 14:23")
+
+def test_a_stored_page_of_the_scanners_own_unread_pane_is_closed_at_once_and_never_comes_back(tmp_path):
+    # J283: one that a store written before the rule holds, open or marked read, though the pass records the error still.
+    ctx = make_ctx(tmp_path)
+    failing = failing_at("local/ares-pipeline", UNREAD_PANE[0])
+    was = "page:" + "9" * 32  # such an error's, that no pass lists any more
+    for item_id in (was, ERROR):
+        page = fixture_page(ERROR)
+        page.update(id=item_id, ask=UNREAD_PANE[0])
+        put_item(ctx.db, page, T0, ctx.tag_key)
+    read, _ = mark_read(get_item(ctx.db, was), T0 + 5, TZ, noise=False)
+    put_item(ctx.db, read, T0 + 5, ctx.tag_key)
+    set_return_at(ctx.db, was, T0 + 60)
+    engine = Engine(ctx, snap(raw=failing, changed=False, now=T0 + 61))
+    run(engine.tick())
+    assert (get_item(ctx.db, ERROR)["state"], get_item(ctx.db, ERROR)["reason"]["code"]) == ("cleared", "expired")
+    assert get_item(ctx.db, was)["state"] == "marked_read"
+    engine.sources = snap(raw=failing, now=T0 + 150)
+    run(engine.tick())
+    assert not [item for item in open_items(ctx.db) if item["ask"] in UNREAD_PANE]
 
 def test_a_pages_kind_is_the_scanners_as_the_item_keeps_it_never_its_text(tmp_path):
     # An error whose text is the scanner's own line for a stall is an error all the same: a pane that moves clears it

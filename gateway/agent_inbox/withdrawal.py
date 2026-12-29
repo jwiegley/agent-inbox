@@ -42,7 +42,7 @@ from agent_inbox.lifecycle import close, reopen
 from agent_inbox.logrule import log_event
 from agent_inbox.notify.policy import arrive_again, level_of
 from agent_inbox.piasks import is_native
-from agent_inbox.readers.scanstate import HERA, PassResult, location_clean
+from agent_inbox.readers.scanstate import HERA, UNREAD_PANE, PassResult, location_clean
 from agent_inbox.readers.stewards import Decision, QuestionRow, StewardFiles, parse_receipt
 from agent_inbox.receipts import holds_answer, line_receipt, record_receipt, with_receipt, writer_of
 from agent_inbox.sanitize import sanitize, strip_ansi
@@ -302,7 +302,8 @@ class Withdrawal:
 
         A stall page is no item any more (John's ruling of 2026-12-01, J92; `Engine._register_pages`): one stored
         before that ruling is closed here at the first tick that meets it, `cleared` as `expired`, whatever its pane
-        did, and the notifier says nothing of that close (`notify.policy.withdraw`). Nor is a router card one
+        did, and the notifier says nothing of that close (`notify.policy.withdraw`); and so is the page of an error of
+        the scanner's own read of a pane (`scanstate.UNREAD_PANE`; John's J283). Nor is a router card one
         (CC-276): one that a store written before that holds open is closed here at the first tick, `superseded`, since
         the scanner's page of its question, where the question still stands, is that question's row."""
         state = snap.state
@@ -323,7 +324,7 @@ class Withdrawal:
                     self._close(item, "resolved_elsewhere", "superseded", snap.now, None)
                     continue
                 kind = _page_kind(item) if item["id"].startswith("page:") else None
-                if kind == "stall":
+                if kind == "stall" or (kind == "error" and item["ask"] in UNREAD_PANE):
                     self._close(item, "cleared", "expired", snap.now, None)
                     continue
                 if (kind == "error" and new and item["id"] not in listed
