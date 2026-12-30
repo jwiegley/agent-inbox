@@ -131,8 +131,8 @@ MESSAGE_MOST = 4 * 1024 * 1024
 # next round, `PiNative._read_remote`).
 STEP_MOST = 8 * 1024 * 1024
 # How far behind the end of another host's file a read may begin while a request stands (`Reading.start`): half of
-# STEP_MOST, since one command has room for two such sessions then beside a host's ordinary ones, and for one alone
-# with the whole of it (REMOTE_OUTPUT_MOST), and it may be sent each EARLY_PERIOD_S. REMOTE_SCRIPT holds the number.
+# STEP_MOST, since one command has room for two that far then beside a host's ordinary ones, and for one alone with
+# the whole of it (REMOTE_OUTPUT_MOST), and it may be sent each EARLY_PERIOD_S. REMOTE_SCRIPT holds the number.
 START_FAR_MOST = 4 * 1024 * 1024
 _TYPED = r'\s*\{\s*"type"\s*:\s*"([A-Za-z0-9_-]{1,64})"'  # a line's own `type`, where it is its first member
 _TYPED_BYTES, _TYPED_TEXT = re.compile(_TYPED.encode(), re.ASCII), re.compile(_TYPED, re.ASCII)
@@ -528,7 +528,8 @@ def judge(lines: list[bytes] | list[str], *, whole: bool, earlier: Sequence[byte
         if reading.state == "none" and not reading.waiting and last.over:
             reading = Reading("pending", requests.request, stood=not requests.newest)
         else:
-            reading = dataclasses.replace(reading, standing=requests.request)
+            # It is read, so no step further back is wanted: one may show an older hold in its place (CC-281)
+            reading = dataclasses.replace(reading, standing=requests.request, short=False)
     if (reading.state == "pending" or reading.waiting) and any(
             "agent-inbox." in line if isinstance(line, str) else b"agent-inbox." in line for line in lines):
         from agent_inbox import questionbridge
@@ -2575,15 +2576,27 @@ class PiNative:
         """The sessions of `sessions` that one command reads: the longest unread first, one never read before
         any, so that a host of more than a command has room for has each read in its turn; REMOTE_SESSIONS_MOST Pi
         sessions at most; and no more of both tools than the command's output bound has room for, by what each may
-        add to it at the most, a Pi session's first read more than its later ones."""
+        add to it at the most, a Pi session's first read more than its later ones.
+
+        One read from a start (`_note_start`) counts as what its record held from there at its last read, and a tail
+        for what was written since: it is START_FAR_MOST at the most, but so many bytes for each would leave room for
+        two such sessions, and none for the rest of their host. More may have been written, so after a command that
+        failed, for all that it printed maybe, it counts as START_FAR_MOST till it is read again."""
         from agent_inbox.readers.claudenative import REMOTE_SESSION_BYTES  # which imports this module
         chosen, room, pi = [], REMOTE_OUTPUT_MOST, 0
+
+        def tail(session_id: str) -> int:
+            if session_id in self._far_tail or session_id not in self._starts:
+                return self._far_tail.get(session_id, TAIL_BYTES)
+            _, size, start = self._starts[session_id]
+            last = self._readings.get(session_id)
+            failed = last is not None and last.cause in ("remote-timeout", "remote-failed")
+            return START_FAR_MOST if failed else min(START_FAR_MOST, max(size - start, TAIL_BYTES) + TAIL_BYTES)
         for session in sorted(sessions, key=lambda session: (self._at.get(session.id, float("-inf")), session.id)):
             # A Pi session whose size the command will not name is read as a first: with its look further back
             cost = REMOTE_SESSION_BYTES if session.tool == "claude" else (
                 REMOTE_PI_BYTES + (0 if session.id in self._far else REMOTE_GOAL_BYTES)
-                + 2 * (self._far_tail.get(session.id, START_FAR_MOST if session.id in self._starts else TAIL_BYTES)
-                       - TAIL_BYTES))  # a longer tail, as JSON strings
+                + 2 * (tail(session.id) - TAIL_BYTES))  # a longer tail, as JSON strings
             if cost > room or (session.tool != "claude" and pi == REMOTE_SESSIONS_MOST):
                 break
             chosen.append(session)

@@ -8,10 +8,13 @@ import json
 
 import pytest
 
+from agent_inbox.config import load_config
 from agent_inbox.engine import Engine
 from agent_inbox.readers import pinative
+from agent_inbox.readers.piheld import HeldRecords
 from agent_inbox.readers.pinative import (HEADER_MOST, STEP_MOST, TAIL_BYTES, PiNative, read_local, remote_argv,
                                           remote_readings)
+from agent_inbox.readers.run import RunResult
 from agent_inbox.readers.wardenheld import HOLD_CALL, WardenHeld
 from agent_inbox.shape.piask import native_id
 from agent_inbox.store import get_item
@@ -20,7 +23,7 @@ from tests import test_suggested_answer as poll
 from tests import test_warden_answer as warden
 from tests.fakes import FakeSources
 from tests.helpers import enrol, make_ctx, run
-from tests.test_goal_earlier import record
+from tests.test_goal_earlier import event, record
 from tests.test_native_answer import Catalog, answer, receipt
 from tests.test_piasks import PI, SID
 from tests.test_pinative import CLIO, SHELLS, header, part, pi, reader_of, remote_reader, script, user
@@ -43,6 +46,9 @@ def work(results, name="w"):
 # agent's words for a poll; a longer tail shows that hold too, and reads another request, with another id
 POLL = [header(), user(), *push(1, A), *work(7, "v"), ASKS]
 HOLD = [header(), user(), *work(7, "v"), *push(1, A), said_pi("Shall I run it?")]
+# And one whose tail holds a result, but not the message that called for it (`Reading.short`)
+SHORT = [header(), user(), *push(1, A), calls(call("p1", command="ls p1"), call("p2", command="ls p2")),
+         ran("p1", text="x" * 300_000), ran("p2", text="ok"), ASKS]
 
 
 class Deck(poll.Session):
@@ -74,7 +80,15 @@ async def pinative_script(home, words):
                           env={"HOME": str(home), "PATH": "/usr/bin:/bin"})
 
 
-def made(tmp_path, entries, far=False):
+class Directory(HeldRecords):
+    """The look at hera's Pi processes that the live gateway's reader has (CC-134), with nothing seen by it: each
+    record is its directory's, and is chosen by `HeldRecords.find`."""
+
+    async def look(self, ctx, sessions):
+        pass
+
+
+def made(tmp_path, entries, far=False, held=None):
     """`(ctx, deck, item)`: the item that the engine made of the record `entries`."""
     session = dataclasses.replace(PI, host="clio", remote="clio") if far else PI
     ctx = make_ctx(tmp_path / "state")
@@ -82,7 +96,7 @@ def made(tmp_path, entries, far=False):
     deck = Deck(tmp_path / "home", entries, far)
     ctx.catalog = Catalog(session)
     ctx.run_text, ctx.run = deck.local, deck.run
-    ctx.pinative = PiNative(ctx, roots=(deck.root,), claude_roots=())
+    ctx.pinative = PiNative(ctx, roots=(deck.root,), claude_roots=(), held=held)
     ctx.sources = FakeSources(now=poll.LATER, sessions={SID: session}, hosts=ctx.catalog.hosts(), stewards={})
     ctx.engine = Engine(ctx, ctx.sources)
     ctx.holds.attach(ctx.engine)
@@ -100,15 +114,15 @@ def look(ctx, far, dt=30.0):
 
 
 both_hosts = pytest.mark.parametrize("far", [False, True], ids=["hera", "far"])
-both_kinds = pytest.mark.parametrize("entries", [POLL, HOLD], ids=["poll", "hold"])
+each_kind = pytest.mark.parametrize("entries", [POLL, HOLD, SHORT], ids=["poll", "hold", "short"])
 
 
 # End to end.
 
-@both_hosts
-@both_kinds
-def test_his_answer_waits_through_a_turn_of_more_than_a_tail_and_goes_once_at_its_end(tmp_path, entries, far):
-    ctx, deck, item = made(tmp_path, entries, far)
+@pytest.mark.parametrize("far, held", [(False, None), (False, Directory), (True, None)], ids=["hera", "held", "far"])
+@each_kind
+def test_his_answer_waits_through_a_turn_of_more_than_a_tail_and_goes_once_at_its_end(tmp_path, entries, far, held):
+    ctx, deck, item = made(tmp_path, entries, far, held and held())
     assert item["state"] == "open"
     deck.writes(by_itself())
     look(ctx, far)
@@ -129,7 +143,7 @@ def test_his_answer_waits_through_a_turn_of_more_than_a_tail_and_goes_once_at_it
 
 
 @both_hosts
-@both_kinds
+@each_kind
 def test_a_request_that_he_has_not_answered_keeps_its_row(tmp_path, entries, far):
     ctx, deck, item = made(tmp_path, entries, far)
     for more in ([by_itself(), *work(4)], work(4, "x"), [said_pi("The checks are done.")]):
@@ -180,6 +194,32 @@ def test_the_gateway_keeps_the_starts_in_its_store(tmp_path):
         with txn(ctx.db):
             meta_set(ctx.db, pinative.STARTS, odd)
         assert pinative.remembered_starts(ctx.db) == {}, odd
+
+
+def test_the_gateways_own_reader_is_given_the_starts_and_keeps_them(tmp_path):
+    from agent_inbox import server
+    (tmp_path / "gateway.toml").write_text(f'conductor_dir = {json.dumps(str(tmp_path / "c"))}\n')
+    cfg = load_config("dev", state_dir=tmp_path)
+    kept = {SID: ("f.jsonl", 900, 0)}
+    ctx = server.build_context(cfg)
+    pinative.remember_starts_in(ctx.db)(kept)
+    ctx.db.close()
+    ctx = server.build_context(cfg)
+    try:
+        assert ctx.pinative._starts == kept
+        ctx.pinative._note_start(SID, "f.jsonl", 950, pinative.NONE)     # the request ended
+        assert pinative.remembered_starts(ctx.db) == {}
+    finally:
+        ctx.db.close()
+
+
+def test_the_newest_starts_alone_are_kept(tmp_path, monkeypatch):
+    monkeypatch.setattr(pinative, "STARTS_MOST", 2)
+    ctx, reader = reader_of([], tmp_path)
+    for n in range(3):
+        reader._note_start(f"s{n}", "f.jsonl", 900, dataclasses.replace(pinative.judge(
+            record(*POLL).splitlines(), whole=True), start=n))
+    assert list(reader._starts) == ["s1", "s2"]
 
 
 # The bytes that are read, and the file.
@@ -257,6 +297,14 @@ def test_a_span_past_its_bound_is_a_tail_again(tmp_path, taken, monkeypatch):
     poll.held.write_file(tmp_path, SID, entries=[*POLL, by_itself(), *work(14)])
     span, reading = reads(reader, taken)
     assert span == TAIL_BYTES and reading.standing is None
+
+
+def test_a_first_read_from_a_start_kept_looks_further_back_for_the_goal_all_the_same(tmp_path):
+    path = poll.held.write_file(tmp_path, SID, entries=[header(), event(0), *work(9), ASKS, by_itself(), *work(9)])
+    status = path.stat()
+    since = ((status.st_dev, status.st_ino), status.st_size, status.st_size - 2 * TAIL_BYTES)
+    reading = read_local((tmp_path,), SID, earlier=True, since=since)[0]
+    assert reading.start == since[2] and reading.standing is not None and reading.goal.state == "active"
 
 
 @pytest.mark.parametrize("change", ["replaced", "shorter"])
@@ -349,11 +397,45 @@ def test_a_start_is_counted_against_the_commands_output_room(tmp_path, monkeypat
     replies = {CLIO: {SID: part(user(), ASKS, size=SIZE), other: part(user(), size=SIZE)}}
     ctx, reader, sent = remote_reader(tmp_path, replies, sessions=[pi(host="clio"), pi(other, host="clio")])
     run(reader.refresh_remotes())
-    room = pinative.REMOTE_PI_BYTES * 2 + 2 * (pinative.START_FAR_MOST - TAIL_BYTES)
-    for most, named in ((room, 2), (room - 1, 1)):
-        monkeypatch.setattr(pinative, "REMOTE_OUTPUT_MOST", most)
+    for span, more in ((TAIL_BYTES, TAIL_BYTES), (1_000_000, 1_000_000), (4_100_000, pinative.START_FAR_MOST - TAIL_BYTES)):
+        room = pinative.REMOTE_PI_BYTES * 2 + 2 * more               # a tail for what was written since, to the bound
+        for most, named in ((room, 2), (room - 1, 1)):
+            reader._starts[SID] = ("f.jsonl", SIZE, SIZE - span)
+            monkeypatch.setattr(pinative, "REMOTE_OUTPUT_MOST", most)
+            assert len(reader._chosen([pi(host="clio"), pi(other, host="clio")])) == named
+
+
+def test_requests_whose_records_are_as_they_were_keep_no_session_of_their_host_from_a_round(tmp_path):
+    """What a request may add to the output is what its record holds from its start on, and not the bound of that; but
+    after a command that failed, maybe for all that it printed, it is counted at the bound till it is read again."""
+    names = [f"1a2b3c4d-17940006{n:02}" for n in range(18)]
+    replies = {CLIO: {name: part(user(), *([ASKS] if n < 8 else []), size=SIZE) for n, name in enumerate(names)}}
+    ctx, reader, sent = remote_reader(tmp_path, replies, sessions=[pi(name, host="clio") for name in names])
+
+    def named():
+        ctx.clock.t += 30
         run(reader.refresh_remotes())
-        assert len(sent[-1][0]) - sent[-1][0].index("--") - 1 == named
+        argv = sent[-1][0]
+        return [word.partition(":")[0] for word in argv[argv.index("--") + 1:]]
+    named(), named()
+    replies[CLIO] = {name: {"file": ["f.jsonl", ""], "state": "unchanged", "size": SIZE} for name in names}
+    for _ in range(3):
+        assert named() == names
+    whole, replies[CLIO] = replies[CLIO], RunResult(None, None, 0, "", False)
+    assert named() == names
+    replies[CLIO] = {name: part(user(), ASKS, size=SIZE) for name in names}
+    assert named() == names[:2]
+
+
+def test_a_replaced_file_of_another_host_is_read_by_its_tail_a_round_later(tmp_path):
+    ctx, deck, item = made(tmp_path, POLL, far=True)
+    look(ctx, True)
+    path = next((deck.root / SID).glob("*.jsonl"))
+    path.with_name("2027" + path.name[4:]).write_bytes(record(header(), user(), *work(20)))
+    look(ctx, True)
+    assert ctx.pinative.readings()[SID][0].cause == pinative.MOVED
+    look(ctx, True)
+    assert ctx.pinative.readings()[SID][0] == pinative.NONE and "~" not in deck.words()
 
 
 def test_the_command_names_a_start_only_in_its_form():
