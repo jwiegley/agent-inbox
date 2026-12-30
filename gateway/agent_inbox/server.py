@@ -101,7 +101,8 @@ from agent_inbox.readers import claudenative, codexnative
 from agent_inbox.readers.codexnative import CodexRecords
 from agent_inbox.readers.catalog import Catalog
 from agent_inbox.readers.piheld import HeldRecords
-from agent_inbox.readers.pinative import PiNative, remember_in, remembered, roots_of
+from agent_inbox.readers.pinative import (PiNative, remember_in, remember_starts_in, remembered, remembered_starts,
+                                          roots_of)
 from agent_inbox.readers.run import log_counts
 from agent_inbox.receipts import writer_sql
 from agent_inbox.sources import LiveSources
@@ -205,6 +206,7 @@ def build_context(cfg: Config, clock: Clock | None = None) -> Context:
     # Codex session's of this host (C8.27), from the rollout that its own process holds open.
     ctx.pinative = PiNative(ctx, roots=roots_of(cfg), claude_roots=claudenative.roots_of(cfg),
                             remote=cfg.env == "prod", worked=remembered(db), remember=remember_in(db),
+                            starts=remembered_starts(db), remember_starts=remember_starts_in(db),
                             held=HeldRecords(), codex=CodexRecords(codexnative.roots_of(cfg)))
     ctx.holds = Holds(ctx)
     ctx.holds.attach(ctx.engine)

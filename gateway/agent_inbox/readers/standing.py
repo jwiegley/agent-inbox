@@ -1,7 +1,9 @@
 """What a Pi session's record last asked its user to type, and whether that stands still (CC-274; John's J281 of
 2026-12-26: "I keep getting asked to type in specific approval message in order for the goal to continue").
 
-`Requests` is told each `message` entry of a record's tail in its order, by `readers.pinative.judge`. A request is made
+`Requests` is told each `message` entry of the lines read of a record in their order, by `readers.pinative.judge`: a
+tail, and, while a request stands, all from the place where the read that first showed it began, so that it is among
+them whatever the session writes after it, 8 MiB at the most, 4 MiB on another host (CC-281). A request is made
 at a turn's end: an assistant's message that ended by itself (`stopReason` `stop`), or the result of the one call of a
 message, pi-goal-x's `update_goal`, that left the goal paused or blocked. It is one of two:
 

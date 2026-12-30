@@ -380,8 +380,7 @@ def test_a_turn_longer_than_the_readers_tail_is_followed_by_the_resume(tmp_path,
     if not known:  # the send did not prove it: the first reading that shows it does
         monkeypatch.setattr(suggestedsend, "_delivered", lambda *_: asyncio.sleep(0, False))
     answer(ctx, item, "1")
-    if not known:
-        tick(ctx, 1)
+    tick(ctx, 1)  # the reader sees the poll's end, and with it goes the start that it kept (CC-281)
     assert kept(ctx)[0]["seen"] is not None
     deck.entries += big(8)
     deck.save()
@@ -429,6 +428,7 @@ def test_the_paused_goals_own_tools_in_the_replys_turn_are_no_stopping_anew(tmp_
 def test_a_long_turn_in_which_the_paused_goals_own_tool_ran_is_followed_by_the_resume(tmp_path):
     ctx, deck, item = made(tmp_path, VENDOR, turn=[])
     answer(ctx, item, "1")
+    tick(ctx, 1)  # as above
     deck.entries += [*big(8)[:-1], result(tool="set_goal_tasks", status="paused", updatedAt=ts(LATER + 20)),
                      said_pi("Updated.")]
     deck.save()

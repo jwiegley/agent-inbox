@@ -874,9 +874,9 @@ def goal_seen() -> dict | None:
 
 async def _read_now(ctx: Context, session: Session, destination: str | None, *,
                     require_held: bool = False) -> tuple[pinative.Reading, list]:
-    """The session's record read now: its reading and its tail's lines (`pinative.read_record`; for a Claude
-    session its transcript's, `claudenative.read_record`), over ssh for a session of another host. `unknown` with
-    no lines where the context has no reader to say where the records are, and where the read fails.
+    """The session's record read now: its reading and the lines that it was made of (`pinative.read_record`; for a
+    Claude session its transcript's, `claudenative.read_record`), over ssh for a session of another host. `unknown`
+    with no lines where the context has no reader to say where the records are, and where the read fails.
 
     A Pi session is read by the reader itself (`PiNative.record_now`), which reads the file that it would
     read at its own round, the one that the session's Pi holds open where that is not its directory's (CC-134;

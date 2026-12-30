@@ -442,9 +442,9 @@ def test_a_tail_that_says_nothing_of_the_goals_tasks_under_a_waiting_call_is_rea
     looks = []
     tail = pinative._tail
 
-    def counted(path, listed, back=None, most=pinative.TAIL_BYTES):
+    def counted(path, listed, back=None, most=pinative.TAIL_BYTES, kept=None):
         looks.append(back is not None)                                       # whether it looks further back
-        return tail(path, listed, back, most)
+        return tail(path, listed, back, most, kept)
     monkeypatch.setattr(pinative, "_tail", counted)
     filler = [user("x" * 8000) for _ in range(40)]                           # more than a tail of other words
     # pi-goal-x writes two entries before every request to the model, so the goal's own word is soon none of

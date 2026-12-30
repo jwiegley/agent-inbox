@@ -22,12 +22,17 @@ back, the tail doubled up to STEP_MOST: here at the same read (`_read`), and on 
 round, by a longer tail that its one command is asked for (`PiNative._note_short`). What stays `unknown`
 after that is Health's to say, as before.
 
+**A request that stands** (CC-281; `readers.standing`) is read with all that was written since: while a reading shows
+one, each later read begins at the place of the file where that one began, and not a tail behind the end
+(`Reading.start`, `PiNative._note_start`), at most STEP_MOST behind it, and on another host START_FAR_MOST. A longer
+tail would not do: it may show an older hold behind the same words, which is another request, with another id.
+
 `read_local` reads a session of this host from the file system, with the care that the director's own reader takes
 of that directory (`director/thread_transcript.py`): the directory owned and no symbolic link, at most FILES_MOST
 entries looked at, regular files of this user's only, opened without following a link and without blocking, and the
 opened file the one that was listed. It looks under Pi's two places, as that reader does (PI_ROOTS), and reads the
 header's line and the last TAIL_BYTES of the newest file of both, the newest by its modification time and then by
-its name.
+its name; more of it only by the two paragraphs above.
 
 A session on another host is read through ssh to the destination that agent-deck's own `remote list` names for that
 host, the one its listing of the host goes to: one command a host a round (`remote_argv`, `REMOTE_SCRIPT`), a POSIX
@@ -86,7 +91,7 @@ from agent_inbox.readers import goalstate, goaltasks, wardenheld
 from agent_inbox.readers.catalog import LOCAL_PERIOD_S, REMOTE_TIMEOUT_S, Session, _every
 from agent_inbox.readers.run import RunResult
 from agent_inbox.readers.scanstate import HERA
-from agent_inbox.readers.standing import Requests
+from agent_inbox.readers.standing import Request, Requests
 from agent_inbox.shape.fleet import busy, halted
 from agent_inbox.store import meta_get, meta_set, txn
 
@@ -125,6 +130,10 @@ MESSAGE_MOST = 4 * 1024 * 1024
 # again from further back: its tail doubled, until they do or it is this long (`_read`; on another host at the
 # next round, `PiNative._read_remote`).
 STEP_MOST = 8 * 1024 * 1024
+# How far behind the end of another host's file a read may begin while a request stands (`Reading.start`): half of
+# STEP_MOST, since one command has room for two such sessions then beside a host's ordinary ones, and for one alone
+# with the whole of it (REMOTE_OUTPUT_MOST), and it may be sent each EARLY_PERIOD_S. REMOTE_SCRIPT holds the number.
+START_FAR_MOST = 4 * 1024 * 1024
 _TYPED = r'\s*\{\s*"type"\s*:\s*"([A-Za-z0-9_-]{1,64})"'  # a line's own `type`, where it is its first member
 _TYPED_BYTES, _TYPED_TEXT = re.compile(_TYPED.encode(), re.ASCII), re.compile(_TYPED, re.ASCII)
 HEADER_MOST = 64 * 1024  # the most of a file's first line that is read
@@ -322,6 +331,9 @@ class Reading:
     # A Pi record's: what the user answered in the newest box of `ask_user` that he answered, by its result's text; None
     # for none among the lines read.
     boxed: str | None = dataclasses.field(default=None, compare=False)
+    # A Pi record's: the place of the file, in bytes, at which the lines read begin; None where none were read. A
+    # reading that shows a request is followed by reads from there on (`PiNative._note_start`; CC-281).
+    start: int | None = dataclasses.field(default=None, compare=False)
 
     def went_on_from(self, since: float) -> bool:
         """Whether the record shows that the session went on by itself from the question that it asked at `since`, in its
@@ -387,6 +399,38 @@ def remember_in(db: sqlite3.Connection) -> Callable[[tuple[str, ...]], None]:
         with txn(db):
             meta_set(db, WORKED, json.dumps(list(worked), separators=(",", ":")))
     return remember
+
+
+# Where the reads of the Pi sessions whose record shows a request begin (`PiNative._note_start`; CC-281), kept in the
+# store so that a restart, whose first read is a tail, does not close the item of a request that lies before it, his
+# answer waiting maybe: meta's key, and the most sessions kept, the oldest dropped first.
+STARTS = "pi_starts"
+STARTS_MOST = 500
+
+
+def remembered_starts(db: sqlite3.Connection) -> dict[str, tuple]:
+    """By session id, what `PiNative._note_start` kept, as the store has it; nothing where that is out of its form."""
+    try:
+        return {session_id: (tuple(file) if isinstance(file, list) else file, int(size), int(start))
+                for session_id, (file, size, start) in json.loads(meta_get(db, STARTS) or "{}").items()}
+    except (AttributeError, TypeError, ValueError):
+        return {}
+
+
+def remember_starts_in(db: sqlite3.Connection) -> Callable[[dict[str, tuple]], None]:
+    """What keeps in `db` the starts that the reader tells it (`PiNative`'s `remember_starts`): files and places."""
+    def remember(starts: dict[str, tuple]) -> None:
+        with txn(db):
+            meta_set(db, STARTS, json.dumps(starts, separators=(",", ":")))
+    return remember
+
+
+def begun(since: tuple | None, file: object, size: int, most: int) -> int | None:
+    """The place at which a read of `file`, `size` bytes long, begins by `since`, what `PiNative._note_start` kept of
+    the session; None, for the tail, where that is of another file or of a longer one, or lies more than `most` back."""
+    if since is None or since[0] != file or not max(since[1:]) <= size <= since[2] + most:
+        return None
+    return since[2]
 
 
 def unread_cause(cause: str | None) -> str:
@@ -1091,14 +1135,17 @@ def newest_file(roots: Sequence[Path], session_id: str) -> tuple[Path, os.stat_r
     return best
 
 
-def read_file(path: Path, listed: os.stat_result, *, earlier: bool = False, far: bool = True) -> Reading:
+def read_file(path: Path, listed: os.stat_result, *, earlier: bool = False, far: bool = True,
+              since: tuple | None = None) -> Reading:
     """The reading of the session file at `path`, which `listed` is the status of (`_tail`): its last TAIL_BYTES,
     judged. `earlier` asks for the goal to be looked for further back as well, which a first read of a record
-    does (`goal_lines`). `far` is `_read`'s: whether a tail that is short is stepped back from."""
-    return _read(path, listed, earlier, far)[0]
+    does (`goal_lines`). `far` is `_read`'s: whether a tail that is short is stepped back from; and `since` is its
+    too."""
+    return _read(path, listed, earlier, far, since)[0]
 
 
-def _read(path: Path, listed: os.stat_result, earlier: bool = False, far: bool = True) -> tuple[Reading, list[bytes]]:
+def _read(path: Path, listed: os.stat_result, earlier: bool = False, far: bool = True,
+          since: tuple | None = None) -> tuple[Reading, list[bytes]]:
     """`read_file`'s reading, and the lines of the tail that it was made of, none where the file was not read.
     A tail that holds a pending `propose_goal_draft` call and no entry of its draft (DRAFT_UNREAD) is read once
     more with the look further back, whoever asked: a question may stand there. So is a tail that shows a
@@ -1111,21 +1158,27 @@ def _read(path: Path, listed: os.stat_result, earlier: bool = False, far: bool =
     was written since, and a held call behind its turn's other results are read. An ordinary read takes its one
     tail and no byte more; one that steps back reads 524,288 bytes, then 1, 2, 4 and 8 MiB, 16,252,928 bytes at
     the most beyond its tail, and what it then reads stands, `unknown` among it. `far` false asks for the tail
-    alone: for a reader that has stepped back through this file as it stands already."""
+    alone: for a reader that has stepped back through this file as it stands already.
+
+    **The start kept** (CC-281). Where the last reading of this same file showed a request that stands, `since` says
+    where it began (`PiNative._note_start`), and the first tail taken is all from there on (`begun`)."""
     reading, lines = unknown(DRAFT_UNREAD), []
+    kept = begun(since, (listed.st_dev, listed.st_ino), listed.st_size, STEP_MOST)
+    first = TAIL_BYTES if kept is None else max(TAIL_BYTES, listed.st_size - kept)
     for back in (_Far(),) if earlier else (None, _Far()):
         if reading.cause != DRAFT_UNREAD and not (_reviews(reading) and reading.tasks is None):
             break
-        most = TAIL_BYTES
+        most = first
         while True:
-            found = _tail(path, listed, back if most == TAIL_BYTES else None, most)
+            found = _tail(path, listed, back if most == first else None, most, kept if most == first else None)
             if isinstance(found, Reading):
                 return found, []
             said = getattr(back, "said", ())
             reading, lines = judge(found[0], whole=found[1], earlier=back or (), said=said), found[0]
+            reading = dataclasses.replace(reading, start=found[2])
             if not (far and reading.short) or most >= STEP_MOST:
                 break
-            most *= 2
+            most = min(2 * most, STEP_MOST)
     return reading, lines
 
 
@@ -1163,12 +1216,13 @@ def opened(path: Path, listed: os.stat_result) -> tuple[BinaryIO, os.stat_result
 
 
 def _tail(path: Path, listed: os.stat_result, back: list[bytes] | None = None,
-          most: int = TAIL_BYTES) -> tuple[list[bytes], bool] | Reading:
-    """The complete lines of the last `most` bytes, TAIL_BYTES unless the caller steps back (`_read`), of the
-    session file at `path`, which `listed` is the status of,
-    and whether they are the whole file's; or the `unknown` reading that says why it was not read. The file is
-    opened without following a link and without blocking, and read only where the file opened is the one listed, a
-    regular file of this user's (`opened`). Its first line must be Pi's header, an object whose `type` is `session`.
+          most: int = TAIL_BYTES, kept: int | None = None) -> tuple[list[bytes], bool, int] | Reading:
+    """The complete lines of the last `most` bytes, TAIL_BYTES unless the caller steps back (`_read`), or of all from
+    the place `kept` on where one is given, of the session file at `path`, which `listed` is the status of,
+    whether they are the whole file's, and the place where they begin; or the `unknown` reading that says why it was
+    not read. The file is opened without following a link and without blocking, and read only where the file opened
+    is the one listed, a regular file of this user's (`opened`). Its first line must be Pi's header, an
+    object whose `type` is `session`.
 
     A caller that gives a list as `back` is given in it the lines of the file's last GOAL_BYTES that are taken
     for the session's goal (`goal_lines`), the tail's own among them: read of the same open file, and no
@@ -1184,9 +1238,9 @@ def _tail(path: Path, listed: os.stat_result, back: list[bytes] | None = None,
             head = file.readline(HEADER_MOST + 1)
             if not _is_header(head):
                 return unknown("no-header")
-            start = max(0, status.st_size - most)
+            start = max(0, status.st_size - most) if kept is None else kept
             file.seek(start)
-            data = file.read(most)
+            data = file.read(status.st_size - start)
             if back is not None:
                 begin = max(0, status.st_size - GOAL_BYTES)
                 file.seek(begin)
@@ -1196,7 +1250,7 @@ def _tail(path: Path, listed: os.stat_result, back: list[bytes] | None = None,
                     back.said = tuple(goaltasks.newest(far))
     except OSError:
         return unknown("file-unreadable")
-    return tail_lines(data, whole=start == 0), start == 0
+    return tail_lines(data, whole=start == 0), start == 0, start
 
 
 def _is_header(line: bytes | str) -> bool:
@@ -1208,34 +1262,37 @@ def _is_header(line: bytes | str) -> bool:
 
 
 def read_local(roots: Sequence[Path], session_id: str, find: Callable = newest_file, *,
-               earlier: bool = False, far: bool = True) -> tuple[Reading, tuple | None]:
+               earlier: bool = False, far: bool = True, since: tuple | None = None) -> tuple[Reading, tuple | None]:
     """The reading of the session `session_id` of this host, whose directory is under one of `roots` or under
     several, and the identity of the file that was read, its device, its inode, its size and its modification
     time, None where none was. `find` chooses the file, as `newest_file` does: the newest of the session's
     directory, or, for a reader that looks at the session's own Pi process, the file that it holds open
     (`readers.piheld.HeldRecords.find`). `earlier` is `read_file`'s: the goal looked for further back too; and
-    `far` is its too: false for the tail alone, with no step back from a tail that is short."""
+    `far` is its too: false for the tail alone, with no step back from a tail that is short; and `since`, where the
+    read begins while a request stands."""
     if not SESSION_ID.fullmatch(session_id):
         return unknown("not-a-session-id"), None
     found = find(roots, session_id)
     if isinstance(found, Reading):
         return found, None
     path, listed = found
-    return (read_file(path, listed, earlier=earlier, far=far),
+    return (read_file(path, listed, earlier=earlier, far=far, since=since),
             (listed.st_dev, listed.st_ino, listed.st_size, listed.st_mtime_ns))
 
 
-def read_record(roots: Sequence[Path], session_id: str, find: Callable = newest_file) -> tuple[Reading, list[bytes]]:
+def read_record(roots: Sequence[Path], session_id: str, find: Callable = newest_file,
+                since: tuple | None = None) -> tuple[Reading, list[bytes]]:
     """The session `session_id` of this host read now, and never from what the background reader keeps: its
     reading, as `read_local` gives it, of the file that `find` chooses, and the lines of its file's tail that the
     reading was made of, in which the result of a call is looked for (`result_of`); no lines where the file was
-    not read. For the gateway's own answer (`executors.native`), which reads before it types and after."""
+    not read. For the gateway's own answer (`executors.native`), which reads before it types and after. `since` is
+    `_read`'s, by which it reads what the background reader read."""
     if not SESSION_ID.fullmatch(session_id):
         return unknown("not-a-session-id"), []
     found = find(roots, session_id)
     if isinstance(found, Reading):
         return found, []
-    return _read(*found)
+    return _read(*found, since=since)
 
 
 def file_identity(roots: Sequence[Path], session_id: str, find: Callable = newest_file) -> tuple | None:
@@ -1275,6 +1332,11 @@ def file_identity(roots: Sequence[Path], session_id: str, find: Callable = newes
 # a tail of that many bytes in place of 262144 (CC-157; `Reading.short`): a whole number above 262144 and no
 # more than 8388608, of seven digits at the most, and anything else there is the tail as ever. The part then
 # says `"tailed"`, that number, by which the gateway knows how much of the file its lines are.
+#
+# `~+<from>` in the same place, as `<session id>:123~+5678`, asks for the file from that place on (CC-281;
+# `Reading.start`), where that is more than 262144 bytes and no more than 4194304: `"tailed"` is then how many. For a
+# place nearer the end or further from it, or one that is no whole number of fifteen digits at the most, the tail
+# is as ever, with no `"tailed"`.
 #
 # `+<from>` in the size's place, for a session of either tool, as `<session id>:+123` and
 # `<session id>:+123:<path>`, asks for the record from that place on in place of its tail (CC-158;
@@ -1492,10 +1554,13 @@ for arg in "$@"; do
     continue ;;
   esac
   case "$arg" in *:*) known=${arg#*:} ;; *) known='' ;; esac
-  want=262144; asked=''; fwd=0
+  want=262144; asked=''; fwd=0; start=''
   case "$known" in +*) fwd=1; from=${known#+}; known='' ;; esac
   case "$known" in *~*)
     w=${known#*~}; known=${known%%~*}
+    case "$w" in +*) start=${w#+}; w='' ;; esac
+    case "$start" in *[!0-9]*) start='' ;; esac
+    if [ "${#start}" -gt 15 ]; then start=''; fi
     case "$w" in ''|*[!0-9]*) ;; *)
       if [ "${#w}" -le 7 ] && [ "$w" -gt 262144 ] && [ "$w" -le 8388608 ]; then want=$w; asked=$w; fi ;;
     esac ;;
@@ -1577,10 +1642,16 @@ AGENT_INBOX_HELD
   printf '%s\n' "$shown" | quote
   if [ "$fwd" = 1 ]; then path=$newest; forward; continue; fi
   if [ "$size" = "$known" ]; then printf '""],"state":"unchanged","size":%s%s}' "$size" "$more"; continue; fi
+  if [ -n "$start" ]; then
+    n=$((size - start))
+    if [ "$n" -gt 262144 ] && [ "$n" -le 4194304 ]; then want=$n; asked=$n; fi
+  fi
   printf '""],"state":"read","size":%s,"head":[' "$size"
   head -c 65536 "$newest" | head -n 1 | quote
   printf '""],"tail":['
-  if [ "$size" -gt "$want" ]; then tail -c "$want" "$newest" | sed 1d | quote; else quote < "$newest"; fi
+  if [ "$size" -gt "$want" ]; then
+    tail -c +"$((size - want + 1))" "$newest" | head -c "$want" | sed 1d | quote
+  else quote < "$newest"; fi
   printf '""]'
   if [ -n "$asked" ]; then printf ',"tailed":%s' "$asked"; fi
   if [ -z "$known" ] && [ "$size" -gt 262144 ]; then
@@ -1613,7 +1684,7 @@ def tmux_word(session: Session) -> str | None:
 def remote_argv(destination: str, wanted: dict[str, int | None],
                 claude: dict[str, tuple[int | None, str]] | None = None,
                 names: dict[str, object] | None = None, *, tails: dict[str, object] | None = None,
-                froms: dict[str, object] | None = None) -> list[str] | None:
+                starts: dict[str, object] | None = None, froms: dict[str, object] | None = None) -> list[str] | None:
     """The command that reads, on the host that ssh reaches as `destination`, the Pi sessions `wanted`, each
     session id with the size of its file as last read, or None for one to read in full; and the Claude sessions
     `claude`, each with that size and what names its transcript, its path or `@` and its Claude session's id. None
@@ -1624,10 +1695,11 @@ def remote_argv(destination: str, wanted: dict[str, int | None],
     of the form that tmux may be given (`ids.TMUX_NAME`, `ids.TMUX_SOCKET`), is asked about without the look. `tails` gives, for a Pi
     session whose last tail was short (`Reading.short`; CC-157), how long a tail the far side is to send in its
     place, a whole number of bytes above TAIL_BYTES and no more than STEP_MOST, written after the size as
-    `~<bytes>`; anything else there asks for the tail as ever. `froms` asks, for a session of either tool, for
-    its record from a place on in place of its tail (CC-158; `readers.forward`): the place, a whole number of
-    bytes that is not negative, written in the size's place as `+<from>`, or None for where the record ends
-    now, `+` alone; a place in any other form is no command at all."""
+    `~<bytes>`; anything else there asks for the tail as ever. `starts` gives, for one with no such tail, the place
+    from which its record is sent while a request stands (`Reading.start`; CC-281), written `~+<from>`. `froms` asks,
+    for a session of either tool, for its record from a place on in place of its tail (CC-158; `readers.forward`):
+    the place, a whole number of bytes that is not negative, written in the size's place as `+<from>`, or None for
+    where the record ends now, `+` alone; a place in any other form is no command at all."""
     from agent_inbox.readers.claudenative import remote_locator_ok  # which imports this module
     claude = claude or {}
     if not DESTINATION.fullmatch(destination) or not all(
@@ -1643,10 +1715,13 @@ def remote_argv(destination: str, wanted: dict[str, int | None],
     words = []
     for session_id, size in wanted.items():
         known, tail = "" if size is None else str(size), (tails or {}).get(session_id)
+        start = (starts or {}).get(session_id)
         if session_id in froms:
             known = "+" if froms[session_id] is None else f"+{froms[session_id]}"
         elif type(tail) is int and TAIL_BYTES < tail <= STEP_MOST:
             known += f"~{tail}"
+        elif type(start) is int and start >= 0:
+            known += f"~+{start}"
         words.append(f"{session_id}:{known}:={names[session_id]}" if session_id in names
                      else f"{session_id}:{known}" if known else session_id)
     for session_id, (size, path) in claude.items():
@@ -1658,12 +1733,13 @@ def remote_argv(destination: str, wanted: dict[str, int | None],
 
 
 def remote_readings(result: RunResult, wanted: dict[str, int | None], kept: dict[str, tuple[str, int, Reading]],
-                    claude: dict[str, tuple[int | None, str]] | None = None
+                    claude: dict[str, tuple[int | None, str]] | None = None, since: dict[str, tuple] | None = None
                     ) -> dict[str, tuple[str | None, int | None, Reading]]:
     """What the command's `result` says of each session of `wanted`, Pi's, and of `claude`, Claude's: the name and
     the size of the file read, and its reading. `kept` is what the last read of each session gave, by which an
     `unchanged` answer is read: it stands only where the file's name and size are those kept, and proves nothing
-    otherwise. A command that timed out or did not exit 0, a document that is no JSON object, and a session's part
+    otherwise. `since` is, for each session that was named by its start (`remote_argv`), what `PiNative._note_start`
+    kept of it. A command that timed out or did not exit 0, a document that is no JSON object, and a session's part
     that is out of its form each give `unknown`, with no file, so that the next round reads in full."""
     data = result.data if result.code == 0 and not result.timed_out and isinstance(result.data, dict) else None
     cause = "remote-timeout" if result.timed_out else "remote-failed" if data is None else None
@@ -1673,15 +1749,16 @@ def remote_readings(result: RunResult, wanted: dict[str, int | None], kept: dict
         if not isinstance(part, dict):
             found[session_id] = (None, None, unknown(cause or "remote-form"))
         else:
-            found[session_id] = (_part if session_id in wanted else _claude_part)(part, kept.get(session_id))
+            found[session_id] = _part(part, kept.get(session_id), (since or {}).get(session_id)) \
+                if session_id in wanted else _claude_part(part, kept.get(session_id))
     return found
 
 
-def remote_record(result: RunResult, session_id: str) -> tuple[Reading, list[str]]:
+def remote_record(result: RunResult, session_id: str, since: tuple | None = None) -> tuple[Reading, list[str]]:
     """`read_record` for a Pi session of another host, from the `result` of a command that named it with no size
     (`remote_argv`), so that its file was read in full: the reading and the lines of the tail; no lines where the
-    command failed or the session's part is out of its form."""
-    reading = remote_readings(result, {session_id: None}, {})[session_id][2]
+    command failed or the session's part is out of its form. `since` is `_part`'s."""
+    reading = remote_readings(result, {session_id: None}, {}, since={session_id: since})[session_id][2]
     part = result.data.get(session_id) if isinstance(result.data, dict) else None
     tail = _strings(part.get("tail")) if isinstance(part, dict) else None
     return (reading, []) if reading.state == "unknown" or tail is None else (reading, tail)
@@ -1719,7 +1796,14 @@ def _named(part: dict, kept: tuple[str, int, Reading] | None
 _HELD_STATES = (HELD + "several", HELD + "link", HELD + "not-regular", HELD + "not-owned")
 
 
-def _part(part: dict, kept: tuple[str, int, Reading] | None) -> tuple[str | None, int | None, Reading]:
+MOVED = "record-moved"  # the cause of a reading of another file than the one that was to be read
+
+
+def _part(part: dict, kept: tuple[str, int, Reading] | None,
+          since: tuple | None = None) -> tuple[str | None, int | None, Reading]:
+    """A Pi session's part of the document: the name and the size of the file, and its reading. Lines that begin where
+    `since` says (`remote_readings`), but of another file than its or of one that is shorter now, which the far side
+    cannot tell, prove nothing: the next round reads that file by its tail."""
     state = part.get("state")
     if state in ("missing", "empty"):
         return None, None, unknown("no-directory" if state == "missing" else "no-file")
@@ -1737,8 +1821,11 @@ def _part(part: dict, kept: tuple[str, int, Reading] | None) -> tuple[str | None
     # The tail is as long as the far side says it took, where it was asked for a longer one (CC-157)
     tailed = part.get("tailed")
     tailed = tailed if type(tailed) is int and TAIL_BYTES < tailed <= STEP_MOST else TAIL_BYTES
+    if since is not None and tailed > TAIL_BYTES and begun(since, name, size, STEP_MOST) is None:
+        return name, size, unknown(MOVED)
     # With the far side's look further back for the goal, at a first read (REMOTE_SCRIPT)
-    return name, size, judge(tail, whole=size <= tailed, earlier=_strings(part.get("goal")) or ())
+    reading = judge(tail, whole=size <= tailed, earlier=_strings(part.get("goal")) or ())
+    return name, size, dataclasses.replace(reading, start=max(0, size - tailed))
 
 
 def _claude_part(part: dict, kept: tuple[str, int, Reading] | None) -> tuple[str | None, int | None, Reading]:
@@ -1791,7 +1878,9 @@ class PiNative:
                  claude_roots: Sequence[Path] | None = None, remote: bool = True,
                  run: Callable[..., Awaitable[RunResult]] | None = None, worked: Iterable[object] = (),
                  remember: Callable[[tuple[str, ...]], None] | None = None,
-                 held: "HeldRecords | None" = None, codex: "CodexRecords | None" = None) -> None:
+                 held: "HeldRecords | None" = None, codex: "CodexRecords | None" = None,
+                 starts: dict[str, tuple] | None = None,
+                 remember_starts: Callable[[dict[str, tuple]], None] | None = None) -> None:
         """`roots` hold the Pi sessions' directories of this host, and `claude_roots` the trees in which alone a
         Claude session's transcript is read here, Claude's own two where none are given; `remote` says whether
         the remotes are read at all; `run` is the runner of the remote command, the context's own, as it stands at
@@ -1801,7 +1890,8 @@ class PiNative:
         at this host's Pi processes by which a record outside Pi's directory is found (`readers.piheld`,
         CC-134): with none, a session's record is its directory's newest file and no command of this host is
         run for it. `codex` reads the Codex sessions of this host (`readers.codexnative`, C8.27): with none, no
-        Codex session is read."""
+        Codex session is read. `starts` are the starts that the gateway kept before this one (`remembered_starts`),
+        and `remember_starts` is told them all each time that one changes (`_note_start`)."""
         from agent_inbox.readers.claudenative import CLAUDE_ROOTS  # which imports this module
         self._ctx, self._roots, self._remote, self._run = ctx, tuple(roots), remote, run
         self._held = held
@@ -1862,6 +1952,10 @@ class PiNative:
         self._stepped: dict[str, tuple] = {}
         self._far_tail: dict[str, int] = {}
         self._far_spent: dict[str, tuple] = {}
+        # By the id of a Pi session whose record shows a request that stands: what its next reads begin by
+        # (`_note_start`; CC-281)
+        self._starts: dict[str, tuple] = dict(starts or {})
+        self._remember_starts = remember_starts
         # By remote host: when its next early read is due, on the context's monotonic clock (`refresh_early`),
         # and until when its reads go on being early, EARLY_FOR_S after the last change of a Pi record there
         self._early: dict[str, float] = {}
@@ -1985,6 +2079,26 @@ class PiNative:
         else:
             self._goals[session_id] = stands
 
+    def _note_start(self, session_id: str, file: object, size: int | None, reading: Reading) -> None:
+        """After `reading`, a read of the session's record, the file `file` of `size` bytes: where it shows a request
+        that stands (`readers.standing`), pending or not, keep that file, that size and where the read began, from
+        which each later read then goes on, the gateway's own answer's among them; else forget them. A reading of
+        `unknown` says nothing of a request, and changes nothing, but one that was of another file. `_forget` keeps
+        them, as a host out of reach ends no request."""
+        if reading.state == "unknown" and reading.cause != MOVED:
+            return
+        before, now = self._starts.pop(session_id, None), None
+        if reading.start is not None and (reading.standing is not None or isinstance(reading.asked, Request)):
+            now = self._starts[session_id] = (file, size, reading.start)
+            for gone in list(self._starts)[:max(0, len(self._starts) - STARTS_MOST)]:
+                del self._starts[gone]
+        same = before == now or (before is not None and now is not None and (before[0], before[2]) == (now[0], now[2]))
+        if self._remember_starts is not None and not same:  # (a size alone is not told: a file is no shorter than that)
+            try:
+                self._remember_starts(dict(self._starts))
+            except Exception as error:  # kept in memory all the same
+                log_event("pinative.remember_failed", error=type(error).__name__.lower())
+
     @property
     def roots(self) -> tuple[Path, ...]:
         """Where this host's Pi sessions' directories are: for whoever reads one session's record afresh
@@ -2013,13 +2127,15 @@ class PiNative:
         later read of the same answer that is of another process or another file, the session's Pi restarted or
         its record moved between the reading and a key, is `unknown`, `record-moved`, with no lines: no key
         follows it. A session whose record is its directory's at both reads is read as ever, and a read that
-        finds no file at all is `unknown` by its own cause, and is no read to remember."""
+        finds no file at all is `unknown` by its own cause, and is no read to remember. While a request stands, the
+        read begins where the reader's own do (`_note_start`), so that it shows the request that the item shows."""
+        since = self._starts.get(session.id)
         if destination is not None:
             return await self._far_now(session, seen, destination, require_held=require_held)
         if self._held is None:
             if require_held:
                 return unknown("held-unseen"), []
-            return await asyncio.to_thread(read_record, self._roots, session.id)
+            return await asyncio.to_thread(read_record, self._roots, session.id, newest_file, since)
         if not SESSION_ID.fullmatch(session.id):
             return unknown("not-a-session-id"), []
         await self._held.look(self._ctx, [session])
@@ -2030,8 +2146,8 @@ class PiNative:
         if require_held and not source:
             return unknown("held-unseen"), []
         if seen is not None and seen.setdefault(session.id, source) != source:
-            return unknown("record-moved"), []
-        return await asyncio.to_thread(read_record, self._roots, session.id, lambda roots, session_id: found)
+            return unknown(MOVED), []
+        return await asyncio.to_thread(read_record, self._roots, session.id, lambda roots, session_id: found, since)
 
     async def record_file(self, session: Session) -> tuple[Path, os.stat_result] | Reading:
         """The file that `record_now` would read of `session`, a Pi session of this host, with its status as
@@ -2051,12 +2167,14 @@ class PiNative:
         contradicted copy never read (`HeldRecords.far`). What `seen` remembers of it is the Pi process's pid
         and the file's whole name there (`HeldRecords.far_source`)."""
         looked = () if self._held is None else ({session.id: tmux_word(session)},)
-        argv = remote_argv(destination, {session.id: None}, None, *looked)
+        since = self._starts.get(session.id)
+        argv = remote_argv(destination, {session.id: None}, None, *looked,
+                           starts=None if since is None else {session.id: since[2]})
         if argv is None:
             return unknown("no-destination"), []
         result = await self._ctx.run(argv, stdin=REMOTE_SCRIPT, timeout=REMOTE_TIMEOUT_S,
                                      max_stdout=REMOTE_OUTPUT_MOST)
-        reading, tail = await asyncio.to_thread(remote_record, result, session.id)
+        reading, tail = await asyncio.to_thread(remote_record, result, session.id, since)
         if require_held and reading.cause in ("remote-timeout", "remote-failed"):
             return reading, []
         if self._held is None or not isinstance(result.data, dict):
@@ -2069,7 +2187,7 @@ class PiNative:
         if require_held and not source:
             return unknown("held-unseen"), []
         if seen is not None and seen.setdefault(session.id, source) != source:
-            return unknown("record-moved"), []
+            return unknown(MOVED), []
         return reading, tail
 
     @property
@@ -2158,6 +2276,8 @@ class PiNative:
                 more = {"earlier": True} if first else {}
                 if session.tool != "claude":  # no step back through a record that one has gone through as it is
                     more["far"] = identity is None or self._stepped.get(session.id) != identity
+                    if session.id in self._starts:  # a request stands: on from where it was read (CC-281)
+                        more["since"] = self._starts[session.id]
                 reading, identity = await asyncio.to_thread(*read, **more)
                 identity = None if identity is None else identity + listed_as
                 if reading.short and identity is not None:
@@ -2168,6 +2288,8 @@ class PiNative:
                 log_event("pinative.read_failed", session=session.id, error=type(error).__name__.lower())
                 reading, identity = unknown("read-failed"), None
             self._note_goal(session.id, reading, None if identity is None else identity[:2])
+            if session.tool == "pi" and identity is not None:
+                self._note_start(session.id, identity[:2], identity[2], reading)
             self._keep(session.id, await self._screened(session, reading))
             self._at[session.id] = at
             if identity is None:
@@ -2460,7 +2582,8 @@ class PiNative:
             # A Pi session whose size the command will not name is read as a first: with its look further back
             cost = REMOTE_SESSION_BYTES if session.tool == "claude" else (
                 REMOTE_PI_BYTES + (0 if session.id in self._far else REMOTE_GOAL_BYTES)
-                + 2 * (self._far_tail.get(session.id, TAIL_BYTES) - TAIL_BYTES))  # a longer tail, as JSON strings
+                + 2 * (self._far_tail.get(session.id, START_FAR_MOST if session.id in self._starts else TAIL_BYTES)
+                       - TAIL_BYTES))  # a longer tail, as JSON strings
             if cost > room or (session.tool != "claude" and pi == REMOTE_SESSIONS_MOST):
                 break
             chosen.append(session)
@@ -2508,7 +2631,11 @@ class PiNative:
         looked = () if self._held is None else ({session.id: tmux_word(session) for session in chosen},)
         # A Pi session whose last tail was short is asked for a longer one, and read in full (CC-157)
         tails = {session_id: self._far_tail[session_id] for session_id in wanted if session_id in self._far_tail}
-        argv = None if destination is None else remote_argv(destination, wanted, claude, *looked, tails=tails)
+        # And one whose record shows a request is read on from where it was read (CC-281)
+        since = {session_id: self._starts[session_id] for session_id in wanted
+                 if session_id in self._starts and session_id not in tails}
+        argv = None if destination is None else remote_argv(
+            destination, wanted, claude, *looked, tails=tails, starts={one: kept[2] for one, kept in since.items()})
         try:
             if argv is None:
                 found = {session_id: (None, None, unknown("no-destination")) for session_id in known}
@@ -2518,7 +2645,7 @@ class PiNative:
                 result = await runner(argv, stdin=REMOTE_SCRIPT, timeout=REMOTE_TIMEOUT_S,
                                       max_stdout=REMOTE_OUTPUT_MOST)
                 # Megabytes of tails: split, parsed and judged in a thread, as a local file is read in one
-                found = await asyncio.to_thread(remote_readings, result, wanted, dict(self._far), claude)
+                found = await asyncio.to_thread(remote_readings, result, wanted, dict(self._far), claude, since)
                 got = result.code == 0 and not result.timed_out and isinstance(result.data, dict)
                 for session_id in wanted if got and looked else ():  # (also of a record that is as it was)
                     part = result.data.get(session_id)
@@ -2546,6 +2673,8 @@ class PiNative:
             self._second.discard(session_id)
             waited = self._warden_waiting.get(session_id)
             self._note_goal(session_id, reading, name)
+            if session_id in wanted:
+                self._note_start(session_id, name, size, reading)
             shown = reading if session_id not in listed else await self._screened(listed[session_id], reading)
             self._keep(session_id, shown)
             self._at[session_id] = at

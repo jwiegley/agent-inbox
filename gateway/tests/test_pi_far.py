@@ -161,9 +161,9 @@ def spied(monkeypatch):
     """The sizes of the tails that the reader takes, in their order."""
     taken, real = [], pinative._tail
 
-    def tail(path, listed, back=None, most=TAIL_BYTES):
+    def tail(path, listed, back=None, most=TAIL_BYTES, kept=None):
         taken.append(most)
-        return real(path, listed, back, most)
+        return real(path, listed, back, most, kept)
     monkeypatch.setattr(pinative, "_tail", tail)
     return taken
 
