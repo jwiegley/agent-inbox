@@ -229,7 +229,8 @@ async def send_choice(ctx: Context, item: dict, answer: dict, session: Session, 
         return _stopped(ctx, item_id, answer, sent["code"], called=bool(called))
     asked, goal, since, before_id = called[0]
     if text == RESUME:  # the command alone, known by the goal's own event
-        known = await goalresume.resumed(ctx, session, destination, since)
+        known = await goalresume.resumed(ctx, session, destination, since) \
+            or goalresume.holds(ctx.catalog.session(session.id))  # taken, and held until its jobs have ended
     else:
         # the goal resumed once this reply's turn has ended, where it was paused or blocked; kept before the look, so
         # that a gateway stopped meanwhile finds it again

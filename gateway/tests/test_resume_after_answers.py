@@ -317,6 +317,42 @@ def test_a_goal_resume_that_is_never_taken_goes_three_times_and_is_said_once_on_
     assert stored["reason"]["text"].startswith("Not done: /goal-resume went three times and the goal did not go on")
 
 
+def listed(ctx, status):
+    """The session listed as `status` from now on, by the catalog and to the engine."""
+    now = dataclasses.replace(PI, status=status)
+    ctx.catalog, ctx.sources.sessions = Catalog(now), {SID: now}
+
+
+def test_a_goal_held_for_background_jobs_takes_one_goal_resume_and_nothing_is_said(tmp_path):
+    """CC-282: pi-goal-x took it, and writes no event until the jobs end; agent-deck lists the session `running`."""
+    ctx, deck, item = asked(tmp_path, taken=False)
+    answer(ctx, item, "1")
+    deck.goes_on(said_pi("SQLite it is."))
+    listed(ctx, "running")
+    for _ in range(8):
+        tick(ctx, 31)
+    tick(ctx, 7 * 3600)
+    assert deck.sent == [RESUME] and len(kept(ctx)) == 1
+    assert (get_item(ctx.db, item["id"])["reason"] or {}).get("code") != "not_done"
+    deck.goes_on(at(ctx, resumed(9)))
+    tick(ctx, 31)
+    assert deck.sent == [RESUME] and kept(ctx) == []
+
+
+def test_jobs_that_end_with_the_goal_still_stopped_leave_it_to_the_other_tries(tmp_path):
+    ctx, deck, item = asked(tmp_path, taken=False)
+    answer(ctx, item, "1")
+    deck.goes_on(said_pi("SQLite it is."))
+    listed(ctx, "running")
+    for _ in range(3):
+        tick(ctx, 31)
+    assert deck.sent == [RESUME]
+    listed(ctx, "waiting")
+    for _ in range(4):
+        tick(ctx, 31)
+    assert deck.sent == [RESUME] * 3 and get_item(ctx.db, item["id"])["reason"]["code"] == "not_done"
+
+
 def test_an_entry_of_the_gateway_before_this_one_is_given_up_on_its_item(tmp_path):
     ctx, deck, item = asked(tmp_path, taken=False)
     answer(ctx, item, "1")

@@ -804,6 +804,10 @@ def test_goal_resume_alone_goes_as_the_command_and_is_known_by_the_goals_own_eve
     ctx, deck, item = made(tmp_path / "lost", entries, taken=False)
     answer(ctx, item, "1")
     assert deck.sent == [RESUME] and receipt(ctx)["state"] == "uncertain" and kept(ctx) == []
+    # held for the session's background jobs, it writes no event, and agent-deck lists the session running (CC-282)
+    ctx, deck, item = made(tmp_path / "jobs", entries, taken=False, session=dataclasses.replace(PI, status="running"))
+    answer(ctx, item, "1")
+    assert deck.sent == [RESUME] and receipt(ctx)["state"] == "recorded" and kept(ctx) == []
 
 
 def test_goal_resume_alone_waits_ten_seconds_after_the_message_that_asks_for_it(tmp_path):

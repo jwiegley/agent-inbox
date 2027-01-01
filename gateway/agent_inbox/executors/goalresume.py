@@ -81,6 +81,11 @@ dealt with again (`not_done`). LAST_S begins again, though, while a question of 
 him, and while nothing is known of the session, its host away or its record unread. Success says nothing anywhere
 (J261).
 
+**Held for background jobs** (CC-282): since 2026-12-29 pi-goal-x's `/goal-resume` sets the goal active but writes no
+event while the session's background jobs run, and goes on by itself as they end. So after the first try, while the
+session is listed `running` though its turn is over (`holds`), nothing more is sent and nothing is said; the event then
+ends the entry, and where the jobs end with none, the tries go on.
+
 **His own** (`typed`): a message of John's that is `/goal-resume` and nothing else, sent through the Inbox into a Pi
 session whose goal the record says is paused or blocked, makes the session's entry too, its typing the first try
 (`conductor._own_way`). In place of `item` and `after` it keeps `since`, the newest continuation event before the
@@ -503,14 +508,15 @@ def due(ctx: Context, native: dict, sessions: dict, now: float) -> list[asyncio.
         else:
             why = judged(entry, session, (reading, at), goal, now)
         polled = why is None and (_polled(ctx.db, session_id) or _asks_again(ctx.db, entry))
-        why = WAITS if polled else why
+        held = why is None and entry["tries"] > 0 and holds(session)
+        why = WAITS if polled or held else why
         known = reading is not None and reading.state != "unknown"
         old = now - entry.get("kept", entry["at"]) >= LAST_S
-        if old and why == WAITS and (not known or reading.state == "pending" or polled):
+        if old and why == WAITS and (not known or reading.state == "pending" or polled or held):
             _changed(ctx.db, entry, kept=now)  # a question of his stands, or nothing is known of the session: it waits
         elif why == GOES:
             _changed(ctx.db, entry)
-        elif old or (entry["tries"] >= TRIES and now - entry["typed_at"] >= AGAIN_S
+        elif old or (not held and entry["tries"] >= TRIES and now - entry["typed_at"] >= AGAIN_S
                      and known and at > entry["typed_at"]):
             _changed(ctx.db, entry)
             why = "tries" if entry["tries"] >= TRIES else "expired"
@@ -573,6 +579,12 @@ async def _try(ctx: Context, entry: dict) -> None:
             _changed(ctx.db, entry)  # known: nothing more, and nothing said
     except Exception as error:
         log_event("goalresume.failed", session=entry["session"], error=type(error).__name__.lower())
+
+
+def holds(session: Session | None) -> bool:
+    """Whether `session`, whose turn is over by its record, is listed `running`: background jobs of its own run, and
+    pi-goal-x holds an active goal until they have ended, with no continuation event till then (CC-282)."""
+    return session is not None and session.status == "running"
 
 
 async def resumed(ctx: Context, session: Session, destination: str | None, since: str | None) -> bool:
