@@ -347,6 +347,12 @@ def drop(db, session_id: str | None, words: str | None = None, now: float = 0.0)
     _put(db, session_id, None)
 
 
+def resuming(db) -> set[str]:
+    """The sessions whose goal is to go on by an entry that stands, his own or one after an answer of his: the fleet
+    shows such a goal as at work, and no Resume (CC-283). Not one that only has words still to be said there."""
+    return {entry["session"] for entry in _kept(db) if not entry.get("words")}
+
+
 def on_its_way(db, session_id: object) -> bool:
     """Whether an entry of the session stands: `/goal-resume` is to go there by itself, or has just gone."""
     return any(entry["session"] == session_id for entry in _kept(db))

@@ -31,11 +31,13 @@ snapshot leaves out of the files held: TOPIC.md's members and the newest of DECI
 snapshot and is read by no build: the detail reads it, bounded and off the event loop, only when it is asked for, and
 serves it cut at DIGEST_MOST."""
 import asyncio
+import dataclasses
 from collections.abc import Awaitable, Callable, Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from agent_inbox.clock import carried, ts
+from agent_inbox.executors import goalresume
 from agent_inbox.executors.conductor import conductor_name_of, session_of_conductor
 from agent_inbox.ids import STEWARD
 from agent_inbox.logrule import log_event
@@ -49,6 +51,7 @@ from agent_inbox.sanitize import cut, cut_bytes, sanitize
 from agent_inbox.shape.fleet import Around, limit_at, location, stalled, word_of
 from agent_inbox.sources import Snapshot
 from agent_inbox.store import open_items, session_flags
+from agent_inbox.suggested import RESUMABLE
 
 if TYPE_CHECKING:  # the context holds its collector, so its module is imported only for the annotations
     from agent_inbox.context import Context
@@ -282,6 +285,7 @@ class FleetCollector:
             asked_by.setdefault(item["asker"]["session_id"], []).append(item)
         chats = {row["id"] for row in ctx.db.execute("SELECT id FROM items WHERE id >= 'chat:' AND id < 'chat;'")}
         flagged = session_flags(ctx.db)  # the sessions that John flagged (J272, CC-248)
+        resuming = goalresume.resuming(ctx.db)
 
         host_rows, session_rows = [], []
         for host, sessions in by_host:
@@ -293,7 +297,7 @@ class FleetCollector:
                               "archived": len(sessions) - len(shown),
                               "mail_paused": self.mail.paused() if host == HERA else None})
             session_rows.extend(self._session(session, state, roles.get(session.id), asked_by.get(session.id, []),
-                                              chats, now, flagged.get(session.id))
+                                              chats, now, flagged.get(session.id), session.id in resuming)
                                 for session in shown)
         return {"at": ts(now),
                 "sources": {
@@ -309,7 +313,7 @@ class FleetCollector:
                 "topics": [self._topic(channel, picked) for channel in self.mail.channels()]}
 
     def _session(self, session: Session, host: HostState, conductor: str | None, items: list[dict], chats: set[str],
-                 now: float, flag: dict | None = None) -> dict:
+                 now: float, flag: dict | None = None, resuming: bool = False) -> dict:
         """C3.7's Session of a catalog row on `host`: `conductor` the director or the steward whose session it is, by
         the pick; `items` its open items, oldest first; `chats` the store's chats; `flag` its entry of the flagged sessions, which
         gives its `flagged_at`, null for none (J272, CC-248).
@@ -343,6 +347,10 @@ class FleetCollector:
         chat = f"chat:{session.id}"
         reader = self._ctx.pinative
         goal = None if reader is None or not hasattr(reader, "goals") else reader.goals().get(session.id)
+        if resuming and goal is not None and goal.state in RESUMABLE:
+            # `/goal-resume` is on its way or was typed, and the record does not show it yet: a session holds it while
+            # jobs of its own run. It reads as at work, and as stopped again if the entry ends with it so (CC-283)
+            goal = dataclasses.replace(goal, state="active", since=None, wait=None)
         return {"id": session.id, "host": session.host, "title": _text(session.title), "tool": _text(session.tool),
                 "group": _text(session.group),
                 "positron": is_positron(session, session.host, self._ctx.cfg.positron_hosts), "role": role,

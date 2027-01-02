@@ -11,6 +11,7 @@ import pytest
 
 from agent_inbox.api.app import build_app
 from agent_inbox.clock import parse_ts, ts
+from agent_inbox.executors import goalresume
 from agent_inbox.fleet import content_of
 from agent_inbox.readers import goalstate, pinative
 from agent_inbox.readers.goalstate import Goal, Tracker
@@ -355,6 +356,20 @@ def test_every_row_has_a_goal_and_it_is_null_where_nothing_is_known(tmp_path):
     assert all(list(one)[-2:] == ["goal", "flagged_at"] and one["goal"] is None for one in body["sessions"])  # CC-248
     ctx.pinative = Goals()
     assert all(one["goal"] is None for one in ctx.fleet.refresh(ctx.clock.now())["sessions"])
+
+
+@pytest.mark.parametrize("state, more, shown", [("paused", {}, "active"), ("blocked", {}, "active"),
+                                                ("complete", {}, "complete"), ("paused", {"words": "yes"}, "paused")])
+def test_a_stopped_goal_whose_resume_is_on_its_way_is_shown_at_work_until_that_is_over(tmp_path, state, more, shown):
+    """CC-283: his own `/goal-resume` of 2027-01-01 was held for a background job, and the row said `paused` still."""
+    ctx, at = example_fleet(tmp_path).ctx, parse_ts("2026-11-12T22:01:00.000Z")
+    ctx.pinative = Goals(**{LISTED_PI: Goal(state, at, GOAL)})
+    before = row(ctx)["goal"]
+    entry = {"item": None, "session": LISTED_PI, "host": "hera", "at": at, "tries": 1, "since": None, **more}
+    goalresume._write(ctx.db, [entry])
+    assert row(ctx)["goal"] == (before if shown == state else {"state": shown, "since": None, "wait": None})
+    goalresume.drop(ctx.db, LISTED_PI)
+    assert row(ctx)["goal"] == before
 
 
 def test_the_row_serves_the_state_and_its_time_and_the_revision_moves_when_either_changes(tmp_path):
